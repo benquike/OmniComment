@@ -1,0 +1,254 @@
+/* OmniComment for the vscode-office PDF viewer */
+#omni-pdf-panel {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  top: 32px;
+  width: 300px;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  background: var(--vscode-sideBar-background, #1e1e1e);
+  border-left: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  color: var(--vscode-foreground, #ccc);
+  font-family: var(--vscode-font-family, system-ui, sans-serif);
+  font-size: 12px;
+}
+#omni-pdf-panel.is-hidden {
+  width: 34px;
+}
+#omni-pdf-panel.is-hidden .omni-pdf-panel__cards,
+#omni-pdf-panel.is-hidden .omni-pdf-panel__title,
+#omni-pdf-panel.is-hidden [data-action='toggle-region'] {
+  display: none;
+}
+.omni-pdf-panel__header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+}
+.omni-pdf-panel__title {
+  font-weight: 600;
+  flex: 1;
+}
+.omni-pdf-panel__cards {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+}
+.omni-pdf-card {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  top: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--vscode-editorWidget-background, #252526);
+  border: 1px solid var(--vscode-editorWidget-border, rgba(128, 128, 128, 0.35));
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  transition: transform 0.12s ease-out;
+}
+.omni-pdf-card.is-focused {
+  border-color: var(--vscode-focusBorder, #f59e0b);
+  z-index: 2;
+}
+.omni-pdf-card.is-resolved {
+  opacity: 0.6;
+}
+.omni-pdf-card__head,
+.omni-pdf-reply__head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+.omni-pdf-avatar {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #f59e0b;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.omni-pdf-avatar.is-reply {
+  background: #3b82f6;
+  width: 16px;
+  height: 16px;
+}
+.omni-pdf-author {
+  font-weight: 600;
+}
+.omni-pdf-time {
+  opacity: 0.6;
+  font-size: 10.5px;
+}
+.omni-pdf-badge {
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(34, 197, 94, 0.25);
+}
+.omni-pdf-actions {
+  margin-left: auto;
+  display: inline-flex;
+  gap: 2px;
+}
+.omni-pdf-icon {
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-size: 12px;
+  opacity: 0.75;
+}
+.omni-pdf-icon:hover {
+  opacity: 1;
+  background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.2));
+}
+.omni-pdf-icon.is-danger:hover {
+  color: #ef4444;
+}
+.omni-pdf-quote,
+.omni-pdf-reply-quote {
+  margin: 4px 0;
+  padding: 1px 6px;
+  border-left: 2px solid #f59e0b;
+  background: var(--vscode-textBlockQuote-background, rgba(127, 127, 127, 0.1));
+  font-size: 11px;
+  opacity: 0.85;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.omni-pdf-reply-quote {
+  border-left-color: var(--vscode-textLink-foreground, #3794ff);
+}
+.omni-pdf-text {
+  line-height: 1.4;
+  word-break: break-word;
+}
+.omni-pdf-text code {
+  font-family: var(--vscode-editor-font-family, monospace);
+  background: rgba(127, 127, 127, 0.2);
+  padding: 0 3px;
+  border-radius: 3px;
+}
+.omni-pdf-reply {
+  margin-top: 6px;
+  padding-left: 8px;
+  border-left: 2px solid rgba(127, 127, 127, 0.35);
+}
+.omni-pdf-reply-trigger {
+  margin-top: 6px;
+  width: 100%;
+  text-align: left;
+  border: 1px dashed rgba(127, 127, 127, 0.4);
+  background: transparent;
+  color: inherit;
+  opacity: 0.7;
+  border-radius: 4px;
+  padding: 3px 6px;
+  cursor: pointer;
+}
+.omni-pdf-composer textarea,
+.omni-pdf-card.is-draft textarea {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 6px;
+  resize: vertical;
+  font: inherit;
+  color: var(--vscode-input-foreground, #ccc);
+  background: var(--vscode-input-background, #3c3c3c);
+  border: 1px solid var(--vscode-input-border, rgba(128, 128, 128, 0.4));
+  border-radius: 4px;
+  padding: 4px 6px;
+}
+.omni-pdf-composer__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 4px;
+}
+.omni-pdf-btn {
+  border: 1px solid var(--vscode-button-border, rgba(128, 128, 128, 0.4));
+  background: var(--vscode-button-secondaryBackground, #3a3d41);
+  color: var(--vscode-button-secondaryForeground, #fff);
+  border-radius: 4px;
+  padding: 2px 8px;
+  cursor: pointer;
+  font: inherit;
+}
+.omni-pdf-btn.is-primary {
+  background: var(--vscode-button-background, #0e639c);
+  color: var(--vscode-button-foreground, #fff);
+}
+.omni-pdf-btn.is-active {
+  background: #f59e0b;
+  color: #fff;
+}
+
+/* Page overlays (percent coordinates inside each pdf.js .page) */
+.omni-pdf-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+.omni-pdf-overlay.is-region-mode {
+  pointer-events: auto;
+  cursor: crosshair;
+}
+.omni-pdf-hl {
+  position: absolute;
+  background: rgba(255, 212, 0, 0.35);
+  mix-blend-mode: multiply;
+  border-radius: 2px;
+}
+.omni-pdf-hl.is-focused {
+  background: rgba(255, 170, 0, 0.55);
+}
+.omni-pdf-hl.is-region {
+  background: rgba(255, 212, 0, 0.12);
+  border: 2px solid rgba(245, 158, 11, 0.9);
+  mix-blend-mode: normal;
+}
+.omni-pdf-hl.is-draft {
+  outline: 1px dashed #f59e0b;
+}
+
+.omni-pdf-chip {
+  position: fixed;
+  z-index: 60;
+  padding: 3px 9px;
+  border-radius: 12px;
+  border: none;
+  background: #f59e0b;
+  color: #fff;
+  font-weight: 700;
+  font-size: 12px;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+}
+
+.omni-pdf-warning {
+  display: none;
+  margin: 6px 8px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: rgba(245, 158, 11, 0.18);
+  border: 1px solid rgba(245, 158, 11, 0.6);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+#omni-pdf-panel.is-disconnected .omni-pdf-warning {
+  display: block;
+}

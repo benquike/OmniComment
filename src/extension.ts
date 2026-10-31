@@ -14,6 +14,12 @@ import { SelectionCodeLensProvider } from './providers/SelectionCodeLensProvider
 import { omniCommentPreviewPlugin } from './markdown/omniCommentPreviewPlugin';
 import { findReplyTarget, formatReplySnippet } from './core/replyThreading';
 import { openCommentStore } from './storage/CommentStore';
+import {
+  createPdfDocumentAdapter,
+  isPdfUri,
+  registerPdfCommentBridge,
+  syncPdfViewerIntegration
+} from './pdf/PdfIntegration';
 import { CommentStorageMode } from './services/CommentService';
 import {
   CommentBoxConfig,
@@ -132,6 +138,8 @@ function syncMarkdownEditorIntegration(extPath: string): void {
         fs.writeFileSync(officeOutExt, content, 'utf8');
       }
     }
+    // Runs after the Markdown host patch: the PDF relay is registered next to its commands.
+    syncPdfViewerIntegration(extPath, officeExtPath);
   } catch (err) {
     console.warn('OmniComment: Could not auto-sync Markdown Editor assets:', err);
   }
@@ -231,6 +239,12 @@ export async function getActiveMarkdownContext(preferredUri?: vscode.Uri): Promi
   document: vscode.TextDocument;
   editor?: vscode.TextEditor;
 } | undefined> {
+  // Invariant: PDFs (webview custom editor) resolve to a store-backed document adapter.
+  // Why: Lets the sidebar list and act on PDF comments through the same context API.
+  // Example: active tab paper.pdf -> { document: adapter(paper.pdf), editor: undefined }.
+  if (isPdfUri(preferredUri)) {
+    return { document: createPdfDocumentAdapter(preferredUri!) };
+  }
   // 0. If a preferred URI was passed (e.g. from editor/title menu command argument), check it first
   if (preferredUri && isMarkdownCompatibleUri(preferredUri)) {
     try {
@@ -262,6 +276,9 @@ export async function getActiveMarkdownContext(preferredUri?: vscode.Uri): Promi
   // 2. Check active tab in tabGroups (handles Custom Editors like "Markdown Editor")
   const activeTab = vscode.window.tabGroups?.activeTabGroup?.activeTab;
   const tabUri = activeTab ? getUriFromTabInput(activeTab.input) : undefined;
+  if (tabUri && isPdfUri(tabUri)) {
+    return { document: createPdfDocumentAdapter(tabUri) };
+  }
   if (tabUri) {
     const existingDoc = vscode.workspace.textDocuments.find(
       d => d.uri.toString() === tabUri.toString()
@@ -424,6 +441,13 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push({ dispose: () => commentStore.close() });
   commentService = new CommentService(commentStore, getCommentStorageMode);
   registerMarkdownEditorStorageBridge(context);
+  registerPdfCommentBridge(context, commentService, async uri => {
+    // Keep the sidebar in sync with comments edited inside the PDF viewer.
+    const ctx = await getActiveMarkdownContext();
+    if (ctx && ctx.document.uri.toString() === uri.toString()) {
+      await refreshForContext(ctx.document, ctx.editor);
+    }
+  });
   commentDecorator = new CommentDecorator(context.extensionUri);
   inlineCommentController = new InlineCommentController();
   context.subscriptions.push(inlineCommentController);
@@ -439,7 +463,13 @@ export function activate(context: vscode.ExtensionContext) {
         const comment = commentService.findComment(ctx.document, commentId);
         console.log('OmniComment: Found comment:', comment);
         sidebarProvider.focusComment(commentId);
-        if (comment && ctx.editor) {
+        if (comment && isPdfUri(ctx.document.uri)) {
+          await vscode.commands.executeCommand(
+            'omnicomment.pdfFocusComment',
+            ctx.document.uri.toString(),
+            comment.id
+          );
+        } else if (comment && ctx.editor) {
           commentDecorator.navigateToComment(ctx.editor, comment);
           refreshDecorations(ctx.editor);
         } else if (comment) {
@@ -2133,7 +2163,10 @@ async function refreshForContext(
   for (const e of matchingEditors) {
     commentDecorator.applyDecorations(e, comments);
   }
-  inlineCommentController.syncDocumentComments(document, comments);
+  // PDFs have no text editor; their comments render in the PDF viewer's own margin.
+  if (!isPdfUri(document.uri)) {
+    inlineCommentController.syncDocumentComments(document, comments);
+  }
   // Sort comments by line number for logical ordering
   const sortedComments = [...comments].sort((a, b) => {
     if (a.anchor.startLine !== b.anchor.startLine) {

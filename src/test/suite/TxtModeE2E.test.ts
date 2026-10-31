@@ -19,6 +19,7 @@ import {
 import { CommentCodeActionProvider } from '../../providers/CommentCodeActionProvider';
 import { OmniCommentInlineItem, describeReplyTarget } from '../../providers/InlineCommentController';
 import { CommentSidebarProvider } from '../../providers/CommentSidebarProvider';
+import { syncPdfViewerIntegration } from '../../pdf/PdfIntegration';
 import { resolveCommentBoxDimensions } from '../../core/types';
 
 const suite = Mocha.suite;
@@ -767,5 +768,65 @@ suite('Plain Text (.txt) Mode End-to-End Test Suite', () => {
     }
     service.clearAllCaches();
     assert.ok(service.getComments(renamedDoc).some(c => c.id === added.id), 'back in database mode');
+  });
+
+  // Topology: fake vscode-office dir -> syncPdfViewerIntegration x2 -> pdfSaveComments -> store -> adapter
+  // Expected: injection is idempotent; PDF comments live in the store in any mode; sidebar context resolves.
+  test('Txt 17: PDF viewer integration patches vscode-office and stores PDF comments', async () => {
+    const office = path.join(tempDir, 'fake-office');
+    fs.mkdirSync(path.join(office, 'resource', 'pdf'), { recursive: true });
+    fs.mkdirSync(path.join(office, 'out'), { recursive: true });
+    fs.writeFileSync(path.join(office, 'resource', 'pdf', 'viewer.html'), '<html><head><script src="main.js"></script></head><body></body></html>');
+    fs.writeFileSync(
+      path.join(office, 'out', 'extension.js'),
+      'function zS(t,e){}var xP={};function ade(t,e,r){t.on("init",()=>{})}xP.commands.registerCommand("office.markdown.updateOmniCommentConfig",t=>{zS("updateOmniCommentConfig",t||{})});'
+    );
+    const extRoot = path.join(__dirname, '../../..');
+    syncPdfViewerIntegration(extRoot, office);
+    syncPdfViewerIntegration(extRoot, office); // idempotent
+    const html = fs.readFileSync(path.join(office, 'resource', 'pdf', 'viewer.html'), 'utf-8');
+    const host = fs.readFileSync(path.join(office, 'out', 'extension.js'), 'utf-8');
+    assert.strictEqual(html.split('omniPdfAnnotations.js').length - 1, 1, 'script injected exactly once');
+    assert.strictEqual(html.split('omniPdfAnnotations.css').length - 1, 1, 'styles injected exactly once');
+    assert.ok(fs.existsSync(path.join(office, 'resource', 'pdf', 'omniPdfAnnotations.js')), 'asset copied');
+    assert.strictEqual(host.split('t.on("omniCommand"').length - 1, 1, 'handler registration injected once');
+    assert.strictEqual(host.split('office.pdf.omniEmit').length - 1, 1, 'relay command injected once');
+    assert.doesNotThrow(() => new Function(host), 'patched host bundle still parses');
+    const viewerJs = fs.readFileSync(path.join(extRoot, 'media', 'pdf-viewer', 'omniPdfAnnotations.js'), 'utf-8');
+    assert.doesNotThrow(() => new Function(viewerJs), 'PDF viewer script parses');
+
+    // PDF comments go to the store regardless of omnicomment.storage
+    const pdfUri = vscode.Uri.file(path.join(tempDir, 'paper.pdf'));
+    const service = getCommentServiceForTesting();
+    const pdfComment = {
+      id: 'pdf-c1',
+      anchor: { text: 'cache layer', startLine: 0, startChar: 0, endLine: 0, endChar: 0,
+        pdf: { page: 1, kind: 'text', rects: [{ x: 0.1, y: 0.2, w: 0.2, h: 0.03 }] } },
+      content: 'Which lock?',
+      author: 'tester',
+      createdAt: new Date().toISOString()
+    };
+    const cfg = vscode.workspace.getConfiguration('omnicomment');
+    await cfg.update('storage', 'inFile', vscode.ConfigurationTarget.Global);
+    try {
+      assert.ok(await vscode.commands.executeCommand('omnicomment.pdfSaveComments', { uri: pdfUri.toString(), comments: [pdfComment] }));
+      service.clearAllCaches();
+      assert.strictEqual(service.getCommentsForUri(pdfUri)[0]?.content, 'Which lock?', 'stored even in inFile mode');
+    } finally {
+      await cfg.update('storage', undefined, vscode.ConfigurationTarget.Global);
+    }
+    await vscode.commands.executeCommand('omnicomment.pdfHello', { webviewId: 'w1', uri: pdfUri.toString() });
+
+    // Sidebar context: a PDF resolves to a store-backed adapter, and thread ops work on it
+    const ctx = await getActiveMarkdownContext(pdfUri);
+    assert.ok(ctx && ctx.editor === undefined && ctx.document.uri.toString() === pdfUri.toString());
+    const reply = await service.addReply(ctx!.document, 'pdf-c1', 'A mutex is enough');
+    assert.ok(reply, 'reply via adapter');
+    await service.resolveComment(ctx!.document, 'pdf-c1');
+    service.clearAllCaches();
+    const stored = service.getCommentsForUri(pdfUri)[0];
+    assert.strictEqual(stored.replies?.[0]?.content, 'A mutex is enough');
+    assert.strictEqual(stored.resolved, true);
+    assert.strictEqual((stored.anchor as any).pdf.page, 1, 'PDF anchor preserved');
   });
 });

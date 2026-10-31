@@ -16,6 +16,12 @@ const execAsync = promisify(exec);
  */
 export type CommentStorageMode = 'database' | 'inFile';
 
+// Invariant: Binary documents (PDF) keep comments in the extension store in every storage mode.
+// Example: isStoreOnlyUri(Uri.file('/w/paper.pdf')) => true; notes.txt => false.
+export function isStoreOnlyUri(uri: vscode.Uri): boolean {
+  return /\.pdf$/i.test(uri.path);
+}
+
 export class CommentService {
   private commentCache: Map<string, Comment[]> = new Map();
   private storageAdapter = new MarkdownStorageAdapter();
@@ -38,6 +44,39 @@ export class CommentService {
     return Boolean(this.store) && this.getStorageMode() === 'database';
   }
 
+  // Invariant: Comments for non-text documents (PDF) always come from the extension store.
+  // Why: Binary files cannot carry an in-file comment block, whatever omnicomment.storage says.
+  // Example: getCommentsForUri(Uri.file('/w/paper.pdf')) => comments saved from the PDF viewer.
+  public getCommentsForUri(uri: vscode.Uri): Comment[] {
+    const key = uri.toString();
+    if (!this.store) {
+      return [];
+    }
+    if (!this.commentCache.has(key)) {
+      this.commentCache.set(key, this.store.load(key));
+    }
+    return this.commentCache.get(key) || [];
+  }
+
+  public async saveCommentsForUri(uri: vscode.Uri, comments: Comment[]): Promise<boolean> {
+    if (!this.store) {
+      return false;
+    }
+    try {
+      this.store.save(uri.toString(), comments);
+    } catch (err) {
+      vscode.window.showErrorMessage(`OmniComment: failed to save comments (${String(err)})`);
+      return false;
+    }
+    this.commentCache.set(uri.toString(), [...comments]);
+    this.changeEmitter.fire(uri);
+    return true;
+  }
+
+  public getAuthorForUri(uri: vscode.Uri): Promise<string> {
+    return this.getGitUserName({ uri });
+  }
+
   public getStoreDescription(): string {
     return this.store ? `${this.store.kind}: ${this.store.location}` : 'none';
   }
@@ -48,7 +87,7 @@ export class CommentService {
   // Invariant: Return explicitly configured defaultAuthor, falling back to git user.name or 'user'.
   // Why: Allows users to configure their author identity directly in comment box settings.
   // Example: omnicomment.commentBox.defaultAuthor = 'Alice' -> returns 'Alice'.
-  public async getGitUserName(document: vscode.TextDocument): Promise<string> {
+  public async getGitUserName(document: { uri: vscode.Uri }): Promise<string> {
     const omniConfig = vscode.workspace.getConfiguration('omnicomment');
     const configuredAuthor = omniConfig.get<string>('commentBox.defaultAuthor')?.trim();
     if (configuredAuthor) {
@@ -69,6 +108,10 @@ export class CommentService {
    * Parse comments from a markdown document
    */
   parseComments(document: vscode.TextDocument): Comment[] {
+    if (isStoreOnlyUri(document.uri)) {
+      this.commentCache.delete(document.uri.toString());
+      return this.getCommentsForUri(document.uri);
+    }
     const uri = document.uri.toString();
     const comments = this.isDatabaseMode()
       ? this.store!.load(uri)
@@ -81,6 +124,9 @@ export class CommentService {
    * Get cached comments for a document
    */
   getComments(document: vscode.TextDocument): Comment[] {
+    if (isStoreOnlyUri(document.uri)) {
+      return this.getCommentsForUri(document.uri);
+    }
     const uri = document.uri.toString();
     if (!this.commentCache.has(uri)) {
       return this.parseComments(document);
@@ -92,6 +138,9 @@ export class CommentService {
    * Save comments for a document: to the extension store (database mode) or into the file.
    */
   async saveComments(document: vscode.TextDocument, comments: Comment[]): Promise<boolean> {
+    if (isStoreOnlyUri(document.uri)) {
+      return this.saveCommentsForUri(document.uri, comments);
+    }
     if (!this.isDatabaseMode()) {
       return this.saveCommentsInFile(document, comments);
     }

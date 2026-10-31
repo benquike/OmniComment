@@ -1,0 +1,668 @@
+/*
+ * OmniComment for the vscode-office PDF viewer (pdf.js 3.x).
+ *
+ * Injected into resource/pdf/viewer.html by the OmniComment extension. Adds:
+ *   - text-selection comments (floating "💬 Comment" chip) and rectangular region comments
+ *     ("▭ Region" toggle in the margin header, or Alt+drag on a page)
+ *   - highlights drawn in page-relative percentages, so they survive zoom/rotation re-renders
+ *   - a Google-Docs-style comment margin on the right with threads, replies (incl. replying to a
+ *     specific message), resolve/reopen, delete, collapse
+ *
+ * Storage: comments live in the OmniComment extension's database. Protocol (via vscodeEvent):
+ *   webview -> host : emit('omniCommand', ['omnicomment.pdfHello', { webviewId, uri }])
+ *                     emit('omniCommand', ['omnicomment.pdfSaveComments', { uri, comments }])
+ *   host -> webview : 'omniSetComments' { webviewId?, uri, comments, author }
+ */
+(function () {
+  'use strict';
+  if (window.__omniPdfLoaded) return;
+  window.__omniPdfLoaded = true;
+  // The script is injected in <head>; build the UI once <body> exists.
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', start, { once: true });
+  } else {
+    start();
+  }
+
+  function start() {
+
+  const PANEL_WIDTH = 300;
+  const CARD_GAP = 8;
+  const webviewId = 'pdf-' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+
+  let documentUri = '';
+  let author = 'user';
+  let comments = [];
+  let focusedId = null;
+  let draft = null; // { page, kind, rects, text }
+  let regionMode = false;
+  let replyState = null; // { commentId, targetId }
+  let hostConnected = false;
+  const collapsed = new Set();
+  const cardHeights = new Map();
+
+  // ---------- helpers ----------
+  function generateId() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    return 'c-' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+  }
+  function escapeHtml(s) {
+    return String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+  function renderText(s) {
+    let html = escapeHtml(s);
+    html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
+    html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    html = html.replace(/(^|[^*])\*([^*]+)\*/g, '$1<em>$2</em>');
+    return html.replace(/\n/g, '<br>');
+  }
+  function snippet(s, max) {
+    const flat = String(s || '').replace(/\s+/g, ' ').trim();
+    const limit = max || 60;
+    return flat.length > limit ? flat.slice(0, limit - 1) + '…' : flat;
+  }
+  function formatTime(iso) {
+    try {
+      return new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    } catch {
+      return '';
+    }
+  }
+  function initial(name) {
+    return (String(name || '?').trim()[0] || '?').toUpperCase();
+  }
+  function send(command, payload) {
+    if (window.vscodeEvent) window.vscodeEvent.emit('omniCommand', [command, payload]);
+  }
+  function findThreadItem(comment, id) {
+    if (!comment || !id) return null;
+    if (id === comment.id) return { id: comment.id, author: comment.author, content: comment.content };
+    const r = (comment.replies || []).find(x => x.id === id);
+    return r ? { id: r.id, author: r.author, content: r.content } : null;
+  }
+
+  // ---------- DOM anchors ----------
+  function viewerContainer() {
+    return document.getElementById('viewerContainer');
+  }
+  function pageEl(pageNumber) {
+    return document.querySelector('#viewer .page[data-page-number="' + pageNumber + '"]');
+  }
+  function pageOfNode(node) {
+    const el = node && (node.nodeType === 1 ? node : node.parentElement);
+    return el ? el.closest('#viewer .page[data-page-number]') : null;
+  }
+
+  // Invariant: Every rendered page carries one overlay for highlights and region drawing.
+  // Why: pdf.js rebuilds canvas/text layers on zoom; percentages inside the page div keep
+  //      highlights aligned without recomputing anything.
+  function ensureOverlay(page) {
+    let overlay = page.querySelector(':scope > .omni-pdf-overlay');
+    if (!overlay) {
+      overlay = document.createElement('div');
+      overlay.className = 'omni-pdf-overlay';
+      page.appendChild(overlay);
+    }
+    overlay.classList.toggle('is-region-mode', regionMode);
+    return overlay;
+  }
+
+  // ---------- highlights ----------
+  function renderHighlights() {
+    document.querySelectorAll('#viewer .page[data-page-number]').forEach(page => {
+      const overlay = ensureOverlay(page);
+      overlay.querySelectorAll('.omni-pdf-hl').forEach(n => n.remove());
+      const pageNumber = Number(page.getAttribute('data-page-number'));
+      const items = comments.filter(c => !c.resolved && c.anchor && c.anchor.pdf && c.anchor.pdf.page === pageNumber);
+      if (draft && draft.page === pageNumber) items.push({ id: '__draft', anchor: { pdf: draft } });
+      for (const c of items) {
+        for (const r of c.anchor.pdf.rects || []) {
+          const hl = document.createElement('div');
+          hl.className =
+            'omni-pdf-hl' +
+            (c.anchor.pdf.kind === 'region' ? ' is-region' : '') +
+            (c.id === focusedId ? ' is-focused' : '') +
+            (c.id === '__draft' ? ' is-draft' : '');
+          hl.dataset.commentId = c.id;
+          hl.style.left = r.x * 100 + '%';
+          hl.style.top = r.y * 100 + '%';
+          hl.style.width = r.w * 100 + '%';
+          hl.style.height = r.h * 100 + '%';
+          overlay.appendChild(hl);
+        }
+      }
+    });
+  }
+
+  // Viewport y (relative to the panel) of a comment's first rect, or null if its page isn't laid out.
+  function anchorTopInPanel(pdfAnchor, panelRect) {
+    const page = pageEl(pdfAnchor.page);
+    if (!page || !pdfAnchor.rects || !pdfAnchor.rects.length) return null;
+    const pr = page.getBoundingClientRect();
+    if (pr.height === 0) return null;
+    const minY = Math.min(...pdfAnchor.rects.map(r => r.y));
+    return pr.top + minY * pr.height - panelRect.top;
+  }
+
+  // ---------- selection -> rects ----------
+  function selectionToAnchor() {
+    const sel = document.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
+    const text = sel.toString().replace(/\s+/g, ' ').trim();
+    if (!text) return null;
+    const range = sel.getRangeAt(0);
+    const page = pageOfNode(range.startContainer);
+    if (!page || !page.querySelector('.textLayer')?.contains(range.startContainer)) return null;
+    const pr = page.getBoundingClientRect();
+    const rects = Array.from(range.getClientRects())
+      .filter(r => r.width > 1 && r.height > 1)
+      .filter(r => r.bottom > pr.top && r.top < pr.bottom)
+      .map(r => ({
+        x: (r.left - pr.left) / pr.width,
+        y: (r.top - pr.top) / pr.height,
+        w: r.width / pr.width,
+        h: r.height / pr.height
+      }));
+    if (!rects.length) return null;
+    return { page: Number(page.getAttribute('data-page-number')), kind: 'text', rects: mergeRects(rects), text };
+  }
+
+  // Merge rects on the same visual line so a selection renders as one band per line.
+  function mergeRects(rects) {
+    const sorted = rects.slice().sort((a, b) => a.y - b.y || a.x - b.x);
+    const out = [];
+    for (const r of sorted) {
+      const last = out[out.length - 1];
+      if (last && Math.abs(last.y - r.y) < r.h * 0.5 && r.x <= last.x + last.w + 0.01) {
+        const right = Math.max(last.x + last.w, r.x + r.w);
+        last.y = Math.min(last.y, r.y);
+        last.h = Math.max(last.h, r.h);
+        last.w = right - last.x;
+      } else {
+        out.push({ ...r });
+      }
+    }
+    return out;
+  }
+
+  // ---------- selection chip ----------
+  const chip = document.createElement('button');
+  chip.type = 'button';
+  chip.className = 'omni-pdf-chip';
+  chip.textContent = '💬 Comment';
+  chip.hidden = true;
+  chip.addEventListener('mousedown', e => {
+    e.preventDefault();
+    e.stopPropagation();
+    const anchor = selectionToAnchor();
+    chip.hidden = true;
+    if (anchor) startDraft(anchor);
+  });
+  document.body.appendChild(chip);
+
+  function updateChip() {
+    const anchor = regionMode ? null : selectionToAnchor();
+    if (!anchor) {
+      chip.hidden = true;
+      return;
+    }
+    const sel = document.getSelection();
+    const rects = Array.from(sel.getRangeAt(0).getClientRects()).filter(r => r.width > 1);
+    const last = rects[rects.length - 1];
+    if (!last) {
+      chip.hidden = true;
+      return;
+    }
+    chip.hidden = false;
+    chip.style.top = Math.max(4, last.top - 34) + 'px';
+    chip.style.left = Math.min(window.innerWidth - PANEL_WIDTH - 120, Math.max(4, last.right - 40)) + 'px';
+  }
+  let chipTimer = null;
+  document.addEventListener('selectionchange', () => {
+    clearTimeout(chipTimer);
+    chipTimer = setTimeout(updateChip, 60);
+  });
+
+  // ---------- region drawing ----------
+  let drawing = null; // { page, overlay, startX, startY, box }
+  document.addEventListener(
+    'mousedown',
+    e => {
+      if (e.button !== 0) return;
+      if (!(regionMode || e.altKey)) return;
+      const page = e.target.closest && e.target.closest('#viewer .page[data-page-number]');
+      if (!page) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const overlay = ensureOverlay(page);
+      const pr = page.getBoundingClientRect();
+      const box = document.createElement('div');
+      box.className = 'omni-pdf-hl is-region is-draft';
+      overlay.appendChild(box);
+      drawing = { page, pr, startX: (e.clientX - pr.left) / pr.width, startY: (e.clientY - pr.top) / pr.height, box };
+    },
+    true
+  );
+  document.addEventListener('mousemove', e => {
+    if (!drawing) return;
+    const { pr, startX, startY, box } = drawing;
+    const x = Math.min(1, Math.max(0, (e.clientX - pr.left) / pr.width));
+    const y = Math.min(1, Math.max(0, (e.clientY - pr.top) / pr.height));
+    const r = { x: Math.min(startX, x), y: Math.min(startY, y), w: Math.abs(x - startX), h: Math.abs(y - startY) };
+    Object.assign(box.style, { left: r.x * 100 + '%', top: r.y * 100 + '%', width: r.w * 100 + '%', height: r.h * 100 + '%' });
+    drawing.rect = r;
+  });
+  document.addEventListener('mouseup', () => {
+    if (!drawing) return;
+    const { page, rect, box } = drawing;
+    drawing = null;
+    box.remove();
+    if (!rect || rect.w < 0.01 || rect.h < 0.01) return;
+    const pageNumber = Number(page.getAttribute('data-page-number'));
+    startDraft({ page: pageNumber, kind: 'region', rects: [rect], text: '' });
+  });
+
+  // ---------- click on highlighted text focuses its thread ----------
+  document.addEventListener('click', e => {
+    if (drawing || e.target.closest('#omni-pdf-panel') || e.target === chip) return;
+    const page = e.target.closest && e.target.closest('#viewer .page[data-page-number]');
+    if (!page) return;
+    const sel = document.getSelection();
+    if (sel && !sel.isCollapsed) return;
+    const pr = page.getBoundingClientRect();
+    const px = (e.clientX - pr.left) / pr.width;
+    const py = (e.clientY - pr.top) / pr.height;
+    const pageNumber = Number(page.getAttribute('data-page-number'));
+    const hit = comments.find(
+      c =>
+        !c.resolved &&
+        c.anchor?.pdf?.page === pageNumber &&
+        (c.anchor.pdf.rects || []).some(r => px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h)
+    );
+    if (hit) {
+      focusedId = hit.id;
+      collapsed.delete(hit.id);
+      render();
+    }
+  });
+
+  // ---------- comment panel ----------
+  const panel = document.createElement('div');
+  panel.id = 'omni-pdf-panel';
+  panel.innerHTML =
+    '<div class="omni-pdf-panel__header">' +
+    '<span class="omni-pdf-panel__title">💬 Comments <span class="omni-pdf-count"></span></span>' +
+    '<button type="button" class="omni-pdf-btn" data-action="toggle-region" title="Comment on a rectangular region (or Alt+drag on a page)">▭ Region</button>' +
+    '<button type="button" class="omni-pdf-btn" data-action="toggle-panel" title="Hide/show the comment margin">⇥</button>' +
+    '</div><div class="omni-pdf-warning">⚠ OmniComment is not connected yet. Restart VS Code once (fully quit and reopen) so comments on this PDF can be saved.</div>' +
+    '<div class="omni-pdf-panel__cards"></div>';
+  document.body.appendChild(panel);
+  const cardsEl = panel.querySelector('.omni-pdf-panel__cards');
+
+  function layoutViewer() {
+    const vc = viewerContainer();
+    if (!vc) return;
+    const hidden = panel.classList.contains('is-hidden');
+    vc.style.right = hidden ? '' : PANEL_WIDTH + 'px';
+    const top = vc.getBoundingClientRect().top;
+    panel.style.top = Math.max(0, top) + 'px';
+  }
+
+  function startDraft(anchor) {
+    draft = anchor;
+    replyState = null;
+    focusedId = '__draft';
+    const sel = document.getSelection();
+    if (sel) sel.removeAllRanges();
+    render();
+    // pdf.js moves focus to the viewer on mouseup; focus the draft after that gesture ends.
+    const focusDraft = () => setTimeout(() => panel.querySelector('#omni-pdf-draft-input')?.focus(), 0);
+    focusDraft();
+    document.addEventListener('mouseup', focusDraft, { once: true, capture: true });
+    setTimeout(focusDraft, 150);
+  }
+
+  function threadHtml(c) {
+    const isCollapsed = collapsed.has(c.id);
+    const replies = c.replies || [];
+    const quote = c.anchor?.pdf?.kind === 'region'
+      ? '▭ Region on page ' + c.anchor.pdf.page
+      : '“' + escapeHtml(snippet(c.anchor?.text, 80)) + '” · p.' + (c.anchor?.pdf?.page ?? '?');
+    const replyingHere = replyState && replyState.commentId === c.id;
+    const target = replyingHere ? findThreadItem(c, replyState.targetId) : null;
+    return (
+      '<div class="omni-pdf-card' + (c.id === focusedId ? ' is-focused' : '') + (c.resolved ? ' is-resolved' : '') +
+      (isCollapsed ? ' is-collapsed' : '') + '" data-comment-id="' + escapeHtml(c.id) + '">' +
+      '<div class="omni-pdf-card__head" data-action="focus" data-comment-id="' + escapeHtml(c.id) + '">' +
+      '<span class="omni-pdf-avatar">' + escapeHtml(initial(c.author)) + '</span>' +
+      '<span class="omni-pdf-author">' + escapeHtml(c.author) + '</span>' +
+      '<span class="omni-pdf-time">' + escapeHtml(formatTime(c.createdAt)) + '</span>' +
+      (c.resolved ? '<span class="omni-pdf-badge">Resolved</span>' : '') +
+      '<span class="omni-pdf-actions">' +
+      '<button class="omni-pdf-icon" data-action="reply" data-comment-id="' + escapeHtml(c.id) + '" title="Reply">↩</button>' +
+      '<button class="omni-pdf-icon" data-action="resolve" data-comment-id="' + escapeHtml(c.id) + '" title="' + (c.resolved ? 'Reopen' : 'Resolve') + '">' + (c.resolved ? '↺' : '✓') + '</button>' +
+      '<button class="omni-pdf-icon is-danger" data-action="delete" data-comment-id="' + escapeHtml(c.id) + '" title="Delete thread">🗑</button>' +
+      '<button class="omni-pdf-icon" data-action="collapse" data-comment-id="' + escapeHtml(c.id) + '" title="Collapse">' + (isCollapsed ? '▸' : '▾') + '</button>' +
+      '</span></div>' +
+      (isCollapsed
+        ? ''
+        : '<div class="omni-pdf-quote">' + quote + '</div>' +
+          '<div class="omni-pdf-text">' + renderText(c.content) + '</div>' +
+          replies
+            .map(r => {
+              const t = findThreadItem(c, r.inReplyTo);
+              return (
+                '<div class="omni-pdf-reply" data-reply-id="' + escapeHtml(r.id) + '">' +
+                '<div class="omni-pdf-reply__head"><span class="omni-pdf-avatar is-reply">' + escapeHtml(initial(r.author)) + '</span>' +
+                '<span class="omni-pdf-author">' + escapeHtml(r.author) + '</span>' +
+                '<span class="omni-pdf-time">' + escapeHtml(formatTime(r.createdAt)) + '</span>' +
+                '<span class="omni-pdf-actions">' +
+                '<button class="omni-pdf-icon" data-action="reply" data-comment-id="' + escapeHtml(c.id) + '" data-reply-to="' + escapeHtml(r.id) + '" title="Reply to ' + escapeHtml(r.author) + '">↩</button>' +
+                '<button class="omni-pdf-icon is-danger" data-action="delete-reply" data-comment-id="' + escapeHtml(c.id) + '" data-reply-id="' + escapeHtml(r.id) + '" title="Delete reply">🗑</button>' +
+                '</span></div>' +
+                (t ? '<div class="omni-pdf-reply-quote">↪ <b>@' + escapeHtml(t.author) + '</b>: “' + escapeHtml(snippet(t.content)) + '”</div>' : '') +
+                '<div class="omni-pdf-text">' + renderText(r.content) + '</div></div>'
+              );
+            })
+            .join('') +
+          (replyingHere
+            ? '<div class="omni-pdf-composer">' +
+              (target
+                ? '<div class="omni-pdf-reply-quote">Replying to <b>@' + escapeHtml(target.author) + '</b>: “' + escapeHtml(snippet(target.content, 50)) + '” <button class="omni-pdf-icon" data-action="clear-target" data-comment-id="' + escapeHtml(c.id) + '" title="Reply to the whole thread">✕</button></div>'
+                : '') +
+              '<textarea id="omni-pdf-reply-input" rows="2" placeholder="Reply… (Ctrl+Enter to send, Esc to cancel)"></textarea>' +
+              '<div class="omni-pdf-composer__actions"><button class="omni-pdf-btn" data-action="cancel-reply">Cancel</button>' +
+              '<button class="omni-pdf-btn is-primary" data-action="submit-reply" data-comment-id="' + escapeHtml(c.id) + '">Reply</button></div></div>'
+            : '<button class="omni-pdf-reply-trigger" data-action="reply" data-comment-id="' + escapeHtml(c.id) + '">↩ Reply…</button>')) +
+      '</div>'
+    );
+  }
+
+  function draftHtml() {
+    const quote = draft.kind === 'region' ? '▭ Region on page ' + draft.page : '“' + escapeHtml(snippet(draft.text, 80)) + '” · p.' + draft.page;
+    return (
+      '<div class="omni-pdf-card is-focused is-draft" data-comment-id="__draft">' +
+      '<div class="omni-pdf-quote">' + quote + '</div>' +
+      '<textarea id="omni-pdf-draft-input" rows="3" placeholder="Add a comment… (Ctrl+Enter to save, Esc to cancel)"></textarea>' +
+      '<div class="omni-pdf-composer__actions"><button class="omni-pdf-btn" data-action="cancel-draft">Cancel</button>' +
+      '<button class="omni-pdf-btn is-primary" data-action="submit-draft">Comment</button></div></div>'
+    );
+  }
+
+  // Invariant: Cards sit next to their anchor; overlapping cards are pushed down in page order.
+  // Why: Mirrors a document-review margin; the focused card wins its preferred position.
+  function positionCards() {
+    const panelRect = cardsEl.getBoundingClientRect();
+    const cards = Array.from(cardsEl.querySelectorAll('.omni-pdf-card'));
+    const entries = cards.map(el => {
+      const id = el.getAttribute('data-comment-id');
+      const c = id === '__draft' ? { anchor: { pdf: draft } } : comments.find(x => x.id === id);
+      const top = c && c.anchor && c.anchor.pdf ? anchorTopInPanel(c.anchor.pdf, panelRect) : null;
+      return { el, id, top };
+    });
+    entries.sort((a, b) => (a.top ?? 1e9) - (b.top ?? 1e9));
+    let cursor = 0;
+    for (const e of entries) {
+      if (e.top === null) {
+        e.el.style.display = 'none';
+        continue;
+      }
+      e.el.style.display = '';
+      const h = e.el.offsetHeight || cardHeights.get(e.id) || 80;
+      cardHeights.set(e.id, h);
+      const y = Math.max(e.top, cursor);
+      e.el.style.transform = 'translateY(' + Math.round(y) + 'px)';
+      cursor = y + h + CARD_GAP;
+    }
+  }
+
+  function render() {
+    renderHighlights();
+    const visible = comments.slice().sort((a, b) => {
+      const pa = a.anchor?.pdf, pb = b.anchor?.pdf;
+      return (pa?.page || 0) - (pb?.page || 0) || (pa?.rects?.[0]?.y || 0) - (pb?.rects?.[0]?.y || 0);
+    });
+    const draftInput = panel.querySelector('#omni-pdf-draft-input');
+    const replyInput = panel.querySelector('#omni-pdf-reply-input');
+    const keepDraft = draftInput ? draftInput.value : '';
+    const keepReply = replyInput ? replyInput.value : '';
+    cardsEl.innerHTML = visible.map(threadHtml).join('') + (draft ? draftHtml() : '');
+    if (keepDraft && panel.querySelector('#omni-pdf-draft-input')) panel.querySelector('#omni-pdf-draft-input').value = keepDraft;
+    if (keepReply && panel.querySelector('#omni-pdf-reply-input')) panel.querySelector('#omni-pdf-reply-input').value = keepReply;
+    panel.querySelector('.omni-pdf-count').textContent = '(' + comments.filter(c => !c.resolved).length + ')';
+    panel.querySelector('[data-action="toggle-region"]').classList.toggle('is-active', regionMode);
+    layoutViewer();
+    positionCards();
+  }
+
+  function save() {
+    if (!documentUri || !hostConnected) return;
+    send('omnicomment.pdfSaveComments', { uri: documentUri, comments });
+  }
+
+  function submitDraft() {
+    const input = panel.querySelector('#omni-pdf-draft-input');
+    const content = input ? input.value.trim() : '';
+    if (!content || !draft) return;
+    const pageIndex = draft.page - 1;
+    const c = {
+      id: generateId(),
+      anchor: {
+        text: draft.kind === 'region' ? '[Region on page ' + draft.page + ']' : draft.text,
+        startLine: pageIndex,
+        startChar: 0,
+        endLine: pageIndex,
+        endChar: 0,
+        pdf: { page: draft.page, kind: draft.kind, rects: draft.rects }
+      },
+      content,
+      author,
+      createdAt: new Date().toISOString()
+    };
+    comments.push(c);
+    draft = null;
+    focusedId = c.id;
+    render();
+    save();
+  }
+
+  function submitReply(commentId) {
+    const input = panel.querySelector('#omni-pdf-reply-input');
+    const content = input ? input.value.trim() : '';
+    const c = comments.find(x => x.id === commentId);
+    if (!content || !c) return;
+    const reply = { id: generateId(), content, author, createdAt: new Date().toISOString() };
+    if (replyState && findThreadItem(c, replyState.targetId)) reply.inReplyTo = replyState.targetId;
+    (c.replies = c.replies || []).push(reply);
+    replyState = null;
+    render();
+    save();
+  }
+
+  panel.addEventListener('click', e => {
+    const btn = e.target.closest('[data-action]');
+    if (!btn) return;
+    const action = btn.getAttribute('data-action');
+    const id = btn.getAttribute('data-comment-id');
+    const c = comments.find(x => x.id === id);
+    switch (action) {
+      case 'toggle-region':
+        regionMode = !regionMode;
+        render();
+        return;
+      case 'toggle-panel':
+        panel.classList.toggle('is-hidden');
+        layoutViewer();
+        return;
+      case 'focus':
+        if (e.target.closest('.omni-pdf-actions')) return;
+        focusedId = id;
+        collapsed.delete(id);
+        scrollToComment(id);
+        render();
+        return;
+      case 'collapse':
+        collapsed.has(id) ? collapsed.delete(id) : collapsed.add(id);
+        render();
+        return;
+      case 'reply':
+        collapsed.delete(id);
+        replyState = { commentId: id, targetId: btn.getAttribute('data-reply-to') || null };
+        focusedId = id;
+        render();
+        setTimeout(() => panel.querySelector('#omni-pdf-reply-input')?.focus(), 20);
+        return;
+      case 'clear-target':
+        if (replyState) replyState.targetId = null;
+        render();
+        return;
+      case 'cancel-reply':
+        replyState = null;
+        render();
+        return;
+      case 'submit-reply':
+        submitReply(id);
+        return;
+      case 'resolve':
+        if (!c) return;
+        c.resolved = !c.resolved;
+        render();
+        save();
+        return;
+      case 'delete':
+        comments = comments.filter(x => x.id !== id);
+        if (focusedId === id) focusedId = null;
+        render();
+        save();
+        return;
+      case 'delete-reply': {
+        if (!c) return;
+        const rid = btn.getAttribute('data-reply-id');
+        c.replies = (c.replies || []).filter(r => r.id !== rid);
+        render();
+        save();
+        return;
+      }
+      case 'cancel-draft':
+        draft = null;
+        focusedId = null;
+        render();
+        return;
+      case 'submit-draft':
+        submitDraft();
+        return;
+    }
+  });
+
+  panel.addEventListener('keydown', e => {
+    const isDraft = e.target.id === 'omni-pdf-draft-input';
+    const isReply = e.target.id === 'omni-pdf-reply-input';
+    if (!isDraft && !isReply) return;
+    e.stopPropagation(); // keep pdf.js shortcuts (n/p/arrows) out of the textarea
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      if (isDraft) submitDraft();
+      else submitReply(replyState && replyState.commentId);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      if (isDraft) draft = null;
+      else replyState = null;
+      render();
+    }
+  });
+
+  function scrollToComment(id) {
+    const c = comments.find(x => x.id === id);
+    const app = window.PDFViewerApplication;
+    if (!c || !c.anchor?.pdf || !app || !app.pdfViewer) return;
+    const page = pageEl(c.anchor.pdf.page);
+    const vc = viewerContainer();
+    if (page && vc) {
+      const y = page.offsetTop + (c.anchor.pdf.rects?.[0]?.y || 0) * page.offsetHeight - 80;
+      vc.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
+    } else {
+      app.page = c.anchor.pdf.page;
+    }
+  }
+
+  // ---------- host messages ----------
+  // vscodeEvent.on() keeps one handler per event and the viewer owns 'open', so read it passively.
+  window.addEventListener('message', ({ data }) => {
+    if (!data || typeof data !== 'object') return;
+    if (data.type === 'open' && data.content && typeof data.content.documentCacheId === 'string') {
+      const id = data.content.documentCacheId;
+      documentUri = id.slice(id.indexOf(':') + 1);
+      send('omnicomment.pdfHello', { webviewId, uri: documentUri });
+      // Invariant: Without an answer from the extension, comments could not be saved; say so.
+      // Why: vscode-office's host is patched by OmniComment and only picks that up after a restart.
+      // Example: first start after installing -> banner "Restart VS Code once…".
+      setTimeout(() => {
+        if (!hostConnected) {
+          panel.classList.add('is-disconnected');
+          render();
+        }
+      }, 3000);
+    }
+  });
+  if (window.vscodeEvent) {
+    window.vscodeEvent.on('omniSetComments', payload => {
+      if (!payload) return;
+      const mine = payload.webviewId ? payload.webviewId === webviewId : payload.uri === documentUri;
+      if (!mine) return;
+      hostConnected = true;
+      panel.classList.remove('is-disconnected');
+      if (payload.uri) documentUri = payload.uri;
+      if (payload.author) author = payload.author;
+      comments = Array.isArray(payload.comments) ? payload.comments.filter(c => c.anchor && c.anchor.pdf) : [];
+      render();
+    });
+    window.vscodeEvent.on('omniFocusComment', payload => {
+      if (!payload || payload.uri !== documentUri) return;
+      focusedId = payload.commentId;
+      collapsed.delete(payload.commentId);
+      scrollToComment(payload.commentId);
+      render();
+    });
+  }
+
+  // ---------- keep in sync with pdf.js rendering ----------
+  function hookPdfJs() {
+    const app = window.PDFViewerApplication;
+    if (!app || !app.eventBus) {
+      setTimeout(hookPdfJs, 200);
+      return;
+    }
+    ['pagerendered', 'textlayerrendered', 'scalechanging', 'rotationchanging', 'pagesloaded', 'updateviewarea'].forEach(evt =>
+      app.eventBus.on(evt, () => requestAnimationFrame(render))
+    );
+  }
+  hookPdfJs();
+  window.addEventListener('resize', () => requestAnimationFrame(render));
+  document.addEventListener(
+    'scroll',
+    e => {
+      if (e.target && e.target.id === 'viewerContainer') requestAnimationFrame(positionCards);
+    },
+    true
+  );
+
+  // Test/debug hook (used by OmniComment's automated UI checks).
+  window.__omniPdfState = () => ({
+    documentUri,
+    webviewId,
+    commentCount: comments.length,
+    highlightCount: document.querySelectorAll('.omni-pdf-hl:not(.is-draft)').length,
+    cardCount: cardsEl.querySelectorAll('.omni-pdf-card:not(.is-draft)').length,
+    hasDraft: Boolean(draft),
+    hostConnected,
+    regionMode,
+    chipVisible: !chip.hidden,
+    comments: comments.map(c => ({ id: c.id, text: c.anchor?.text, kind: c.anchor?.pdf?.kind, page: c.anchor?.pdf?.page, replies: (c.replies || []).length, resolved: !!c.resolved }))
+  });
+  }
+})();
