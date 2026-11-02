@@ -3,17 +3,39 @@
  * Aligned with W3C Web Annotation Data Model
  */
 
+export interface PdfRect {
+  /** Page-relative left offset in [0, 1] */
+  x: number;
+  /** Page-relative top offset in [0, 1] */
+  y: number;
+  /** Page-relative width in [0, 1] */
+  w: number;
+  /** Page-relative height in [0, 1] */
+  h: number;
+}
+
+export interface PdfCommentAnchor {
+  /** 1-based PDF page number */
+  page: number;
+  /** Highlighted text selection or drawn rectangular region */
+  kind: 'text' | 'region';
+  /** Normalized bounding boxes relative to the PDF page dimensions (0..1) */
+  rects: PdfRect[];
+}
+
 export interface CommentAnchor {
-  /** The highlighted text snippet */
+  /** The highlighted text snippet (or "[Region on page N]" for PDF region comments) */
   text: string;
-  /** Start line number (0-based) */
+  /** Start line number (0-based; for PDFs, 0-based page index) */
   startLine: number;
   /** Start character offset within the start line */
   startChar: number;
-  /** End line number (0-based) */
+  /** End line number (0-based; for PDFs, 0-based page index) */
   endLine: number;
   /** End character offset within the end line */
   endChar: number;
+  /** Present when the comment is anchored on a PDF page */
+  pdf?: PdfCommentAnchor;
 }
 
 export interface W3CTextQuoteSelector {

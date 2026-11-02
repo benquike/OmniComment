@@ -19,7 +19,7 @@ import {
 import { CommentCodeActionProvider } from '../../providers/CommentCodeActionProvider';
 import { OmniCommentInlineItem, describeReplyTarget } from '../../providers/InlineCommentController';
 import { CommentSidebarProvider } from '../../providers/CommentSidebarProvider';
-import { syncPdfViewerIntegration } from '../../pdf/PdfIntegration';
+import { syncPdfViewerIntegration, syncVscodePdfIntegration } from '../../pdf/PdfIntegration';
 import { resolveCommentBoxDimensions } from '../../core/types';
 
 const suite = Mocha.suite;
@@ -794,6 +794,27 @@ suite('Plain Text (.txt) Mode End-to-End Test Suite', () => {
     assert.doesNotThrow(() => new Function(host), 'patched host bundle still parses');
     const viewerJs = fs.readFileSync(path.join(extRoot, 'media', 'pdf-viewer', 'omniPdfAnnotations.js'), 'utf-8');
     assert.doesNotThrow(() => new Function(viewerJs), 'PDF viewer script parses');
+
+    // Also patch mathematic.vscode-pdf (pdf.view) idempotently and verify its bundle still parses
+    const vscodePdf = path.join(tempDir, 'fake-vscode-pdf');
+    fs.mkdirSync(path.join(vscodePdf, 'assets'), { recursive: true });
+    fs.mkdirSync(path.join(vscodePdf, 'dist'), { recursive: true });
+    fs.writeFileSync(
+      path.join(vscodePdf, 'dist', 'extension.js'),
+      'var g=class{_webviews=new Set;add(t,a){let i={resource:t.toString(),webviewPanel:a};this._webviews.add(i),a.onDidDispose(()=>{this._webviews.delete(i)})}};' +
+        'var m=class{resolveCustomEditor(t,a){a.webview.onDidReceiveMessage(async s=>{})}getHtmlForWebview(t,a,i){let s=x=>x,f={url:`${a.asWebviewUri(t.uri)}`};return `<link rel="stylesheet" href="${s("main.css")}"><script src="${s("main.mjs")}" type="module"></script>`}};' +
+        'function U(e){e.subscriptions.push(m.register(e))}'
+    );
+    syncVscodePdfIntegration(extRoot, vscodePdf);
+    syncVscodePdfIntegration(extRoot, vscodePdf); // idempotent
+    const vpdfHost = fs.readFileSync(path.join(vscodePdf, 'dist', 'extension.js'), 'utf-8');
+    assert.ok(fs.existsSync(path.join(vscodePdf, 'assets', 'omniPdfAnnotations.js')), 'vscode-pdf asset copied');
+    assert.strictEqual(vpdfHost.split('globalThis.__omniVscodePdfPanels.delete').length - 1, 1, 'panel set hook injected once');
+    assert.strictEqual(vpdfHost.split('omniCommand').length - 1, 1, 'message relay injected once');
+    assert.strictEqual(vpdfHost.split('documentUri:').length - 1, 1, 'documentUri config injected once');
+    assert.strictEqual(vpdfHost.split('omniPdfAnnotations.js').length - 1, 1, 'script tag injected once');
+    assert.strictEqual(vpdfHost.split('vscodePdf.omniEmit').length - 1, 1, 'emit command injected once');
+    assert.doesNotThrow(() => new Function(vpdfHost), 'patched vscode-pdf host bundle still parses');
 
     // PDF comments go to the store regardless of omnicomment.storage
     const pdfUri = vscode.Uri.file(path.join(tempDir, 'paper.pdf'));

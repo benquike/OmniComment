@@ -54,12 +54,12 @@ The following commands are registered in VS Code and can be executed via `vscode
 
 ### 1. Retrieve Comments (`omnicomment.agent.getComments`)
 
-Fetches all comments or a filtered subset from the active editor or a specified document URI.
+Fetches all comments or a filtered subset from the active editor/PDF viewer tab or a specified document URI (including `.pdf`, `.md`, `.txt`, and source files).
 
 #### Arguments
 ```typescript
 interface GetCommentsArgs {
-  /** Optional document URI string (e.g. "file:///path/to/doc.md") or vscode.Uri. Defaults to active editor. */
+  /** Optional document path or URI string (e.g. "/path/to/paper.pdf" or "file:///path/to/doc.md"). Defaults to active editor/PDF tab. */
   uri?: string | vscode.Uri;
   /** Whether to include resolved threads. Defaults to true. */
   includeResolved?: boolean;
@@ -70,9 +70,33 @@ interface GetCommentsArgs {
 `Promise<Comment[]>`
 
 ```typescript
+// Active editor or PDF viewer tab:
 const comments = await vscode.commands.executeCommand('omnicomment.agent.getComments', {
   includeResolved: false // Retrieve only unresolved/active comments
 });
+
+// Specific PDF or text file by path:
+const pdfComments = await vscode.commands.executeCommand('omnicomment.agent.getComments', {
+  uri: '/abs/path/to/paper.pdf'
+});
+```
+
+#### Reading Comments Directly from SQLite (Headless CLI / Python / Node.js)
+
+Because OmniComment stores comments in `omnicomment.db` (SQLite in WAL mode, safe for concurrent reads while VS Code is running), external scripts and CLI agents can also query `file_comments` directly without going through the VS Code extension host:
+
+- **Workspace storage**: `~/.config/Code/User/workspaceStorage/<workspace-hash>/benquike.omnicomment/omnicomment.db`
+- **No-workspace storage**: `~/.config/Code/User/globalStorage/benquike.omnicomment/no-workspace/omnicomment.db`
+
+```python
+import json, sqlite3
+
+conn = sqlite3.connect("/path/to/omnicomment.db")
+row = conn.execute(
+    "SELECT comments, updated_at FROM file_comments WHERE file_key = ?",
+    ("file:///abs/path/to/paper.pdf",),
+).fetchone()
+comments = json.loads(row[0]) if row else []
 ```
 
 ---

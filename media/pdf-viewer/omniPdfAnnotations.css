@@ -1,4 +1,12 @@
-/* OmniComment for the vscode-office PDF viewer */
+/* OmniComment for PDF viewers (vscode-office & vscode-pdf) */
+#viewerContainer {
+  right: 300px !important;
+  inset-inline-end: 300px !important;
+}
+body.omni-pdf-panel-hidden #viewerContainer {
+  right: 34px !important;
+  inset-inline-end: 34px !important;
+}
 #omni-pdf-panel {
   position: fixed;
   right: 0;

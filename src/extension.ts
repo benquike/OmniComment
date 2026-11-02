@@ -18,7 +18,8 @@ import {
   createPdfDocumentAdapter,
   isPdfUri,
   registerPdfCommentBridge,
-  syncPdfViewerIntegration
+  syncPdfViewerIntegration,
+  syncVscodePdfIntegration
 } from './pdf/PdfIntegration';
 import { CommentStorageMode } from './services/CommentService';
 import {
@@ -142,6 +143,33 @@ function syncMarkdownEditorIntegration(extPath: string): void {
     syncPdfViewerIntegration(extPath, officeExtPath);
   } catch (err) {
     console.warn('OmniComment: Could not auto-sync Markdown Editor assets:', err);
+  }
+}
+
+// Invariant: Syncs OmniComment PDF assets and host bridge into mathematic.vscode-pdf independent of vscode-office.
+// Why: Users who open PDFs with the default "PDF View" (pdf.view) may not use or activate vscode-office.
+// Example: ~/.vscode/extensions/mathematic.vscode-pdf-0.2.6 receives omniPdfAnnotations.{js,css} and vscodePdf.omniEmit.
+function syncStandalonePdfViewerIntegration(extPath: string): void {
+  try {
+    let vscodePdfPath = vscode.extensions.getExtension('mathematic.vscode-pdf')?.extensionPath;
+    if (!vscodePdfPath || !fs.existsSync(vscodePdfPath)) {
+      const extensionsDir = path.join(os.homedir(), '.vscode', 'extensions');
+      if (fs.existsSync(extensionsDir)) {
+        const match = fs
+          .readdirSync(extensionsDir)
+          .filter(e => e.startsWith('mathematic.vscode-pdf-'))
+          .sort()
+          .pop();
+        if (match) {
+          vscodePdfPath = path.join(extensionsDir, match);
+        }
+      }
+    }
+    if (vscodePdfPath && fs.existsSync(vscodePdfPath)) {
+      syncVscodePdfIntegration(extPath, vscodePdfPath);
+    }
+  } catch (err) {
+    console.warn('OmniComment: Could not auto-sync vscode-pdf assets:', err);
   }
 }
 
@@ -277,6 +305,7 @@ export async function getActiveMarkdownContext(preferredUri?: vscode.Uri): Promi
   const activeTab = vscode.window.tabGroups?.activeTabGroup?.activeTab;
   const tabUri = activeTab ? getUriFromTabInput(activeTab.input) : undefined;
   if (tabUri && isPdfUri(tabUri)) {
+    lastActiveMarkdownUri = tabUri;
     return { document: createPdfDocumentAdapter(tabUri) };
   }
   if (tabUri) {
@@ -322,6 +351,9 @@ export async function getActiveMarkdownContext(preferredUri?: vscode.Uri): Promi
       return u && u.toString() === lastActiveMarkdownUri?.toString();
     });
     if (stillOpen) {
+      if (isPdfUri(lastActiveMarkdownUri)) {
+        return { document: createPdfDocumentAdapter(lastActiveMarkdownUri) };
+      }
       try {
         const document = await vscode.workspace.openTextDocument(lastActiveMarkdownUri);
         const matchingEditor = vscode.window.visibleTextEditors.find(
@@ -431,6 +463,7 @@ export function activate(context: vscode.ExtensionContext) {
   ensureGlyphMarginForDocument(vscode.window.activeTextEditor?.document);
 
   syncMarkdownEditorIntegration(context.extensionPath);
+  syncStandalonePdfViewerIntegration(context.extensionPath);
 
   // Initialize services
   // Invariant: Comments live in a per-workspace store in VS Code's private extension storage.
@@ -1110,6 +1143,9 @@ export function activate(context: vscode.ExtensionContext) {
             ? vscode.Uri.parse(target)
             : vscode.Uri.file(target)
           : target;
+      if (isPdfUri(uri)) {
+        return { document: createPdfDocumentAdapter(uri) };
+      }
       try {
         const doc = await vscode.workspace.openTextDocument(uri);
         const editor = vscode.window.visibleTextEditors.find(

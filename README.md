@@ -90,10 +90,18 @@ OmniComment exposes first-class VS Code commands for autonomous AI agents and au
 
 ### 1. Retrieve Comments (`omnicomment.agent.getComments`)
 
+Works for **any** commented file (Markdown, plain text, code, or **PDF**), whether open in the active tab or referenced by file path / URI:
+
 ```typescript
-const comments = await vscode.commands.executeCommand('omnicomment.agent.getComments', {
-  uri?: string | vscode.Uri,      // Optional document URI (defaults to active editor)
-  includeResolved?: boolean       // Whether to include resolved threads (default: true)
+// Read comments for the currently active editor or PDF viewer tab:
+const activeComments = await vscode.commands.executeCommand('omnicomment.agent.getComments', {
+  includeResolved: true
+});
+
+// Read comments for a specific file (including a PDF) by path or file:// URI:
+const pdfComments = await vscode.commands.executeCommand('omnicomment.agent.getComments', {
+  uri: '/abs/path/to/paper.pdf', // or 'file:///abs/path/to/paper.pdf'
+  includeResolved: false         // Only unresolved threads (default: true)
 });
 ```
 
@@ -110,12 +118,15 @@ const comment = await vscode.commands.executeCommand('omnicomment.agent.postComm
 
 ### 3. Reply to a Thread (`omnicomment.agent.replyComment`)
 
+Works on both text/Markdown documents and **PDF** comment threads. Pass `inReplyTo` to reply to a specific message in the middle of a thread (root `comment.id` or an earlier `reply.id`):
+
 ```typescript
 const reply = await vscode.commands.executeCommand('omnicomment.agent.replyComment', {
-  uri?: string | vscode.Uri,
+  uri?: string | vscode.Uri,      // e.g. '/abs/path/to/paper.pdf'
   commentId: 'comment-uuid-here',
   content: 'Fixed in commit 4b2f1a.',
-  author?: 'Developer'
+  author?: 'Developer',
+  inReplyTo?: 'target-comment-or-reply-id'
 });
 ```
 
@@ -123,7 +134,7 @@ const reply = await vscode.commands.executeCommand('omnicomment.agent.replyComme
 
 ```typescript
 const updated = await vscode.commands.executeCommand('omnicomment.agent.resolveComment', {
-  uri?: string | vscode.Uri,
+  uri?: string | vscode.Uri,      // Works for text, Markdown, and PDF files
   commentId: 'comment-uuid-here',
   resolved: true                  // true = resolved, false = open, omitted = toggle
 });
@@ -136,6 +147,47 @@ const result = await vscode.commands.executeCommand('omnicomment.agent.deleteCom
   uri?: string | vscode.Uri,
   commentId: 'comment-uuid-here'
 });
+```
+
+### 6. Reading Comments Externally from SQLite (CLI / Python / Node.js)
+
+Outside VS Code, any tool or script can read comments directly from OmniComment's SQLite database (`omnicomment.db`, WAL mode, read-safe while VS Code is running):
+
+- **Workspace open in VS Code**:
+  `~/.config/Code/User/workspaceStorage/<workspace-hash>/benquike.omnicomment/omnicomment.db`
+- **Single file opened without a workspace folder**:
+  `~/.config/Code/User/globalStorage/benquike.omnicomment/no-workspace/omnicomment.db`
+  *(On macOS use `~/Library/Application Support/Code/User/...`; on Windows use `%APPDATA%\Code\User\...`.)*
+
+**Node.js (built-in `node:sqlite`, zero dependencies):**
+```javascript
+const { DatabaseSync } = require('node:sqlite');
+const db = new DatabaseSync('/path/to/omnicomment.db');
+
+// Read comments for a specific file URI:
+const row = db
+  .prepare('SELECT comments, updated_at FROM file_comments WHERE file_key = ?')
+  .get('file:///abs/path/to/paper.pdf');
+const comments = row ? JSON.parse(row.comments) : [];
+console.log(comments);
+```
+
+**Python (`sqlite3` standard library):**
+```python
+import json, sqlite3
+
+conn = sqlite3.connect("/path/to/omnicomment.db")
+for file_key, raw_comments, updated_at in conn.execute(
+    "SELECT file_key, comments, updated_at FROM file_comments"
+):
+    comments = json.loads(raw_comments)
+    print(file_key, len(comments), "threads")
+```
+
+**Shell (`sqlite3` CLI + `jq`):**
+```bash
+sqlite3 ~/.config/Code/User/globalStorage/benquike.omnicomment/no-workspace/omnicomment.db \
+  "SELECT file_key, comments FROM file_comments;"
 ```
 
 ---
@@ -152,7 +204,99 @@ const result = await vscode.commands.executeCommand('omnicomment.agent.deleteCom
 
 ## Storage Specification
 
-Comments are stored directly inside the Markdown document in an HTML comment block at the end of the file:
+### 1. Extension-Managed SQLite Database (`"omnicomment.storage": "database"`, default)
+
+By default, OmniComment stores comments in an extension-managed SQLite database (`omnicomment.db`) inside VS Code's private storage directory so commented files stay completely clean on disk (no dirty editor indicator, no git diffs).
+
+#### SQLite Schema (`omnicomment.db`)
+
+```sql
+CREATE TABLE meta (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+CREATE TABLE file_comments (
+  file_key   TEXT PRIMARY KEY, -- Document URI string, e.g. "file:///abs/path/to/paper.pdf"
+  comments   TEXT NOT NULL,    -- JSON-serialized Comment[] array
+  updated_at TEXT NOT NULL     -- ISO 8601 timestamp of last write
+);
+```
+
+- When a file is renamed or moved inside VS Code, OmniComment automatically updates its `file_key` in `file_comments`.
+- When all comments on a file are deleted, its row is removed from `file_comments`.
+
+#### How PDF Comments Are Saved
+
+PDF files are binary documents opened in custom editors (`mathematic.vscode-pdf` / `pdf.view` or `cweijan.vscode-office` / `cweijan.officeViewer`), so **PDF comments are always saved in `omnicomment.db`** (keyed by the PDF's `file://` URI), regardless of the `omnicomment.storage` setting. The PDF file itself is never modified.
+
+Each PDF comment uses the same `Comment` structure as text comments, with an additional `anchor.pdf` object that stores **page-relative normalized coordinates (`0..1`)** so highlights and region boxes survive zoom and rotation:
+
+```json
+[
+  {
+    "id": "b7c0d2a0-4e3a-4c6e-9c1a-8f5b9e2d1001",
+    "anchor": {
+      "text": "The cache layer needs a lock",
+      "startLine": 0,
+      "startChar": 0,
+      "endLine": 0,
+      "endChar": 0,
+      "pdf": {
+        "page": 1,
+        "kind": "text",
+        "rects": [
+          { "x": 0.1176, "y": 0.1389, "w": 0.1842, "h": 0.0227 }
+        ]
+      }
+    },
+    "content": "Which lock? A mutex or an RW lock?",
+    "author": "phui",
+    "createdAt": "2026-11-02T12:00:00.000Z",
+    "replies": [
+      {
+        "id": "r-91f2a3",
+        "content": "A mutex is enough here",
+        "author": "phui",
+        "createdAt": "2026-11-02T12:02:00.000Z",
+        "inReplyTo": "b7c0d2a0-4e3a-4c6e-9c1a-8f5b9e2d1001"
+      }
+    ]
+  },
+  {
+    "id": "c4e91f88-1d2b-4a90-8b77-123456789abc",
+    "anchor": {
+      "text": "[Region on page 1]",
+      "startLine": 0,
+      "startChar": 0,
+      "endLine": 0,
+      "endChar": 0,
+      "pdf": {
+        "page": 1,
+        "kind": "region",
+        "rects": [
+          { "x": 0.15, "y": 0.50, "w": 0.32, "h": 0.12 }
+        ]
+      }
+    },
+    "content": "This figure area needs a caption",
+    "author": "phui",
+    "createdAt": "2026-11-02T12:01:00.000Z"
+  }
+]
+```
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `anchor.text` | `string` | Selected text snippet, or `"[Region on page N]"` for rectangular region comments |
+| `anchor.startLine` / `endLine` | `number` | `0`-based page index (`page - 1`) for compatibility with line-based views |
+| `anchor.pdf.page` | `number` | `1`-based PDF page number |
+| `anchor.pdf.kind` | `'text' \| 'region'` | `'text'` for text-selection highlights; `'region'` for drawn rectangular boxes |
+| `anchor.pdf.rects` | `Array<{x, y, w, h}>` | Bounding boxes normalized to `[0, 1]` relative to the page's width and height |
+
+### 2. In-File HTML Comment Block (`"omnicomment.storage": "inFile"` or `omnicomment.exportCommentsToFile`)
+
+For text/Markdown files, you can optionally store or export comments directly inside the document in an HTML comment block at the end of the file (via `"omnicomment.storage": "inFile"` or the `OmniComment: Export Comments to File` command):
 
 ```markdown
 <!-- omnicomment

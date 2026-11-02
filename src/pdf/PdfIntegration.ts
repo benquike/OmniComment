@@ -17,6 +17,35 @@ const CONFIG_REGISTRATION = 'zS("updateOmniCommentConfig",t||{})})';
 const PDF_BROADCAST =
   ';xP.commands.registerCommand("office.pdf.omniEmit",(t,e)=>{for(const h of (globalThis.__omniPdfHandlers||[]))try{h.emit(t,e)}catch{}})';
 
+const VSCODE_PDF_ADD_HOOK =
+  'add(t,a){let i={resource:t.toString(),webviewPanel:a};this._webviews.add(i),a.onDidDispose(()=>{this._webviews.delete(i)})}';
+const VSCODE_PDF_ADD_INJECTION =
+  'add(t,a){let i={resource:t.toString(),webviewPanel:a};this._webviews.add(i),(globalThis.__omniVscodePdfPanels=globalThis.__omniVscodePdfPanels||new Set).add(a),a.onDidDispose(()=>{this._webviews.delete(i);globalThis.__omniVscodePdfPanels.delete(a)})}';
+const VSCODE_PDF_MSG_HOOK = 'a.webview.onDidReceiveMessage(async s=>{';
+const VSCODE_PDF_MSG_INJECTION =
+  'a.webview.onDidReceiveMessage(async s=>{try{if(s&&s.type==="omniCommand"&&Array.isArray(s.content)){const[C,...A]=s.content;if(A[0]&&typeof A[0]==="object"&&!A[0].uri)A[0].uri=t.uri.toString();await l.commands.executeCommand(C,...A);return}}catch{}';
+const VSCODE_PDF_CONFIG_HOOK = 'f={url:`${a.asWebviewUri(t.uri)}`';
+const VSCODE_PDF_CONFIG_INJECTION = 'f={documentUri:`${t.uri}`,url:`${a.asWebviewUri(t.uri)}`';
+const VSCODE_PDF_STYLE_HOOK = '<link rel="stylesheet" href="${s("main.css")}">';
+const VSCODE_PDF_STYLE_INJECTION =
+  '<link rel="stylesheet" href="${s("main.css")}">\n<link rel="stylesheet" href="${s("omniPdfAnnotations.css")}">';
+const VSCODE_PDF_SCRIPT_HOOK = '<script src="${s("main.mjs")}" type="module"></script>';
+const VSCODE_PDF_SCRIPT_INJECTION =
+  '<script src="${s("omniPdfAnnotations.js")}"></script>\n<script src="${s("main.mjs")}" type="module"></script>';
+const VSCODE_PDF_ACTIVATE_HOOK = 'e.subscriptions.push(m.register(e))';
+const VSCODE_PDF_ACTIVATE_INJECTION =
+  'e.subscriptions.push(m.register(e),l.commands.registerCommand("vscodePdf.omniEmit",(t,a)=>{for(const h of(globalThis.__omniVscodePdfPanels||[]))try{h.webview.postMessage({type:t,content:a})}catch{}}))';
+
+function copyPdfAssets(srcDir: string, dstDir: string): void {
+  for (const file of PDF_ASSETS) {
+    const src = fs.readFileSync(path.join(srcDir, file), 'utf8');
+    const dst = path.join(dstDir, file);
+    if (!fs.existsSync(dst) || fs.readFileSync(dst, 'utf8') !== src) {
+      fs.writeFileSync(dst, src, 'utf8');
+    }
+  }
+}
+
 // Invariant: Injects OmniComment's PDF script/styles into vscode-office's pdf.js viewer and patches
 //            its host so the viewer can talk to OmniComment.
 // Why: Same integration model as the Markdown Editor (vscode-office owns the PDF custom editor).
@@ -27,13 +56,7 @@ export function syncPdfViewerIntegration(extensionPath: string, officeExtPath: s
   if (!fs.existsSync(srcDir) || !fs.existsSync(pdfDir)) {
     return;
   }
-  for (const file of PDF_ASSETS) {
-    const src = fs.readFileSync(path.join(srcDir, file), 'utf8');
-    const dst = path.join(pdfDir, file);
-    if (!fs.existsSync(dst) || fs.readFileSync(dst, 'utf8') !== src) {
-      fs.writeFileSync(dst, src, 'utf8');
-    }
-  }
+  copyPdfAssets(srcDir, pdfDir);
 
   const viewerHtml = path.join(pdfDir, 'viewer.html');
   if (fs.existsSync(viewerHtml)) {
@@ -58,6 +81,52 @@ export function syncPdfViewerIntegration(extensionPath: string, officeExtPath: s
     }
     if (changed) {
       fs.writeFileSync(hostJs, js, 'utf8');
+    }
+  }
+}
+
+// Invariant: Injects OmniComment's PDF script/styles and message relay into mathematic.vscode-pdf (pdf.view).
+// Why: mathematic.vscode-pdf is the default PDF previewer in VS Code; its HTML and host live in dist/extension.js.
+// Example: assets/ gains omniPdfAnnotations.{js,css}; dist/extension.js gains vscodePdf.omniEmit and omniCommand relay.
+export function syncVscodePdfIntegration(extensionPath: string, vscodePdfExtPath: string): void {
+  const srcDir = path.join(extensionPath, 'media', 'pdf-viewer');
+  const assetsDir = path.join(vscodePdfExtPath, 'assets');
+  const hostJs = path.join(vscodePdfExtPath, 'dist', 'extension.js');
+  if (!fs.existsSync(srcDir) || !fs.existsSync(assetsDir)) {
+    return;
+  }
+  copyPdfAssets(srcDir, assetsDir);
+  if (!fs.existsSync(hostJs)) {
+    return;
+  }
+  let js = fs.readFileSync(hostJs, 'utf8');
+  const patches: Array<[string, string, string]> = [
+    ['__omniVscodePdfPanels', VSCODE_PDF_ADD_HOOK, VSCODE_PDF_ADD_INJECTION],
+    ['omniCommand', VSCODE_PDF_MSG_HOOK, VSCODE_PDF_MSG_INJECTION],
+    ['documentUri:', VSCODE_PDF_CONFIG_HOOK, VSCODE_PDF_CONFIG_INJECTION],
+    ['omniPdfAnnotations.css', VSCODE_PDF_STYLE_HOOK, VSCODE_PDF_STYLE_INJECTION],
+    ['omniPdfAnnotations.js', VSCODE_PDF_SCRIPT_HOOK, VSCODE_PDF_SCRIPT_INJECTION],
+    ['vscodePdf.omniEmit', VSCODE_PDF_ACTIVATE_HOOK, VSCODE_PDF_ACTIVATE_INJECTION]
+  ];
+  let changed = false;
+  for (const [marker, hook, injection] of patches) {
+    if (!js.includes(marker) && js.includes(hook)) {
+      js = js.replace(hook, injection);
+      changed = true;
+    }
+  }
+  if (changed) {
+    fs.writeFileSync(hostJs, js, 'utf8');
+  }
+  const pkgPath = path.join(vscodePdfExtPath, 'package.json');
+  if (fs.existsSync(pkgPath)) {
+    const rawPkg = fs.readFileSync(pkgPath, 'utf8');
+    if (!rawPkg.includes('onCustomEditor:pdf.view')) {
+      fs.writeFileSync(
+        pkgPath,
+        rawPkg.replace('"onStartupFinished"', '"onCustomEditor:pdf.view",\n\t\t"onStartupFinished"'),
+        'utf8'
+      );
     }
   }
 }
@@ -98,7 +167,10 @@ export function createPdfDocumentAdapter(uri: vscode.Uri): vscode.TextDocument {
 }
 
 async function emitToPdfViewers(event: string, payload: unknown): Promise<void> {
-  await vscode.commands.executeCommand('office.pdf.omniEmit', event, payload).then(undefined, () => undefined);
+  await Promise.all([
+    vscode.commands.executeCommand('office.pdf.omniEmit', event, payload).then(undefined, () => undefined),
+    vscode.commands.executeCommand('vscodePdf.omniEmit', event, payload).then(undefined, () => undefined)
+  ]);
 }
 
 // Invariant: PDF comments always live in the extension store, keyed by the PDF's URI.
@@ -125,6 +197,7 @@ export function registerPdfCommentBridge(
       async (payload?: { webviewId?: string; uri?: string }) => {
         if (payload?.uri) {
           await pushComments(payload.uri, payload.webviewId);
+          await onPdfCommentsChanged?.(vscode.Uri.parse(payload.uri));
         }
       }
     ),

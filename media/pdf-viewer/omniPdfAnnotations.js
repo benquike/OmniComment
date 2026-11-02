@@ -1,22 +1,66 @@
 /*
- * OmniComment for the vscode-office PDF viewer (pdf.js 3.x).
+ * OmniComment for PDF viewers (cweijan.vscode-office & mathematic.vscode-pdf).
  *
- * Injected into resource/pdf/viewer.html by the OmniComment extension. Adds:
+ * Injected into the pdf.js viewer HTML by the OmniComment extension. Adds:
  *   - text-selection comments (floating "💬 Comment" chip) and rectangular region comments
  *     ("▭ Region" toggle in the margin header, or Alt+drag on a page)
  *   - highlights drawn in page-relative percentages, so they survive zoom/rotation re-renders
  *   - a Google-Docs-style comment margin on the right with threads, replies (incl. replying to a
  *     specific message), resolve/reopen, delete, collapse
  *
- * Storage: comments live in the OmniComment extension's database. Protocol (via vscodeEvent):
- *   webview -> host : emit('omniCommand', ['omnicomment.pdfHello', { webviewId, uri }])
- *                     emit('omniCommand', ['omnicomment.pdfSaveComments', { uri, comments }])
+ * Storage: comments live in the OmniComment extension's database. Protocol (vscodeEvent or postMessage):
+ *   webview -> host : 'omniCommand' ['omnicomment.pdfHello', { webviewId, uri }]
+ *                     'omniCommand' ['omnicomment.pdfSaveComments', { uri, comments }]
  *   host -> webview : 'omniSetComments' { webviewId?, uri, comments, author }
  */
 (function () {
   'use strict';
   if (window.__omniPdfLoaded) return;
   window.__omniPdfLoaded = true;
+  // Share a single acquireVsCodeApi() instance with pdf.js (mathematic.vscode-pdf calls it in viewer.mjs).
+  let vscodeApi = null;
+  if (!window.vscodeEvent && typeof window.acquireVsCodeApi === 'function') {
+    const rawAcquire = window.acquireVsCodeApi.bind(window);
+    window.acquireVsCodeApi = function () {
+      if (!vscodeApi) vscodeApi = rawAcquire();
+      return vscodeApi;
+    };
+  }
+  // Ensure requestAnimationFrame is never starved when the webview is in a background or headless window
+  // (pdf.js 5+/6+ awaits window.requestAnimationFrame before setting the initial view and rendering pages).
+  const nativeRAF = window.requestAnimationFrame ? window.requestAnimationFrame.bind(window) : null;
+  const nativeCAF = window.cancelAnimationFrame ? window.cancelAnimationFrame.bind(window) : null;
+  if (nativeRAF && nativeCAF) {
+    const rafTimers = new Map();
+    window.requestAnimationFrame = function (cb) {
+      let done = false;
+      let id = 0;
+      const timer = setTimeout(() => {
+        if (done) return;
+        done = true;
+        rafTimers.delete(id);
+        nativeCAF(id);
+        cb(performance.now());
+      }, 200);
+      id = nativeRAF(ts => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        rafTimers.delete(id);
+        cb(ts);
+      });
+      rafTimers.set(id, timer);
+      return id;
+    };
+    window.cancelAnimationFrame = function (id) {
+      const timer = rafTimers.get(id);
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        rafTimers.delete(id);
+      }
+      return nativeCAF(id);
+    };
+  }
   // The script is injected in <head>; build the UI once <body> exists.
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', start, { once: true });
@@ -77,7 +121,12 @@
     return (String(name || '?').trim()[0] || '?').toUpperCase();
   }
   function send(command, payload) {
-    if (window.vscodeEvent) window.vscodeEvent.emit('omniCommand', [command, payload]);
+    if (window.vscodeEvent) {
+      window.vscodeEvent.emit('omniCommand', [command, payload]);
+      return;
+    }
+    const api = vscodeApi || (typeof window.acquireVsCodeApi === 'function' ? window.acquireVsCodeApi() : null);
+    if (api) api.postMessage({ type: 'omniCommand', content: [command, payload] });
   }
   function findThreadItem(comment, id) {
     if (!comment || !id) return null;
@@ -113,29 +162,41 @@
   }
 
   // ---------- highlights ----------
+  function withL10nPaused(fn) {
+    const l10n = (window.PDFViewerApplication && window.PDFViewerApplication.l10n) || document.l10n;
+    if (l10n && typeof l10n.pause === 'function') l10n.pause();
+    try {
+      return fn();
+    } finally {
+      if (l10n && typeof l10n.resume === 'function') l10n.resume();
+    }
+  }
+
   function renderHighlights() {
-    document.querySelectorAll('#viewer .page[data-page-number]').forEach(page => {
-      const overlay = ensureOverlay(page);
-      overlay.querySelectorAll('.omni-pdf-hl').forEach(n => n.remove());
-      const pageNumber = Number(page.getAttribute('data-page-number'));
-      const items = comments.filter(c => !c.resolved && c.anchor && c.anchor.pdf && c.anchor.pdf.page === pageNumber);
-      if (draft && draft.page === pageNumber) items.push({ id: '__draft', anchor: { pdf: draft } });
-      for (const c of items) {
-        for (const r of c.anchor.pdf.rects || []) {
-          const hl = document.createElement('div');
-          hl.className =
-            'omni-pdf-hl' +
-            (c.anchor.pdf.kind === 'region' ? ' is-region' : '') +
-            (c.id === focusedId ? ' is-focused' : '') +
-            (c.id === '__draft' ? ' is-draft' : '');
-          hl.dataset.commentId = c.id;
-          hl.style.left = r.x * 100 + '%';
-          hl.style.top = r.y * 100 + '%';
-          hl.style.width = r.w * 100 + '%';
-          hl.style.height = r.h * 100 + '%';
-          overlay.appendChild(hl);
+    withL10nPaused(() => {
+      document.querySelectorAll('#viewer .page[data-page-number]').forEach(page => {
+        const overlay = ensureOverlay(page);
+        overlay.querySelectorAll('.omni-pdf-hl').forEach(n => n.remove());
+        const pageNumber = Number(page.getAttribute('data-page-number'));
+        const items = comments.filter(c => !c.resolved && c.anchor && c.anchor.pdf && c.anchor.pdf.page === pageNumber);
+        if (draft && draft.page === pageNumber) items.push({ id: '__draft', anchor: { pdf: draft } });
+        for (const c of items) {
+          for (const r of c.anchor.pdf.rects || []) {
+            const hl = document.createElement('div');
+            hl.className =
+              'omni-pdf-hl' +
+              (c.anchor.pdf.kind === 'region' ? ' is-region' : '') +
+              (c.id === focusedId ? ' is-focused' : '') +
+              (c.id === '__draft' ? ' is-draft' : '');
+            hl.dataset.commentId = c.id;
+            hl.style.left = r.x * 100 + '%';
+            hl.style.top = r.y * 100 + '%';
+            hl.style.width = r.w * 100 + '%';
+            hl.style.height = r.h * 100 + '%';
+            overlay.appendChild(hl);
+          }
         }
-      }
+      });
     });
   }
 
@@ -308,7 +369,10 @@
     const vc = viewerContainer();
     if (!vc) return;
     const hidden = panel.classList.contains('is-hidden');
-    vc.style.right = hidden ? '' : PANEL_WIDTH + 'px';
+    document.body.classList.toggle('omni-pdf-panel-hidden', hidden);
+    const offset = hidden ? '34px' : PANEL_WIDTH + 'px';
+    vc.style.right = offset;
+    vc.style.insetInlineEnd = offset;
     const top = vc.getBoundingClientRect().top;
     panel.style.top = Math.max(0, top) + 'px';
   }
@@ -498,6 +562,7 @@
       case 'toggle-panel':
         panel.classList.toggle('is-hidden');
         layoutViewer();
+        window.PDFViewerApplication?.eventBus?.dispatch('resize', { source: window });
         return;
       case 'focus':
         if (e.target.closest('.omni-pdf-actions')) return;
@@ -591,43 +656,79 @@
   }
 
   // ---------- host messages ----------
-  // vscodeEvent.on() keeps one handler per event and the viewer owns 'open', so read it passively.
-  window.addEventListener('message', ({ data }) => {
-    if (!data || typeof data !== 'object') return;
-    if (data.type === 'open' && data.content && typeof data.content.documentCacheId === 'string') {
-      const id = data.content.documentCacheId;
-      documentUri = id.slice(id.indexOf(':') + 1);
+  function onSetComments(payload) {
+    if (!payload) return;
+    const mine = payload.webviewId
+      ? payload.webviewId === webviewId
+      : !documentUri || payload.uri === documentUri;
+    if (!mine) return;
+    hostConnected = true;
+    clearInterval(helloTimer);
+    panel.classList.remove('is-disconnected');
+    if (payload.uri) documentUri = payload.uri;
+    if (payload.author) author = payload.author;
+    comments = Array.isArray(payload.comments) ? payload.comments.filter(c => c.anchor && c.anchor.pdf) : [];
+    render();
+  }
+  function onFocusComment(payload) {
+    if (!payload || payload.uri !== documentUri) return;
+    focusedId = payload.commentId;
+    collapsed.delete(payload.commentId);
+    scrollToComment(payload.commentId);
+    render();
+  }
+
+  // Invariant: Retries pdfHello until OmniComment answers; shows a warning only if the host never responds.
+  // Why: Opening a PDF can race OmniComment's activation; first install before VS Code restart has no host relay yet.
+  // Example: pdf.view opens -> pdfHello at 0/400/800ms -> omniSetComments arrives -> connected.
+  let helloTimer = null;
+  function connectToHost(uri) {
+    if (uri) documentUri = uri;
+    let attempts = 0;
+    clearInterval(helloTimer);
+    const tryHello = () => {
+      if (hostConnected) {
+        clearInterval(helloTimer);
+        return;
+      }
+      attempts++;
       send('omnicomment.pdfHello', { webviewId, uri: documentUri });
-      // Invariant: Without an answer from the extension, comments could not be saved; say so.
-      // Why: vscode-office's host is patched by OmniComment and only picks that up after a restart.
-      // Example: first start after installing -> banner "Restart VS Code once…".
-      setTimeout(() => {
+      if (attempts >= 8) {
+        clearInterval(helloTimer);
         if (!hostConnected) {
           panel.classList.add('is-disconnected');
           render();
         }
-      }, 3000);
+      }
+    };
+    tryHello();
+    helloTimer = setInterval(tryHello, 400);
+  }
+
+  // vscodeEvent.on() keeps one handler per event and vscode-office's viewer owns 'open', so read it passively.
+  window.addEventListener('message', ({ data }) => {
+    if (!data || typeof data !== 'object') return;
+    if (data.type === 'open' && data.content && typeof data.content.documentCacheId === 'string') {
+      const id = data.content.documentCacheId;
+      connectToHost(id.slice(id.indexOf(':') + 1));
+    } else if (!window.vscodeEvent) {
+      if (data.type === 'omniSetComments') onSetComments(data.content || data);
+      else if (data.type === 'omniFocusComment') onFocusComment(data.content || data);
     }
   });
   if (window.vscodeEvent) {
-    window.vscodeEvent.on('omniSetComments', payload => {
-      if (!payload) return;
-      const mine = payload.webviewId ? payload.webviewId === webviewId : payload.uri === documentUri;
-      if (!mine) return;
-      hostConnected = true;
-      panel.classList.remove('is-disconnected');
-      if (payload.uri) documentUri = payload.uri;
-      if (payload.author) author = payload.author;
-      comments = Array.isArray(payload.comments) ? payload.comments.filter(c => c.anchor && c.anchor.pdf) : [];
-      render();
-    });
-    window.vscodeEvent.on('omniFocusComment', payload => {
-      if (!payload || payload.uri !== documentUri) return;
-      focusedId = payload.commentId;
-      collapsed.delete(payload.commentId);
-      scrollToComment(payload.commentId);
-      render();
-    });
+    window.vscodeEvent.on('omniSetComments', onSetComments);
+    window.vscodeEvent.on('omniFocusComment', onFocusComment);
+  }
+  // mathematic.vscode-pdf embeds its configuration on <meta id="pdf-view-config" data-config="...">.
+  const pdfViewConfigEl = document.getElementById('pdf-view-config');
+  if (pdfViewConfigEl && pdfViewConfigEl.dataset && pdfViewConfigEl.dataset.config) {
+    try {
+      const cfg = JSON.parse(pdfViewConfigEl.dataset.config);
+      connectToHost(cfg.documentUri || '');
+    } catch {
+      connectToHost('');
+    }
   }
 
   // ---------- keep in sync with pdf.js rendering ----------

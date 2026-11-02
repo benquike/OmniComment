@@ -21,16 +21,30 @@ This document provides the authoritative API specification for **OmniComment**, 
 
 All data models are defined in [`src/core/types.ts`](../src/core/types.ts).
 
-### `CommentAnchor`
-Defines the anchored text and its line/character coordinates within the document.
+### `CommentAnchor` & `PdfCommentAnchor`
+Defines the anchored text, its line/character coordinates within the document, and (for PDF files) normalized page-relative bounding boxes.
 
 ```typescript
+export interface PdfRect {
+  x: number; // Page-relative left offset in [0, 1]
+  y: number; // Page-relative top offset in [0, 1]
+  w: number; // Page-relative width in [0, 1]
+  h: number; // Page-relative height in [0, 1]
+}
+
+export interface PdfCommentAnchor {
+  page: number;             // 1-based PDF page number
+  kind: 'text' | 'region';  // Text-selection highlight or drawn rectangular region
+  rects: PdfRect[];         // Bounding boxes normalized to [0, 1]
+}
+
 export interface CommentAnchor {
-  text: string;         // The exact anchored snippet of text
-  startLine: number;    // 0-indexed starting line
-  startChar: number;    // 0-indexed starting character on startLine
-  endLine: number;      // 0-indexed ending line
-  endChar: number;      // 0-indexed ending character on endLine
+  text: string;             // The exact anchored snippet of text (or "[Region on page N]")
+  startLine: number;        // 0-indexed starting line (0-based page index for PDFs)
+  startChar: number;        // 0-indexed starting character on startLine
+  endLine: number;          // 0-indexed ending line (0-based page index for PDFs)
+  endChar: number;          // 0-indexed ending character on endLine
+  pdf?: PdfCommentAnchor;   // Present when anchored on a PDF page
 }
 ```
 
@@ -44,6 +58,7 @@ export interface Reply {
   author: string;           // Username or agent identifier
   createdAt: string;        // ISO 8601 timestamp (e.g. 2026-10-28T14:00:00.000Z)
   thumbsUp?: string[];      // Array of usernames who reacted with thumbs up
+  inReplyTo?: string;       // Optional ID of the root comment or earlier reply this answers
 }
 ```
 
@@ -212,9 +227,35 @@ export class AnchorEngine {
 
 ---
 
-## 5. Storage Adapter API
+## 5. Storage Adapter & SQLite Store API
 
-Defined in [`src/storage/MarkdownStorageAdapter.ts`](../src/storage/MarkdownStorageAdapter.ts).
+Defined in [`src/storage/CommentStore.ts`](../src/storage/CommentStore.ts) and [`src/storage/MarkdownStorageAdapter.ts`](../src/storage/MarkdownStorageAdapter.ts).
+
+### Extension-Managed SQLite Store (`ICommentStore`)
+
+By default (`"omnicomment.storage": "database"`), comments are stored in `omnicomment.db` inside VS Code's private storage directory (`context.storageUri`), keeping source and Markdown files clean. **PDF comments are always stored in `omnicomment.db`** regardless of `omnicomment.storage`.
+
+```typescript
+export interface ICommentStore {
+  readonly kind: 'sqlite' | 'json';
+  readonly location: string;
+  load(fileKey: string): Comment[];
+  save(fileKey: string, comments: Comment[]): void;
+  rename(oldKey: string, newKey: string): void;
+  close(): void;
+}
+```
+
+#### SQLite Table Schema (`omnicomment.db`)
+```sql
+CREATE TABLE file_comments (
+  file_key   TEXT PRIMARY KEY, -- Document URI string, e.g. "file:///abs/path/to/paper.pdf"
+  comments   TEXT NOT NULL,    -- JSON-serialized Comment[] array
+  updated_at TEXT NOT NULL     -- ISO 8601 timestamp
+);
+```
+
+### In-File Markdown Storage Adapter (`IStorageAdapter`)
 
 ```typescript
 export interface IStorageAdapter {
