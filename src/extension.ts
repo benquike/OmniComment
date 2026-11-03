@@ -1163,16 +1163,32 @@ export function activate(context: vscode.ExtensionContext) {
   const agentGetCommentsHandler = async (args?: {
     uri?: string | vscode.Uri;
     includeResolved?: boolean;
+    includeVersion?: boolean;
   }) => {
     const ctx = await resolveDocumentContext(args?.uri);
     if (!ctx) {
-      return [];
+      return args?.includeVersion ? null : [];
+    }
+    const includeResolved = args?.includeResolved !== false;
+    if (args?.includeVersion) {
+      return commentService.getFileVersionStatus(ctx.document, includeResolved);
     }
     const comments = commentService.getComments(ctx.document);
-    if (args?.includeResolved === false) {
-      return comments.filter(c => !c.resolved);
+    return includeResolved ? comments : comments.filter(c => !c.resolved);
+  };
+
+  const agentGetFileVersionHandler = async (args?: {
+    uri?: string | vscode.Uri;
+    includeResolved?: boolean;
+  }) => {
+    const ctx = await resolveDocumentContext(args?.uri);
+    if (!ctx) {
+      return null;
     }
-    return comments;
+    return commentService.getFileVersionStatus(
+      ctx.document,
+      args?.includeResolved !== false
+    );
   };
 
   const agentPostCommentHandler = async (args: {
@@ -1304,6 +1320,7 @@ export function activate(context: vscode.ExtensionContext) {
   // Register Agent APIs under omnicomment.agent.* and configuration commands
   context.subscriptions.push(
     vscode.commands.registerCommand('omnicomment.agent.getComments', agentGetCommentsHandler),
+    vscode.commands.registerCommand('omnicomment.agent.getFileVersion', agentGetFileVersionHandler),
     vscode.commands.registerCommand('omnicomment.agent.postComment', agentPostCommentHandler),
     vscode.commands.registerCommand('omnicomment.agent.replyComment', agentReplyCommentHandler),
     vscode.commands.registerCommand('omnicomment.agent.resolveComment', agentResolveCommentHandler),

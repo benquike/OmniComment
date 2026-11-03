@@ -77,6 +77,25 @@ export interface Comment {
   orphaned?: boolean;       // True if anchor text was deleted from document
   replies?: Reply[];        // Array of threaded replies
   thumbsUp?: string[];      // Array of usernames who reacted with thumbs up
+  createdFileHash?: string; // SHA-256 hex digest of the file when this comment was originally created
+  fileVersion?: FileVersionInfo; // File version metadata when created or last re-anchored
+}
+
+export interface FileVersionInfo {
+  fileHash: string;         // SHA-256 hex digest of the file bytes / buffer
+  fileSize: number;         // Byte length of the file content
+  fileMtime?: string;       // Disk last-modified timestamp (ISO 8601)
+  gitCommit?: string;       // Git HEAD commit SHA if inside a Git repository
+  gitBlob?: string;         // Git blob SHA-1 ("git hash-object") of the file content
+}
+
+export interface FileCommentVersionStatus {
+  uri: string;
+  storedVersion?: FileVersionInfo;
+  currentVersion?: FileVersionInfo;
+  isFileModifiedSinceLastSave: boolean;
+  updatedAt?: string;
+  comments: Comment[];
 }
 ```
 
@@ -240,18 +259,24 @@ export interface ICommentStore {
   readonly kind: 'sqlite' | 'json';
   readonly location: string;
   load(fileKey: string): Comment[];
-  save(fileKey: string, comments: Comment[]): void;
+  loadRecord(fileKey: string): StoredFileComments | undefined;
+  save(fileKey: string, comments: Comment[], version?: FileVersionInfo): void;
   rename(oldKey: string, newKey: string): void;
   close(): void;
 }
 ```
 
-#### SQLite Table Schema (`omnicomment.db`)
+#### SQLite Table Schema (`omnicomment.db`, Schema Version 2)
 ```sql
 CREATE TABLE file_comments (
-  file_key   TEXT PRIMARY KEY, -- Document URI string, e.g. "file:///abs/path/to/paper.pdf"
-  comments   TEXT NOT NULL,    -- JSON-serialized Comment[] array
-  updated_at TEXT NOT NULL     -- ISO 8601 timestamp
+  file_key   TEXT PRIMARY KEY,              -- Document URI string, e.g. "file:///abs/path/to/paper.pdf"
+  comments   TEXT NOT NULL,                 -- JSON-serialized Comment[] array
+  file_hash  TEXT NOT NULL DEFAULT '',      -- SHA-256 hex digest of the file when comments were saved
+  file_size  INTEGER NOT NULL DEFAULT 0,    -- File size in bytes
+  file_mtime TEXT,                          -- File last-modified timestamp on disk (ISO 8601)
+  git_commit TEXT,                          -- Git HEAD commit SHA if inside a Git repository
+  git_blob   TEXT,                          -- Git blob SHA-1 ("git hash-object") of the file content
+  updated_at TEXT NOT NULL                  -- ISO 8601 timestamp
 );
 ```
 

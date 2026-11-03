@@ -20,7 +20,8 @@ import { CommentCodeActionProvider } from '../../providers/CommentCodeActionProv
 import { OmniCommentInlineItem, describeReplyTarget } from '../../providers/InlineCommentController';
 import { CommentSidebarProvider } from '../../providers/CommentSidebarProvider';
 import { syncPdfViewerIntegration, syncVscodePdfIntegration } from '../../pdf/PdfIntegration';
-import { resolveCommentBoxDimensions } from '../../core/types';
+import { computeFileVersion, openCommentStore } from '../../storage/CommentStore';
+import { FileCommentVersionStatus, resolveCommentBoxDimensions } from '../../core/types';
 
 const suite = Mocha.suite;
 const test = Mocha.test;
@@ -849,5 +850,117 @@ suite('Plain Text (.txt) Mode End-to-End Test Suite', () => {
     assert.strictEqual(stored.replies?.[0]?.content, 'A mutex is enough');
     assert.strictEqual(stored.resolved, true);
     assert.strictEqual((stored.anchor as any).pdf.page, 1, 'PDF anchor preserved');
+  });
+
+  // Topology: v1 SQLite DB -> openCommentStore (migrates to v2) -> save v1 comment -> edit file to v2 -> getFileVersion
+  // Expected: SQLite stores file_hash/size/mtime/git_blob; drift detected; comments re-anchor by text and keep createdFileHash.
+  test('Txt 18: File version fingerprint is saved in SQLite, migrated from v1, and carried forward across file edits', async () => {
+    // 1. Verify v1 -> v2 schema migration preserves existing rows and adds version columns
+    const migDir = path.join(tempDir, 'mig-store');
+    fs.mkdirSync(migDir, { recursive: true });
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { DatabaseSync } = require('node:sqlite');
+    const v1DbPath = path.join(migDir, 'omnicomment.db');
+    const rawV1 = new DatabaseSync(v1DbPath);
+    rawV1.exec(`
+      CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      INSERT INTO meta (key, value) VALUES ('schema_version', '1');
+      CREATE TABLE file_comments (
+        file_key   TEXT PRIMARY KEY,
+        comments   TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `);
+    rawV1
+      .prepare('INSERT INTO file_comments (file_key, comments, updated_at) VALUES (?, ?, ?)')
+      .run(
+        'file:///legacy/doc.txt',
+        JSON.stringify([
+          {
+            id: 'legacy-1',
+            anchor: { text: 'hello', startLine: 0, startChar: 0, endLine: 0, endChar: 5 },
+            content: 'Legacy comment',
+            author: 'alice',
+            createdAt: '2026-01-01T00:00:00.000Z'
+          }
+        ]),
+        '2026-01-01T00:00:00.000Z'
+      );
+    rawV1.close();
+
+    const migratedStore = openCommentStore(migDir);
+    assert.strictEqual(migratedStore.load('file:///legacy/doc.txt')[0]?.id, 'legacy-1');
+    const targetFile = path.join(tempDir, 'versioned-notes.txt');
+    const v1Text = 'line one\ncritical section to review\nline three\n';
+    fs.writeFileSync(targetFile, v1Text, 'utf-8');
+    const targetUri = vscode.Uri.file(targetFile);
+    const v1Info = computeFileVersion(targetUri.toString());
+    assert.ok(v1Info && v1Info.fileHash.length === 64, 'SHA-256 fileHash computed');
+    assert.strictEqual(v1Info!.fileSize, Buffer.byteLength(v1Text));
+    assert.ok(v1Info!.fileMtime, 'fileMtime recorded');
+    assert.ok(v1Info!.gitBlob && v1Info!.gitBlob.length === 40, 'gitBlob SHA-1 computed');
+
+    migratedStore.save(targetUri.toString(), [
+      {
+        id: 'ver-c1',
+        anchor: { text: 'critical section', startLine: 1, startChar: 0, endLine: 1, endChar: 16 },
+        content: 'Created on v1',
+        author: 'bob',
+        createdAt: new Date().toISOString()
+      }
+    ]);
+    const rec = migratedStore.loadRecord(targetUri.toString());
+    assert.strictEqual(rec?.fileVersion?.fileHash, v1Info!.fileHash, 'SQLite row stores file_hash');
+    assert.strictEqual(rec?.fileVersion?.fileSize, v1Info!.fileSize, 'SQLite row stores file_size');
+    assert.strictEqual(rec?.comments[0]?.createdFileHash, v1Info!.fileHash, 'Comment stamped with createdFileHash');
+    migratedStore.close();
+
+    // 2. End-to-end via CommentService + Agent API: comment on v1, externally edit file to v2, verify drift & re-anchoring
+    const service = getCommentServiceForTesting();
+    const doc = await vscode.workspace.openTextDocument(targetUri);
+    const editor = await vscode.window.showTextDocument(doc);
+    editor.selection = new vscode.Selection(new vscode.Position(1, 0), new vscode.Position(1, 16));
+    await vscode.commands.executeCommand('omnicomment.addComment', { content: 'Tracked v1 comment' });
+
+    const statusV1 = await vscode.commands.executeCommand<FileCommentVersionStatus>(
+      'omnicomment.agent.getFileVersion',
+      { uri: targetUri.toString() }
+    );
+    assert.ok(statusV1, 'getFileVersion returns status');
+    assert.strictEqual(statusV1!.isFileModifiedSinceLastSave, false, 'File matches stored version initially');
+    assert.strictEqual(statusV1!.storedVersion?.fileHash, v1Info!.fileHash);
+    assert.strictEqual(statusV1!.comments[0]?.createdFileHash, v1Info!.fileHash);
+
+    // Prepend 2 new lines in the editor (simulating file evolving to v2) without saving comments yet
+    await editor.edit(b => b.insert(new vscode.Position(0, 0), 'prepended A\nprepended B\n'));
+    const v2Info = computeFileVersion(targetUri.toString(), doc.getText())!;
+    assert.notStrictEqual(v2Info.fileHash, v1Info!.fileHash);
+
+    const statusDrifted = await vscode.commands.executeCommand<FileCommentVersionStatus>(
+      'omnicomment.agent.getComments',
+      { uri: targetUri.toString(), includeVersion: true }
+    );
+    assert.strictEqual(statusDrifted!.isFileModifiedSinceLastSave, true, 'Detects file drift since last comment save');
+    assert.strictEqual(statusDrifted!.storedVersion?.fileHash, v1Info!.fileHash);
+    assert.strictEqual(statusDrifted!.currentVersion?.fileHash, v2Info.fileHash);
+
+    // Clear cache and re-parse: comment carries forward to shifted line (line 3) while keeping original createdFileHash
+    service.clearCache(doc);
+    const carried = service.parseComments(doc).find(c => c.content === 'Tracked v1 comment')!;
+    assert.ok(carried, 'Comment carried forward across file edit');
+    assert.strictEqual(carried.anchor.startLine, 3, 'Comment re-anchored by text to shifted line');
+    assert.strictEqual(carried.createdFileHash, v1Info!.fileHash, 'Original createdFileHash preserved');
+
+    // Adding a second comment on v2 stamps the new comment with v2's hash while preserving v1's createdFileHash on the first
+    const second = await service.addCommentByAnchorText(doc, 'line three', 'Added on v2');
+    assert.ok(second);
+    const statusAfterSave = service.getFileVersionStatus(doc);
+    assert.strictEqual(statusAfterSave.isFileModifiedSinceLastSave, false);
+    assert.strictEqual(statusAfterSave.storedVersion?.fileHash, v2Info.fileHash);
+    const c1After = statusAfterSave.comments.find(c => c.content === 'Tracked v1 comment')!;
+    const c2After = statusAfterSave.comments.find(c => c.content === 'Added on v2')!;
+    assert.strictEqual(c1After.createdFileHash, v1Info!.fileHash, 'First comment retains v1 createdFileHash');
+    assert.strictEqual(c2After.createdFileHash, v2Info.fileHash, 'Second comment gets v2 createdFileHash');
+    await vscode.commands.executeCommand('workbench.action.files.revert');
   });
 });

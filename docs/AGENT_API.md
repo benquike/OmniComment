@@ -52,9 +52,9 @@ Rather than forcing AI assistants to generate diffs or inject arbitrary text dir
 
 The following commands are registered in VS Code and can be executed via `vscode.commands.executeCommand(commandName, ...args)`:
 
-### 1. Retrieve Comments (`omnicomment.agent.getComments`)
+### 1. Retrieve Comments & File Version (`omnicomment.agent.getComments` / `omnicomment.agent.getFileVersion`)
 
-Fetches all comments or a filtered subset from the active editor/PDF viewer tab or a specified document URI (including `.pdf`, `.md`, `.txt`, and source files).
+Fetches all comments or a filtered subset from the active editor/PDF viewer tab or a specified document URI (including `.pdf`, `.md`, `.txt`, and source files), optionally including the stored and current file version fingerprints (`SHA-256`, `fileSize`, `fileMtime`, `gitCommit`, `gitBlob`).
 
 #### Arguments
 ```typescript
@@ -63,11 +63,13 @@ interface GetCommentsArgs {
   uri?: string | vscode.Uri;
   /** Whether to include resolved threads. Defaults to true. */
   includeResolved?: boolean;
+  /** When true, returns a FileCommentVersionStatus object with storedVersion, currentVersion, and isFileModifiedSinceLastSave. */
+  includeVersion?: boolean;
 }
 ```
 
 #### Returns
-`Promise<Comment[]>`
+`Promise<Comment[]>` (or `Promise<FileCommentVersionStatus | null>` when `includeVersion: true` or via `omnicomment.agent.getFileVersion`).
 
 ```typescript
 // Active editor or PDF viewer tab:
@@ -79,6 +81,19 @@ const comments = await vscode.commands.executeCommand('omnicomment.agent.getComm
 const pdfComments = await vscode.commands.executeCommand('omnicomment.agent.getComments', {
   uri: '/abs/path/to/paper.pdf'
 });
+
+// Retrieve comments with stored vs. current file version & staleness status:
+const versionStatus = await vscode.commands.executeCommand('omnicomment.agent.getFileVersion', {
+  uri: '/abs/path/to/paper.pdf'
+});
+// versionStatus => {
+//   uri: 'file:///abs/path/to/paper.pdf',
+//   storedVersion: { fileHash: '...', fileSize: 14200, fileMtime: '...', gitCommit: '...', gitBlob: '...' },
+//   currentVersion: { fileHash: '...', fileSize: 14200, fileMtime: '...', gitCommit: '...', gitBlob: '...' },
+//   isFileModifiedSinceLastSave: false,
+//   updatedAt: '2026-11-02T...',
+//   comments: [ { id: '...', createdFileHash: '...', fileVersion: { ... }, ... } ]
+// }
 ```
 
 #### Reading Comments Directly from SQLite (Headless CLI / Python / Node.js)
@@ -93,7 +108,10 @@ import json, sqlite3
 
 conn = sqlite3.connect("/path/to/omnicomment.db")
 row = conn.execute(
-    "SELECT comments, updated_at FROM file_comments WHERE file_key = ?",
+    """
+    SELECT comments, file_hash, file_size, file_mtime, git_commit, git_blob, updated_at
+    FROM file_comments WHERE file_key = ?
+    """,
     ("file:///abs/path/to/paper.pdf",),
 ).fetchone()
 comments = json.loads(row[0]) if row else []

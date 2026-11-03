@@ -1,8 +1,18 @@
 import * as vscode from 'vscode';
 import * as crypto from 'crypto';
-import { Comment, CommentAnchor, Reply } from '../core/types';
+import {
+  Comment,
+  CommentAnchor,
+  FileCommentVersionStatus,
+  FileVersionInfo,
+  Reply
+} from '../core/types';
 import { findReplyTarget } from '../core/replyThreading';
-import type { ICommentStore } from '../storage/CommentStore';
+import {
+  computeFileVersion,
+  ICommentStore,
+  stampCommentsWithVersion
+} from '../storage/CommentStore';
 import { AnchorEngine } from '../core/AnchorEngine';
 import { MarkdownStorageAdapter, OMNI_COMMENT_MARKER } from '../storage/MarkdownStorageAdapter';
 import { exec } from 'child_process';
@@ -20,6 +30,25 @@ export type CommentStorageMode = 'database' | 'inFile';
 // Example: isStoreOnlyUri(Uri.file('/w/paper.pdf')) => true; notes.txt => false.
 export function isStoreOnlyUri(uri: vscode.Uri): boolean {
   return /\.pdf$/i.test(uri.path);
+}
+
+// Invariant: Drift occurs only when both stored and current SHA-256 hashes exist and differ.
+// Why: Missing hashes (e.g. untitled buffers) should not trigger false staleness alerts.
+// Example: hasFileDriftedFromStoredVersion({ fileHash: 'a', fileSize: 1 }, { fileHash: 'b', fileSize: 2 }) => true.
+function hasFileDriftedFromStoredVersion(
+  stored?: FileVersionInfo,
+  current?: FileVersionInfo
+): boolean {
+  if (!stored?.fileHash || !current?.fileHash) {
+    return false;
+  }
+  return stored.fileHash !== current.fileHash;
+}
+
+function isTextDocumentTarget(
+  target: vscode.TextDocument | vscode.Uri
+): target is vscode.TextDocument {
+  return typeof (target as vscode.TextDocument).getText === 'function';
 }
 
 export class CommentService {
@@ -62,15 +91,48 @@ export class CommentService {
     if (!this.store) {
       return false;
     }
+    const key = uri.toString();
+    const version = computeFileVersion(key);
+    const stamped = stampCommentsWithVersion(comments, version);
     try {
-      this.store.save(uri.toString(), comments);
+      this.store.save(key, stamped, version);
     } catch (err) {
       vscode.window.showErrorMessage(`OmniComment: failed to save comments (${String(err)})`);
       return false;
     }
-    this.commentCache.set(uri.toString(), [...comments]);
+    this.commentCache.set(key, [...stamped]);
     this.changeEmitter.fire(uri);
     return true;
+  }
+
+  // Invariant: Reports both the stored file version and live file version for staleness detection.
+  // Why: Allows callers and agents to check whether a file changed since comments were saved.
+  // Example: getFileVersionStatus(doc) => { storedVersion, currentVersion, isFileModifiedSinceLastSave }.
+  public getFileVersionStatus(
+    target: vscode.TextDocument | vscode.Uri,
+    includeResolved = true
+  ): FileCommentVersionStatus {
+    const uriObj = isTextDocumentTarget(target) ? target.uri : target;
+    const uriStr = uriObj.toString();
+    const storedRecord = this.store?.loadRecord(uriStr);
+    const currentVersion = isTextDocumentTarget(target)
+      ? computeFileVersion(uriStr, target.getText())
+      : computeFileVersion(uriStr);
+    const allComments = isTextDocumentTarget(target)
+      ? this.getComments(target)
+      : this.getCommentsForUri(uriObj);
+    const comments = includeResolved ? allComments : allComments.filter(c => !c.resolved);
+    return {
+      uri: uriStr,
+      ...(storedRecord?.fileVersion ? { storedVersion: storedRecord.fileVersion } : {}),
+      ...(currentVersion ? { currentVersion } : {}),
+      isFileModifiedSinceLastSave: hasFileDriftedFromStoredVersion(
+        storedRecord?.fileVersion,
+        currentVersion
+      ),
+      ...(storedRecord?.updatedAt ? { updatedAt: storedRecord.updatedAt } : {}),
+      comments
+    };
   }
 
   public getAuthorForUri(uri: vscode.Uri): Promise<string> {
@@ -104,6 +166,24 @@ export class CommentService {
     }
   }
 
+  // Invariant: When a text/md file on disk drifted since comments were saved, carry comments forward by text.
+  // Why: External edits (git pull, formatter) shift line numbers while preserving each comment's createdFileHash.
+  // Example: 3 lines prepended to notes.txt -> anchor.startLine shifts +3, createdFileHash stays original.
+  private reconcileDriftedComments(document: vscode.TextDocument, comments: Comment[]): void {
+    for (const comment of comments) {
+      if (comment.anchor.pdf) {
+        continue;
+      }
+      const newAnchor = this.findAnchorInDocument(document, comment.anchor);
+      if (newAnchor) {
+        comment.anchor = newAnchor;
+        comment.orphaned = false;
+      } else {
+        comment.orphaned = true;
+      }
+    }
+  }
+
   /**
    * Parse comments from a markdown document
    */
@@ -113,9 +193,17 @@ export class CommentService {
       return this.getCommentsForUri(document.uri);
     }
     const uri = document.uri.toString();
-    const comments = this.isDatabaseMode()
-      ? this.store!.load(uri)
-      : this.storageAdapter.parseCommentsFromText(document.getText());
+    let comments: Comment[];
+    if (this.isDatabaseMode()) {
+      const record = this.store!.loadRecord(uri);
+      comments = record?.comments ?? [];
+      const currentVersion = computeFileVersion(uri, document.getText());
+      if (hasFileDriftedFromStoredVersion(record?.fileVersion, currentVersion)) {
+        this.reconcileDriftedComments(document, comments);
+      }
+    } else {
+      comments = this.storageAdapter.parseCommentsFromText(document.getText());
+    }
     this.commentCache.set(uri, comments);
     return comments;
   }
@@ -147,13 +235,16 @@ export class CommentService {
     // Invariant: Database mode never edits the document, so it never becomes dirty.
     // Why: Comments in the file made every comment action modify (and save) the user's file.
     // Example: add a reply in notes.txt -> row updated in omnicomment.db, notes.txt untouched.
+    const key = document.uri.toString();
+    const version = computeFileVersion(key, document.getText());
+    const stamped = stampCommentsWithVersion(comments, version);
     try {
-      this.store!.save(document.uri.toString(), comments);
+      this.store!.save(key, stamped, version);
     } catch (err) {
       vscode.window.showErrorMessage(`OmniComment: failed to save comments (${String(err)})`);
       return false;
     }
-    this.commentCache.set(document.uri.toString(), [...comments]);
+    this.commentCache.set(key, [...stamped]);
     this.changeEmitter.fire(document.uri);
     return true;
   }
@@ -172,6 +263,8 @@ export class CommentService {
   ): Promise<boolean> {
     const uri = document.uri.toString();
     const text = document.getText();
+    const version = computeFileVersion(uri, text);
+    stampCommentsWithVersion(comments, version);
 
     const sanitizedComments = comments.map(c => ({
       ...c,

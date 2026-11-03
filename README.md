@@ -103,6 +103,12 @@ const pdfComments = await vscode.commands.executeCommand('omnicomment.agent.getC
   uri: '/abs/path/to/paper.pdf', // or 'file:///abs/path/to/paper.pdf'
   includeResolved: false         // Only unresolved threads (default: true)
 });
+
+// Read comments together with file version & drift/staleness status:
+const versionStatus = await vscode.commands.executeCommand('omnicomment.agent.getFileVersion', {
+  uri: '/abs/path/to/paper.pdf'
+});
+// versionStatus => { uri, storedVersion, currentVersion, isFileModifiedSinceLastSave, updatedAt, comments }
 ```
 
 ### 2. Post a New Comment (`omnicomment.agent.postComment`)
@@ -164,12 +170,14 @@ Outside VS Code, any tool or script can read comments directly from OmniComment'
 const { DatabaseSync } = require('node:sqlite');
 const db = new DatabaseSync('/path/to/omnicomment.db');
 
-// Read comments for a specific file URI:
+// Read comments + version fingerprint for a specific file URI:
 const row = db
-  .prepare('SELECT comments, updated_at FROM file_comments WHERE file_key = ?')
+  .prepare(
+    'SELECT comments, file_hash, file_size, file_mtime, git_commit, git_blob, updated_at FROM file_comments WHERE file_key = ?'
+  )
   .get('file:///abs/path/to/paper.pdf');
 const comments = row ? JSON.parse(row.comments) : [];
-console.log(comments);
+console.log(row?.file_hash, comments);
 ```
 
 **Python (`sqlite3` standard library):**
@@ -177,17 +185,17 @@ console.log(comments);
 import json, sqlite3
 
 conn = sqlite3.connect("/path/to/omnicomment.db")
-for file_key, raw_comments, updated_at in conn.execute(
-    "SELECT file_key, comments, updated_at FROM file_comments"
+for file_key, raw_comments, file_hash, git_commit, updated_at in conn.execute(
+    "SELECT file_key, comments, file_hash, git_commit, updated_at FROM file_comments"
 ):
     comments = json.loads(raw_comments)
-    print(file_key, len(comments), "threads")
+    print(file_key, f"sha256={file_hash[:12]}", len(comments), "threads")
 ```
 
 **Shell (`sqlite3` CLI + `jq`):**
 ```bash
 sqlite3 ~/.config/Code/User/globalStorage/benquike.omnicomment/no-workspace/omnicomment.db \
-  "SELECT file_key, comments FROM file_comments;"
+  "SELECT file_key, file_hash, file_size, git_commit, comments FROM file_comments;"
 ```
 
 ---
@@ -208,7 +216,7 @@ sqlite3 ~/.config/Code/User/globalStorage/benquike.omnicomment/no-workspace/omni
 
 By default, OmniComment stores comments in an extension-managed SQLite database (`omnicomment.db`) inside VS Code's private storage directory so commented files stay completely clean on disk (no dirty editor indicator, no git diffs).
 
-#### SQLite Schema (`omnicomment.db`)
+#### SQLite Schema (`omnicomment.db`, Schema Version 2)
 
 ```sql
 CREATE TABLE meta (
@@ -217,12 +225,20 @@ CREATE TABLE meta (
 );
 
 CREATE TABLE file_comments (
-  file_key   TEXT PRIMARY KEY, -- Document URI string, e.g. "file:///abs/path/to/paper.pdf"
-  comments   TEXT NOT NULL,    -- JSON-serialized Comment[] array
-  updated_at TEXT NOT NULL     -- ISO 8601 timestamp of last write
+  file_key   TEXT PRIMARY KEY,              -- Document URI string, e.g. "file:///abs/path/to/paper.pdf"
+  comments   TEXT NOT NULL,                 -- JSON-serialized Comment[] array
+  file_hash  TEXT NOT NULL DEFAULT '',      -- SHA-256 hex digest of the file when comments were saved
+  file_size  INTEGER NOT NULL DEFAULT 0,    -- File size in bytes
+  file_mtime TEXT,                          -- File last-modified timestamp on disk (ISO-8601)
+  git_commit TEXT,                          -- Git HEAD commit SHA if inside a Git repository
+  git_blob   TEXT,                          -- Git blob SHA-1 ("git hash-object") of the file content
+  updated_at TEXT NOT NULL                  -- ISO 8601 timestamp of last write
 );
 ```
 
+- **File Version Tracking & Carry-Forward**:
+  - Every `file_comments` row stores the current file version fingerprint (`file_hash`, `file_size`, `file_mtime`, `git_commit`, `git_blob`), and each individual `Comment` records `createdFileHash` (and `fileVersion`) for the exact version of the file it was originally written on.
+  - When a text or Markdown file is modified externally (`storedVersion.fileHash !== currentVersion.fileHash`), OmniComment carries existing comments forward by re-anchoring `anchor.text` in the updated document while preserving each comment's original `createdFileHash`.
 - When a file is renamed or moved inside VS Code, OmniComment automatically updates its `file_key` in `file_comments`.
 - When all comments on a file are deleted, its row is removed from `file_comments`.
 

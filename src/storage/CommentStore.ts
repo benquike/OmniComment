@@ -1,19 +1,22 @@
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import type { Comment } from '../core/types';
+import { fileURLToPath } from 'url';
+import type { Comment, FileVersionInfo, StoredFileComments } from '../core/types';
 
 /**
  * Extension-managed comment storage, kept outside the commented files.
  *
  * One store per workspace lives in VS Code's private extension storage (context.storageUri), so
- * comments never touch the document (no dirty state, no git noise). Each file's comment array is
- * stored as one JSON row keyed by the file's URI string.
+ * comments never touch the document (no dirty state, no git noise). Each file's comment array and
+ * its file version fingerprint (SHA-256, size, mtime, git commit/blob) are stored keyed by URI.
  */
 export interface ICommentStore {
   readonly kind: 'sqlite' | 'json';
   readonly location: string;
   load(fileKey: string): Comment[];
-  save(fileKey: string, comments: Comment[]): void;
+  loadRecord(fileKey: string): StoredFileComments | undefined;
+  save(fileKey: string, comments: Comment[], version?: FileVersionInfo): void;
   rename(oldKey: string, newKey: string): void;
   close(): void;
 }
@@ -22,6 +25,7 @@ export interface ICommentStore {
 interface SqliteStatement {
   run(...params: unknown[]): unknown;
   get(...params: unknown[]): Record<string, unknown> | undefined;
+  all(...params: unknown[]): Array<Record<string, unknown>>;
 }
 interface SqliteDatabase {
   exec(sql: string): void;
@@ -29,7 +33,16 @@ interface SqliteDatabase {
   close(): void;
 }
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
+const HEX_SHA_REGEX = /^[0-9a-f]{40,64}$/i;
+
+const VERSION_COLUMNS: ReadonlyArray<readonly [string, string]> = [
+  ['file_hash', "TEXT NOT NULL DEFAULT ''"],
+  ['file_size', 'INTEGER NOT NULL DEFAULT 0'],
+  ['file_mtime', 'TEXT'],
+  ['git_commit', 'TEXT'],
+  ['git_blob', 'TEXT']
+];
 
 // Invariant: Comment arrays round-trip through the store as JSON; malformed rows read as empty.
 // Why: A corrupt row must never take down highlighting for the whole workspace.
@@ -46,6 +59,214 @@ export function parseStoredComments(json: unknown): Comment[] {
   }
 }
 
+// Invariant: Only file:// URIs or absolute paths map to local filesystem paths.
+// Why: Untitled or virtual buffers do not have a disk path for stat/git inspection.
+// Example: resolveLocalFsPath('file:///w/notes.txt') => '/w/notes.txt'.
+function resolveLocalFsPath(fileKeyOrPath: string): string | undefined {
+  if (!fileKeyOrPath) {
+    return undefined;
+  }
+  if (fileKeyOrPath.startsWith('file://')) {
+    try {
+      return fileURLToPath(fileKeyOrPath);
+    } catch {
+      return undefined;
+    }
+  }
+  return path.isAbsolute(fileKeyOrPath) ? fileKeyOrPath : undefined;
+}
+
+function readTargetBytes(
+  fsPath: string | undefined,
+  contentOverride?: string | Uint8Array
+): Buffer | undefined {
+  if (typeof contentOverride === 'string') {
+    return Buffer.from(contentOverride, 'utf8');
+  }
+  if (contentOverride instanceof Uint8Array) {
+    return Buffer.from(contentOverride);
+  }
+  if (!fsPath) {
+    return undefined;
+  }
+  try {
+    return fs.readFileSync(fsPath);
+  } catch {
+    return undefined;
+  }
+}
+
+function readDiskMtimeIso(fsPath: string | undefined): string | undefined {
+  if (!fsPath) {
+    return undefined;
+  }
+  try {
+    return fs.statSync(fsPath).mtime.toISOString();
+  } catch {
+    return undefined;
+  }
+}
+
+function resolveGitDirFromMarker(repoDir: string, dotGitPath: string): string | undefined {
+  try {
+    if (fs.statSync(dotGitPath).isDirectory()) {
+      return dotGitPath;
+    }
+    const content = fs.readFileSync(dotGitPath, 'utf8').trim();
+    if (!content.startsWith('gitdir:')) {
+      return undefined;
+    }
+    return path.resolve(repoDir, content.slice('gitdir:'.length).trim());
+  } catch {
+    return undefined;
+  }
+}
+
+function findGitDirectory(startDir: string): string | undefined {
+  let current = startDir;
+  for (let depth = 0; depth < 64; depth++) {
+    const dotGit = path.join(current, '.git');
+    if (fs.existsSync(dotGit)) {
+      return resolveGitDirFromMarker(current, dotGit);
+    }
+    const parent = path.dirname(current);
+    if (parent === current) {
+      return undefined;
+    }
+    current = parent;
+  }
+  return undefined;
+}
+
+function readRefFromPackedRefs(gitDir: string, refName: string): string | undefined {
+  try {
+    const packed = fs.readFileSync(path.join(gitDir, 'packed-refs'), 'utf8');
+    const suffix = ` ${refName}`;
+    const matchLine = packed
+      .split('\n')
+      .map(l => l.trim())
+      .find(l => !l.startsWith('#') && l.endsWith(suffix));
+    const sha = matchLine?.split(/\s+/)[0];
+    return sha && HEX_SHA_REGEX.test(sha) ? sha : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function resolveGitRefSha(gitDir: string, refName: string): string | undefined {
+  try {
+    const loose = fs.readFileSync(path.join(gitDir, refName), 'utf8').trim();
+    if (HEX_SHA_REGEX.test(loose)) {
+      return loose;
+    }
+  } catch {
+    // Fall back to packed-refs when the ref has been packed by git gc
+  }
+  return readRefFromPackedRefs(gitDir, refName);
+}
+
+function readGitHeadCommit(fsPath: string | undefined): string | undefined {
+  if (!fsPath) {
+    return undefined;
+  }
+  const gitDir = findGitDirectory(path.dirname(fsPath));
+  if (!gitDir) {
+    return undefined;
+  }
+  try {
+    const head = fs.readFileSync(path.join(gitDir, 'HEAD'), 'utf8').trim();
+    if (head.startsWith('ref:')) {
+      return resolveGitRefSha(gitDir, head.slice('ref:'.length).trim());
+    }
+    return HEX_SHA_REGEX.test(head) ? head : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// Invariant: Every saved comment row records a deterministic content fingerprint of the target file.
+// Why: External SQLite storage decouples comments from the file; without a content hash, callers
+//      cannot tell whether the file on disk has drifted since comments were authored.
+// Example: computeFileVersion('file:///w/paper.pdf') => { fileHash: 'e3b0...', fileSize: 1420, ... }.
+export function computeFileVersion(
+  fileKeyOrPath: string,
+  contentOverride?: string | Uint8Array
+): FileVersionInfo | undefined {
+  const fsPath = resolveLocalFsPath(fileKeyOrPath);
+  const bytes = readTargetBytes(fsPath, contentOverride);
+  if (!bytes) {
+    return undefined;
+  }
+  const fileHash = crypto.createHash('sha256').update(bytes).digest('hex');
+  const gitBlob = crypto
+    .createHash('sha1')
+    .update(`blob ${bytes.byteLength}\0`)
+    .update(bytes)
+    .digest('hex');
+  const fileMtime = readDiskMtimeIso(fsPath);
+  const gitCommit = readGitHeadCommit(fsPath);
+  return {
+    fileHash,
+    fileSize: bytes.byteLength,
+    ...(fileMtime ? { fileMtime } : {}),
+    ...(gitCommit ? { gitCommit } : {}),
+    gitBlob
+  };
+}
+
+// Invariant: A comment's createdFileHash is stamped once on creation and preserved across later edits.
+// Why: When a file is modified and comments are carried forward, readers need both the current file
+//      hash (on the row) and the original file hash each comment was written against.
+// Example: stampCommentVersion(newComment, v1) sets createdFileHash = v1.fileHash.
+export function stampCommentsWithVersion(
+  comments: Comment[],
+  version?: FileVersionInfo
+): Comment[] {
+  if (!version?.fileHash) {
+    return comments;
+  }
+  return comments.map(comment => {
+    if (comment.createdFileHash) {
+      return comment;
+    }
+    comment.createdFileHash = version.fileHash;
+    comment.fileVersion = comment.fileVersion ?? version;
+    return comment;
+  });
+}
+
+function backfillCommentsFromRowVersion(
+  comments: Comment[],
+  rowVersion?: FileVersionInfo
+): Comment[] {
+  if (!rowVersion?.fileHash) {
+    return comments;
+  }
+  return comments.map(comment => ({
+    ...comment,
+    createdFileHash: comment.createdFileHash || rowVersion.fileHash,
+    fileVersion: comment.fileVersion ?? rowVersion
+  }));
+}
+
+function rowToFileVersion(row: Record<string, unknown> | undefined): FileVersionInfo | undefined {
+  const fileHash = typeof row?.file_hash === 'string' ? row.file_hash : '';
+  if (!fileHash) {
+    return undefined;
+  }
+  const fileSize = typeof row?.file_size === 'number' ? row.file_size : 0;
+  const fileMtime = typeof row?.file_mtime === 'string' && row.file_mtime ? row.file_mtime : undefined;
+  const gitCommit = typeof row?.git_commit === 'string' && row.git_commit ? row.git_commit : undefined;
+  const gitBlob = typeof row?.git_blob === 'string' && row.git_blob ? row.git_blob : undefined;
+  return {
+    fileHash,
+    fileSize,
+    ...(fileMtime ? { fileMtime } : {}),
+    ...(gitCommit ? { gitCommit } : {}),
+    ...(gitBlob ? { gitBlob } : {})
+  };
+}
+
 class SqliteCommentStore implements ICommentStore {
   readonly kind = 'sqlite' as const;
   private readonly db: SqliteDatabase;
@@ -58,30 +279,88 @@ class SqliteCommentStore implements ICommentStore {
       CREATE TABLE IF NOT EXISTS file_comments (
         file_key   TEXT PRIMARY KEY,
         comments   TEXT NOT NULL,
+        file_hash  TEXT NOT NULL DEFAULT '',
+        file_size  INTEGER NOT NULL DEFAULT 0,
+        file_mtime TEXT,
+        git_commit TEXT,
+        git_blob   TEXT,
         updated_at TEXT NOT NULL
       );
     `);
+    this.migrateSchema();
+  }
+
+  // Invariant: Existing v1 databases gain the v2 file version columns without data loss.
+  // Why: Users upgrading from v0.2.x/v0.3.0 already have omnicomment.db with the 3-column table.
+  // Example: v1 file_comments -> ALTER TABLE adds file_hash, file_size, file_mtime, git_commit, git_blob.
+  private migrateSchema(): void {
+    const columns = this.db.prepare('PRAGMA table_info(file_comments)').all();
+    const existing = new Set(columns.map(c => String(c.name)));
+    for (const [colName, colDef] of VERSION_COLUMNS) {
+      if (!existing.has(colName)) {
+        this.db.exec(`ALTER TABLE file_comments ADD COLUMN ${colName} ${colDef}`);
+      }
+    }
     this.db
-      .prepare('INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)')
+      .prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)')
       .run('schema_version', String(SCHEMA_VERSION));
   }
 
-  load(fileKey: string): Comment[] {
-    const row = this.db.prepare('SELECT comments FROM file_comments WHERE file_key = ?').get(fileKey);
-    return parseStoredComments(row?.comments);
+  loadRecord(fileKey: string): StoredFileComments | undefined {
+    const row = this.db
+      .prepare(
+        `SELECT comments, file_hash, file_size, file_mtime, git_commit, git_blob, updated_at
+         FROM file_comments WHERE file_key = ?`
+      )
+      .get(fileKey);
+    if (!row) {
+      return undefined;
+    }
+    const fileVersion = rowToFileVersion(row);
+    const comments = backfillCommentsFromRowVersion(parseStoredComments(row.comments), fileVersion);
+    return {
+      fileKey,
+      comments,
+      ...(fileVersion ? { fileVersion } : {}),
+      ...(typeof row.updated_at === 'string' ? { updatedAt: row.updated_at } : {})
+    };
   }
 
-  save(fileKey: string, comments: Comment[]): void {
+  load(fileKey: string): Comment[] {
+    return this.loadRecord(fileKey)?.comments ?? [];
+  }
+
+  save(fileKey: string, comments: Comment[], version?: FileVersionInfo): void {
     if (comments.length === 0) {
       this.db.prepare('DELETE FROM file_comments WHERE file_key = ?').run(fileKey);
       return;
     }
+    const effectiveVersion = version ?? computeFileVersion(fileKey);
+    const stamped = stampCommentsWithVersion(comments, effectiveVersion);
     this.db
       .prepare(
-        `INSERT INTO file_comments (file_key, comments, updated_at) VALUES (?, ?, ?)
-         ON CONFLICT(file_key) DO UPDATE SET comments = excluded.comments, updated_at = excluded.updated_at`
+        `INSERT INTO file_comments (
+           file_key, comments, file_hash, file_size, file_mtime, git_commit, git_blob, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(file_key) DO UPDATE SET
+           comments   = excluded.comments,
+           file_hash  = excluded.file_hash,
+           file_size  = excluded.file_size,
+           file_mtime = excluded.file_mtime,
+           git_commit = excluded.git_commit,
+           git_blob   = excluded.git_blob,
+           updated_at = excluded.updated_at`
       )
-      .run(fileKey, JSON.stringify(comments), new Date().toISOString());
+      .run(
+        fileKey,
+        JSON.stringify(stamped),
+        effectiveVersion?.fileHash ?? '',
+        effectiveVersion?.fileSize ?? 0,
+        effectiveVersion?.fileMtime ?? null,
+        effectiveVersion?.gitCommit ?? null,
+        effectiveVersion?.gitBlob ?? null,
+        new Date().toISOString()
+      );
   }
 
   rename(oldKey: string, newKey: string): void {
@@ -93,12 +372,18 @@ class SqliteCommentStore implements ICommentStore {
   }
 }
 
+interface JsonStoredEntry {
+  comments: Comment[];
+  fileVersion?: FileVersionInfo;
+  updatedAt?: string;
+}
+
 // Invariant: Same contract as the SQLite store, persisted as one JSON file.
 // Why: Fallback for VS Code builds whose Node runtime lacks node:sqlite (older than ~1.9x).
-// Example: { "file:///w/notes.txt": [ ...comments ] } in omnicomment.json.
+// Example: { "file:///w/notes.txt": { comments: [...], fileVersion: {...} } } in omnicomment.json.
 class JsonCommentStore implements ICommentStore {
   readonly kind = 'json' as const;
-  private data: Record<string, Comment[]>;
+  private data: Record<string, Comment[] | JsonStoredEntry>;
 
   constructor(readonly location: string) {
     try {
@@ -108,15 +393,40 @@ class JsonCommentStore implements ICommentStore {
     }
   }
 
-  load(fileKey: string): Comment[] {
-    return Array.isArray(this.data[fileKey]) ? this.data[fileKey] : [];
+  loadRecord(fileKey: string): StoredFileComments | undefined {
+    const raw = this.data[fileKey];
+    if (!raw) {
+      return undefined;
+    }
+    if (Array.isArray(raw)) {
+      return { fileKey, comments: raw };
+    }
+    const comments = Array.isArray(raw.comments)
+      ? backfillCommentsFromRowVersion(raw.comments, raw.fileVersion)
+      : [];
+    return {
+      fileKey,
+      comments,
+      ...(raw.fileVersion ? { fileVersion: raw.fileVersion } : {}),
+      ...(raw.updatedAt ? { updatedAt: raw.updatedAt } : {})
+    };
   }
 
-  save(fileKey: string, comments: Comment[]): void {
+  load(fileKey: string): Comment[] {
+    return this.loadRecord(fileKey)?.comments ?? [];
+  }
+
+  save(fileKey: string, comments: Comment[], version?: FileVersionInfo): void {
     if (comments.length === 0) {
       delete this.data[fileKey];
     } else {
-      this.data[fileKey] = comments;
+      const effectiveVersion = version ?? computeFileVersion(fileKey);
+      const stamped = stampCommentsWithVersion(comments, effectiveVersion);
+      this.data[fileKey] = {
+        comments: stamped,
+        ...(effectiveVersion ? { fileVersion: effectiveVersion } : {}),
+        updatedAt: new Date().toISOString()
+      };
     }
     this.flush();
   }

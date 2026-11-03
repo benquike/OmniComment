@@ -23,6 +23,43 @@ export interface PdfCommentAnchor {
   rects: PdfRect[];
 }
 
+/**
+ * Fingerprint of a file's content at the time comments were created or last saved.
+ */
+export interface FileVersionInfo {
+  /** SHA-256 hex digest of the file bytes (or in-editor document buffer) */
+  fileHash: string;
+  /** Byte length of the file content */
+  fileSize: number;
+  /** Last-modified timestamp on disk (ISO-8601) when backed by a local file */
+  fileMtime?: string;
+  /** Git HEAD commit SHA if the file resides inside a Git repository */
+  gitCommit?: string;
+  /** Git blob SHA-1 (`git hash-object`) of the file content */
+  gitBlob?: string;
+}
+
+export interface StoredFileComments {
+  fileKey: string;
+  comments: Comment[];
+  fileVersion?: FileVersionInfo;
+  updatedAt?: string;
+}
+
+export interface FileCommentVersionStatus {
+  uri: string;
+  /** File version recorded in omnicomment.db when comments were last saved */
+  storedVersion?: FileVersionInfo;
+  /** Live file version computed from the active document buffer or file on disk */
+  currentVersion?: FileVersionInfo;
+  /** True when both storedVersion and currentVersion exist and their fileHash differs */
+  isFileModifiedSinceLastSave: boolean;
+  /** ISO-8601 timestamp when the stored row was last updated */
+  updatedAt?: string;
+  /** Comments for the file (each carrying its original createdFileHash / fileVersion) */
+  comments: Comment[];
+}
+
 export interface CommentAnchor {
   /** The highlighted text snippet (or "[Region on page N]" for PDF region comments) */
   text: string;
@@ -77,6 +114,10 @@ export interface Comment {
   thumbsUp?: string[];
   replies?: Reply[];
   selector?: W3CTextQuoteSelector | W3CTextPositionSelector;
+  /** SHA-256 hex digest of the file when this comment thread was originally created */
+  createdFileHash?: string;
+  /** File version metadata recorded when the comment was created or last re-anchored */
+  fileVersion?: FileVersionInfo;
 }
 
 export interface CommentData {
