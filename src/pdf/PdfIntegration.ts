@@ -205,6 +205,44 @@ export function syncTomokiPdfIntegration(extensionPath: string, tomokiPdfExtPath
       fs.writeFileSync(mainJs, js.replace(TOMOKI_MAIN_MSG_HOOK, TOMOKI_MAIN_MSG_INJECTION), 'utf8');
     }
   }
+
+  patchTomokiPackageManifest(path.join(tomokiPdfExtPath, 'package.json'));
+}
+
+// Invariant: Ensures tomoki1207.pdf's package.json runs in the workspace extension host and activates on startup.
+// Why: tomoki1207.pdf ships with `"extensionKind": ["ui"]`, which prevents its custom editor from running on Remote-SSH where OmniComment's SQLite store lives.
+// Example: `"extensionKind": ["ui"]` -> `["workspace", "ui"]`; `"activationEvents"` gains `"onStartupFinished"`.
+function patchTomokiPackageManifest(pkgPath: string): void {
+  if (!fs.existsSync(pkgPath)) {
+    return;
+  }
+  try {
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as {
+      activationEvents?: string[];
+      extensionKind?: string[];
+    };
+    let changed = false;
+    const events = Array.isArray(pkg.activationEvents) ? pkg.activationEvents : [];
+    if (!events.includes('onCustomEditor:pdf.preview')) {
+      events.push('onCustomEditor:pdf.preview');
+      changed = true;
+    }
+    if (!events.includes('onStartupFinished')) {
+      events.push('onStartupFinished');
+      changed = true;
+    }
+    pkg.activationEvents = events;
+    const kinds = Array.isArray(pkg.extensionKind) ? pkg.extensionKind : [];
+    if (kinds[0] !== 'workspace') {
+      pkg.extensionKind = ['workspace', 'ui'];
+      changed = true;
+    }
+    if (changed) {
+      fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n', 'utf8');
+    }
+  } catch {
+    // Ignore malformed manifest
+  }
 }
 
 // Invariant: True for documents whose comments can only live in the extension store.

@@ -853,11 +853,21 @@ suite('Plain Text (.txt) Mode End-to-End Test Suite', () => {
       path.join(tomokiPdf, 'lib', 'main.js'),
       '"use strict"; (function(){ window.addEventListener(\'message\', async function () { const x = 1; }); })();'
     );
+    fs.writeFileSync(
+      path.join(tomokiPdf, 'package.json'),
+      JSON.stringify({
+        name: 'pdf',
+        publisher: 'tomoki1207',
+        activationEvents: ['onCustomEditor:pdf.preview'],
+        extensionKind: ['ui']
+      })
+    );
     syncTomokiPdfIntegration(extRoot, tomokiPdf);
     syncTomokiPdfIntegration(extRoot, tomokiPdf); // idempotent
     const tomokiPreview = fs.readFileSync(path.join(tomokiPdf, 'out', 'src', 'pdfPreview.js'), 'utf-8');
     const tomokiExt = fs.readFileSync(path.join(tomokiPdf, 'out', 'src', 'extension.js'), 'utf-8');
     const tomokiMain = fs.readFileSync(path.join(tomokiPdf, 'lib', 'main.js'), 'utf-8');
+    const tomokiPkg = JSON.parse(fs.readFileSync(path.join(tomokiPdf, 'package.json'), 'utf-8'));
     assert.ok(fs.existsSync(path.join(tomokiPdf, 'lib', 'omniPdfAnnotations.js')), 'tomoki-pdf asset copied');
     assert.strictEqual(tomokiPreview.split('__omniSet.delete(webviewEditor)').length - 1, 1, 'tomoki panel set hook injected once');
     assert.strictEqual(tomokiPreview.split('omniCommand').length - 1, 1, 'tomoki message relay injected once');
@@ -865,6 +875,15 @@ suite('Plain Text (.txt) Mode End-to-End Test Suite', () => {
     assert.strictEqual(tomokiPreview.split('omniPdfAnnotations.js').length - 1, 1, 'tomoki script tag injected once');
     assert.strictEqual(tomokiExt.split('tomokiPdf.omniEmit').length - 1, 1, 'tomoki emit command injected once');
     assert.strictEqual(tomokiMain.split('omniSetComments').length - 1, 1, 'tomoki main.js message guard injected once');
+    assert.deepStrictEqual(
+      tomokiPkg.extensionKind,
+      ['workspace', 'ui'],
+      'tomoki-pdf extensionKind updated from ["ui"] to ["workspace", "ui"] so it runs on Remote-SSH'
+    );
+    assert.ok(
+      tomokiPkg.activationEvents.includes('onStartupFinished'),
+      'tomoki-pdf activationEvents gains onStartupFinished'
+    );
     assert.doesNotThrow(() => new Function(tomokiPreview), 'patched tomoki pdfPreview.js still parses');
     assert.doesNotThrow(() => new Function(tomokiExt), 'patched tomoki extension.js still parses');
     assert.doesNotThrow(() => new Function(tomokiMain), 'patched tomoki main.js still parses');
