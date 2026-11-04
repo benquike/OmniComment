@@ -175,13 +175,13 @@ const result = await vscode.commands.executeCommand('omnicomment.agent.deleteCom
 
 ### 6. External Agent CLI (`bin/omnicomment`) & Live VS Code Sync
 
-External AI agents (Claude Code, Cursor, Codex, CI scripts) running **outside** the VS Code process can read, post, reply to, resolve, and delete comments on any text, Markdown, or PDF file using the installed `omnicomment` CLI (`~/.vscode/extensions/benquike.omnicomment-0.3.6/bin/omnicomment` or `~/.vscode-server/extensions/benquike.omnicomment-0.3.6/bin/omnicomment`):
+External AI agents (Claude Code, Cursor, Codex, CI scripts) running **outside** the VS Code process can read, post, reply to, resolve, and delete comments on any text, Markdown, or PDF file using the installed `omnicomment` CLI (`~/.vscode/extensions/benquike.omnicomment-0.3.7/bin/omnicomment` or `~/.vscode-server/extensions/benquike.omnicomment-0.3.7/bin/omnicomment`):
 
 - **Automatic Workspace DB Discovery**: OmniComment maintains `~/.config/omnicomment/workspaces.json` (and scans `~/.vscode-server/data/User/workspaceStorage` and `~/.config/Code/User/workspaceStorage` as fallback) so you only pass the file path—no need to look up VS Code's workspace hash.
 - **Live VS Code UI Sync**: Every external mutation writes `omnicomment.sync.json` alongside `omnicomment.db`. An active `fs.watch` listener inside the VS Code extension immediately reloads the SQLite store and refreshes open text editors, Markdown editors, PDF viewers, and the sidebar in real time.
 
 ```bash
-OMNICOMMENT=~/.vscode/extensions/benquike.omnicomment-0.3.6/bin/omnicomment
+OMNICOMMENT=~/.vscode/extensions/benquike.omnicomment-0.3.7/bin/omnicomment
 
 # List all files with stored comments in a workspace:
 $OMNICOMMENT list --workspace /path/to/repo
@@ -221,37 +221,45 @@ $OMNICOMMENT delete /path/to/repo/notes.md --id "<comment-id>"
 
 ### 7. MCP Server (`bin/omnicomment-mcp`) & Agent Skill ([`SKILL.md`](SKILL.md))
 
-OmniComment ships a zero-dependency **Model Context Protocol (MCP)** stdio server (`~/.vscode/extensions/benquike.omnicomment-0.3.6/bin/omnicomment-mcp`) and an **Agent Skill** ([`SKILL.md`](SKILL.md) / [`skills/omnicomment/SKILL.md`](skills/omnicomment/SKILL.md)).
+OmniComment ships a zero-dependency **Model Context Protocol (MCP)** stdio server (`~/.vscode/extensions/benquike.omnicomment-0.3.7/bin/omnicomment-mcp`) and an **Agent Skill** ([`SKILL.md`](SKILL.md) / [`skills/omnicomment/SKILL.md`](skills/omnicomment/SKILL.md)).
 
 #### Installing the Agent Skill (`SKILL.md`)
 
 ```bash
+# Antigravity (Global User scope or Workspace .agent/skills scope):
+mkdir -p ~/.gemini/antigravity/skills/omnicomment
+cp ~/.vscode/extensions/benquike.omnicomment-0.3.7/SKILL.md ~/.gemini/antigravity/skills/omnicomment/SKILL.md
+# Or for a single workspace:
+mkdir -p .agent/skills/omnicomment
+cp ~/.vscode/extensions/benquike.omnicomment-0.3.7/SKILL.md .agent/skills/omnicomment/SKILL.md
+
 # Claude Code:
 mkdir -p ~/.claude/skills/omnicomment
-cp ~/.vscode/extensions/benquike.omnicomment-0.3.6/SKILL.md ~/.claude/skills/omnicomment/SKILL.md
+cp ~/.vscode/extensions/benquike.omnicomment-0.3.7/SKILL.md ~/.claude/skills/omnicomment/SKILL.md
 ```
 
 #### Configuring the MCP Server
 
 | Client | Configuration File / Command |
 | :--- | :--- |
-| **Claude Code** | `claude mcp add --scope user omnicomment -- node ~/.vscode/extensions/benquike.omnicomment-0.3.6/bin/omnicomment-mcp` (or `.mcp.json` / `~/.claude.json`) |
+| **Antigravity** | `~/.gemini/antigravity/mcp_config.json` (under `"mcpServers"`, or via **Agent Panel → `...` → MCP Servers → Manage MCP Servers → View raw config**) |
+| **Claude Code** | `claude mcp add --scope user omnicomment -- node ~/.vscode/extensions/benquike.omnicomment-0.3.7/bin/omnicomment-mcp` (or `.mcp.json` / `~/.claude.json`) |
 | **Claude Desktop** | `~/.config/Claude/claude_desktop_config.json` (Linux) or `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS) |
 | **Cursor** | `~/.cursor/mcp.json` or `.cursor/mcp.json` |
 | **VS Code** | `.vscode/mcp.json` (under `"servers"`) |
 
-**Standard `mcpServers` JSON (`.mcp.json`, `~/.cursor/mcp.json`, `claude_desktop_config.json`):**
+**Standard `mcpServers` JSON (`~/.gemini/antigravity/mcp_config.json`, `.mcp.json`, `~/.cursor/mcp.json`, `claude_desktop_config.json`):**
 ```json
 {
   "mcpServers": {
     "omnicomment": {
       "command": "node",
-      "args": ["/home/<user>/.vscode/extensions/benquike.omnicomment-0.3.6/bin/omnicomment-mcp"]
+      "args": ["/home/<user>/.vscode/extensions/benquike.omnicomment-0.3.7/bin/omnicomment-mcp"]
     }
   }
 }
 ```
-*(In a Remote-SSH workspace, point `args` to `/home/<user>/.vscode-server/extensions/benquike.omnicomment-0.3.6/bin/omnicomment-mcp`.)*
+*(In a Remote-SSH workspace, point `args` to `/home/<user>/.vscode-server/extensions/benquike.omnicomment-0.3.7/bin/omnicomment-mcp`.)*
 
 **VS Code `.vscode/mcp.json`:**
 ```json
@@ -260,7 +268,7 @@ cp ~/.vscode/extensions/benquike.omnicomment-0.3.6/SKILL.md ~/.claude/skills/omn
     "omnicomment": {
       "type": "stdio",
       "command": "node",
-      "args": ["/home/<user>/.vscode/extensions/benquike.omnicomment-0.3.6/bin/omnicomment-mcp"]
+      "args": ["/home/<user>/.vscode/extensions/benquike.omnicomment-0.3.7/bin/omnicomment-mcp"]
     }
   }
 }
@@ -467,7 +475,7 @@ OmniComment can be built from a single repository into three deployment targets:
 
 | Target | Build Command | Output Artifact / Directory |
 | :--- | :--- | :--- |
-| **1. VS Code Extension (`.vsix`)** | `npm run build:vscode` | `omnicomment-0.3.6.vsix` (`out/extension.js`, `bin/omnicomment`, `bin/omnicomment-mcp`) |
+| **1. VS Code Extension (`.vsix`)** | `npm run build:vscode` | `omnicomment-0.3.7.vsix` (`out/extension.js`, `bin/omnicomment`, `bin/omnicomment-mcp`) |
 | **2. Chrome Extension (Manifest V3)** | `npm run build:chrome` | `dist/chrome-extension/` (`manifest.json`, `background.js`, `contentScript.js`, `popup.html`) |
 | **3. Web Module Component (`<omni-comment>`)** | `npm run build:web` | `dist/web/omnicomment-web.js` (IIFE), `dist/web/omnicomment-web.esm.js` (ESM), `dist/web/omnicomment-web.css` |
 | **All Targets** | `npm run build:all` | Compiles TypeScript (`out/`) + builds `dist/web/` and `dist/chrome-extension/` |
@@ -481,10 +489,10 @@ npm run compile
 
 # 2. Package the VSIX archive
 npm run build:vscode
-# (Equivalent to: npx --yes @vscode/vsce package --allow-missing-repository -o omnicomment-0.3.6.vsix)
+# (Equivalent to: npx --yes @vscode/vsce package --allow-missing-repository -o omnicomment-0.3.7.vsix)
 
 # 3. Install into local VS Code
-code --install-extension omnicomment-0.3.6.vsix --force
+code --install-extension omnicomment-0.3.7.vsix --force
 ```
 
 ### 2. Building & Loading the Chrome Extension (Manifest V3)

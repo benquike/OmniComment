@@ -1186,6 +1186,18 @@ export function activate(context: vscode.ExtensionContext) {
         }
       }
     ),
+    vscode.commands.registerCommand(
+      'omnicomment.inlineCancelComment',
+      async (arg?: vscode.CommentReply | vscode.CommentThread) => {
+        const thread = extractThreadFromCommentArg(arg);
+        const ctx = await getActiveMarkdownContext(thread?.uri);
+        inlineCommentController.cancelOrDismissThread(
+          thread,
+          ctx?.document.uri,
+          commentDecorator.getFocusedCommentId()
+        );
+      }
+    ),
     vscode.commands.registerCommand('omnicomment.toggleCollapseAllComments', async () => {
       const ctx = await getActiveMarkdownContext();
       if (ctx) {
@@ -1575,31 +1587,13 @@ export function activate(context: vscode.ExtensionContext) {
     })
   );
 
-  // Listen for cursor selection changes in text editors to focus active comments
-  // Invariant: Tracks cursor movement across commented ranges to synchronize sidebar and thread focus.
-  // Why: Clicking on highlighted text in standard editor immediately expands and highlights the active comment.
-  // Example: Cursor moves into Line 12 "architecture" -> focuses comment thread and sidebar item.
+  // Listen for cursor selection changes in text editors to focus or toggle active comments
+  // Invariant: Tracks cursor movement and clicks across commented/draft ranges to synchronize sidebar and toggle thread boxes.
+  // Why: Clicking on highlighted or selected text in the editor toggles showing/hiding the inline comment box.
+  // Example: Mouse click on commented phrase "architecture" -> toggles thread between Expanded and Collapsed.
   context.subscriptions.push(
     vscode.window.onDidChangeTextEditorSelection(event => {
-      const editor = event.textEditor;
-      if (!editor || !isMarkdownCompatibleLanguage(editor.document.languageId)) {
-        return;
-      }
-      if (event.selections.length === 0) {
-        return;
-      }
-      const comments = commentService.getComments(editor.document);
-      const commentAtPos = commentDecorator.findCommentAtPosition(
-        editor.document,
-        event.selections[0].active,
-        comments
-      );
-      if (commentAtPos && commentAtPos.id !== commentDecorator.getFocusedCommentId()) {
-        commentDecorator.setFocusedComment(commentAtPos.id);
-        refreshDecorations(editor);
-        sidebarProvider.focusComment(commentAtPos.id);
-        inlineCommentController.focusCommentThread(editor.document.uri, commentAtPos.id);
-      }
+      handleEditorSelectionCommentToggle(event);
     })
   );
 
@@ -1625,6 +1619,71 @@ export function activate(context: vscode.ExtensionContext) {
       return md.use(omniCommentPreviewPlugin);
     }
   };
+}
+
+// Invariant: Extracts a CommentThread from either a CommentReply ({ thread, text }) or a direct CommentThread argument.
+// Why: VS Code passes CommentReply from comments/commentThread/context buttons and CommentThread from thread title actions.
+// Example: extractThreadFromCommentArg({ thread: t, text: '' }) => t; extractThreadFromCommentArg(t) => t.
+export function extractThreadFromCommentArg(
+  arg?: vscode.CommentReply | vscode.CommentThread
+): vscode.CommentThread | undefined {
+  if (!arg || typeof arg !== 'object') {
+    return undefined;
+  }
+  if ('thread' in arg && arg.thread) {
+    return (arg as vscode.CommentReply).thread;
+  }
+  if ('uri' in arg && 'comments' in arg) {
+    return arg as vscode.CommentThread;
+  }
+  return undefined;
+}
+
+// Invariant: Toggles or focuses inline comment/draft boxes when the user clicks or moves onto commented/selected text.
+// Why: Clicking on selected or commented text toggles showing/hiding the inline comment box directly in the editor.
+// Example: Mouse click on commented word "alpha" -> toggles thread between Expanded and Collapsed.
+function handleEditorSelectionCommentToggle(event: vscode.TextEditorSelectionChangeEvent): void {
+  const editor = event.textEditor;
+  if (!editor || !isSupportedCommentDocument(editor.document) || event.selections.length === 0) {
+    return;
+  }
+
+  const primarySelection = event.selections[0];
+  const activePos = primarySelection.active;
+  const isMouseClick = event.kind === vscode.TextEditorSelectionChangeKind.Mouse;
+
+  const draftThread = inlineCommentController.getDraftThread(editor.document.uri);
+  if (draftThread && primarySelection.isEmpty) {
+    const draftRange = inlineCommentController.getDraftRangeForThread(draftThread);
+    if (draftRange && draftRange.contains(activePos)) {
+      inlineCommentController.toggleDraftThreadCollapse(editor.document.uri);
+      return;
+    }
+  }
+
+  const comments = commentService.getComments(editor.document);
+  const commentAtPos = commentDecorator.findCommentAtPosition(
+    editor.document,
+    activePos,
+    comments
+  );
+  if (!commentAtPos) {
+    return;
+  }
+
+  const isAlreadyFocused = commentAtPos.id === commentDecorator.getFocusedCommentId();
+  if (isMouseClick || isAlreadyFocused) {
+    commentDecorator.setFocusedComment(commentAtPos.id);
+    refreshDecorations(editor);
+    sidebarProvider.focusComment(commentAtPos.id);
+    inlineCommentController.toggleCommentThreadById(editor.document.uri, commentAtPos.id);
+    return;
+  }
+
+  commentDecorator.setFocusedComment(commentAtPos.id);
+  refreshDecorations(editor);
+  sidebarProvider.focusComment(commentAtPos.id);
+  inlineCommentController.focusCommentThread(editor.document.uri, commentAtPos.id);
 }
 
 /**
@@ -2112,7 +2171,7 @@ async function addCommentCommand(arg?: unknown) {
     //      composer box matching WYSIWYG Markdown and PDF viewers instead of a top-of-window modal input box.
     // Example: Select text in notes.txt -> click CodeLens or press Ctrl+Shift+M -> inline comment box expands below line.
     if (!options.content) {
-      inlineCommentController.openDraftThread(ctx.document, selection, selectedText);
+      inlineCommentController.toggleDraftThread(ctx.document, selection, selectedText);
       sidebarProvider.showAddCommentForm(true, selectedText, false);
       return;
     }

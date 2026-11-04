@@ -1321,4 +1321,83 @@ suite('Plain Text (.txt) Mode End-to-End Test Suite', () => {
     assert.strictEqual(savedComments[0].content, 'Submitted from the dedicated inline comment box!');
     assert.strictEqual(inlineController.getThreadCount(txtUri), 1, 'Saved comment thread is now rendered inline');
   });
+
+  // Topology: open draft box -> toggle show/hide -> Cancel button & Esc key -> click commented text to toggle show/hide
+  // Expected: Cancel button and Esc dismiss draft/expanded boxes; clicking selected/commented text toggles show/hide.
+  test('Txt 25: Cancel button, Esc dismiss, and click-to-toggle show/hide on selected and commented text', async () => {
+    const txtPath = path.join(tempDir, 'cancel-and-toggle.txt');
+    fs.writeFileSync(
+      txtPath,
+      'Header line\nToggle this selected phrase in editor\nFooter line\n',
+      'utf-8'
+    );
+    const txtUri = vscode.Uri.file(txtPath);
+    const txtDoc = await vscode.workspace.openTextDocument(txtUri);
+    const txtEditor = await vscode.window.showTextDocument(txtDoc);
+    const inlineController = getInlineCommentControllerForTesting();
+
+    // 1. Select "selected phrase" on line 1 (chars 12..27) and open draft box
+    txtEditor.selection = new vscode.Selection(new vscode.Position(1, 12), new vscode.Position(1, 27));
+    await vscode.commands.executeCommand('omnicomment.addComment', { uri: txtUri });
+    assert.strictEqual(inlineController.hasDraftThread(txtUri), true, 'Draft box opened');
+
+    // 2. Invoking addComment again on the same selection toggles the draft box closed
+    await vscode.commands.executeCommand('omnicomment.addComment', { uri: txtUri });
+    assert.strictEqual(inlineController.hasDraftThread(txtUri), false, 'Draft box toggled closed');
+
+    // 3. Re-open draft box and click Cancel button (omnicomment.inlineCancelComment with CommentReply arg)
+    await vscode.commands.executeCommand('omnicomment.addComment', { uri: txtUri });
+    const draft = inlineController.getDraftThread(txtUri);
+    assert.ok(draft, 'Draft box reopened');
+    await vscode.commands.executeCommand('omnicomment.inlineCancelComment', {
+      thread: draft,
+      text: 'discarded draft'
+    });
+    assert.strictEqual(inlineController.hasDraftThread(txtUri), false, 'Cancel button disposed draft box');
+
+    // 4. Re-open draft box, toggle collapse via click on selected text, then press Esc (no args)
+    await vscode.commands.executeCommand('omnicomment.addComment', { uri: txtUri });
+    assert.strictEqual(
+      inlineController.toggleDraftThreadCollapse(txtUri),
+      vscode.CommentThreadCollapsibleState.Collapsed,
+      'Click on selected text collapses draft box'
+    );
+    assert.strictEqual(
+      inlineController.toggleDraftThreadCollapse(txtUri),
+      vscode.CommentThreadCollapsibleState.Expanded,
+      'Click on selected text again expands draft box'
+    );
+    await vscode.commands.executeCommand('omnicomment.inlineCancelComment');
+    assert.strictEqual(inlineController.hasDraftThread(txtUri), false, 'Esc dismissed draft box');
+
+    // 5. Save a real comment and verify clicking on commented text toggles show/hide and Esc collapses it
+    await vscode.commands.executeCommand('omnicomment.addComment', {
+      uri: txtUri,
+      content: 'Persisted comment for toggle test'
+    });
+    const saved = getCommentServiceForTesting().getComments(txtDoc);
+    assert.strictEqual(saved.length, 1);
+    const commentId = saved[0].id;
+    assert.strictEqual(
+      inlineController.getCommentThreadState(txtUri, commentId),
+      vscode.CommentThreadCollapsibleState.Expanded
+    );
+
+    // Click on commented text toggles Expanded -> Collapsed -> Expanded
+    assert.strictEqual(
+      inlineController.toggleCommentThreadById(txtUri, commentId),
+      vscode.CommentThreadCollapsibleState.Collapsed
+    );
+    assert.strictEqual(
+      inlineController.toggleCommentThreadById(txtUri, commentId),
+      vscode.CommentThreadCollapsibleState.Expanded
+    );
+
+    // Pressing Esc collapses the expanded comment thread
+    await vscode.commands.executeCommand('omnicomment.inlineCancelComment');
+    assert.strictEqual(
+      inlineController.getCommentThreadState(txtUri, commentId),
+      vscode.CommentThreadCollapsibleState.Collapsed
+    );
+  });
 });

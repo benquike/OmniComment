@@ -276,6 +276,7 @@ const WEB_JS_CORE = `/**
       comments: [],
       chipEl: null,
       composerEl: null,
+      activeSelectedText: '',
       panelContainer: config.panelContainer || null
     };
 
@@ -288,17 +289,23 @@ const WEB_JS_CORE = `/**
       }
       state.chipEl = null;
       state.composerEl = null;
+      state.activeSelectedText = '';
     }
 
     function openComposer(rect, selectedText) {
+      if (state.composerEl && state.activeSelectedText === selectedText) {
+        removeFloatingUi();
+        return;
+      }
       removeFloatingUi();
+      state.activeSelectedText = selectedText;
       var box = document.createElement('div');
       box.className = 'omni-inline-composer';
       box.style.top = Math.max(8, window.scrollY + rect.bottom + 8) + 'px';
       box.style.left = Math.max(8, window.scrollX + rect.left) + 'px';
       box.innerHTML =
         '<div class="omni-inline-composer-quote">"' + escapeHtml(selectedText) + '"</div>' +
-        '<textarea placeholder="Write a comment... (Ctrl+Enter to submit)"></textarea>' +
+        '<textarea placeholder="Write a comment... (Ctrl+Enter to submit, Esc to cancel)"></textarea>' +
         '<div class="omni-inline-composer-actions">' +
         '  <button type="button" class="omni-btn" data-action="cancel">Cancel</button>' +
         '  <button type="button" class="omni-btn omni-btn-primary" data-action="submit">Add Comment</button>' +
@@ -374,15 +381,26 @@ const WEB_JS_CORE = `/**
       if (!targetEl || !window.getSelection) return;
       var sel = window.getSelection();
       if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
-        if (!state.composerEl) removeFloatingUi();
+        removeFloatingUi();
         return;
       }
       var range = sel.getRangeAt(0);
       if (!targetEl.contains(range.commonAncestorContainer)) return;
       var selectedText = sel.toString().trim();
       if (!selectedText) return;
+      if (state.composerEl && state.activeSelectedText === selectedText) {
+        removeFloatingUi();
+        return;
+      }
       var rect = range.getBoundingClientRect();
       showSelectionChip(rect, selectedText);
+    }
+
+    function onKeyDown(ev) {
+      if (ev.key === 'Escape' && (state.composerEl || state.chipEl)) {
+        ev.preventDefault();
+        removeFloatingUi();
+      }
     }
 
     function renderPanel() {
@@ -455,6 +473,7 @@ const WEB_JS_CORE = `/**
 
     if (typeof document !== 'undefined') {
       document.addEventListener('mouseup', onMouseUp);
+      document.addEventListener('keydown', onKeyDown);
       refresh();
     }
 
@@ -467,6 +486,7 @@ const WEB_JS_CORE = `/**
         removeFloatingUi();
         if (typeof document !== 'undefined') {
           document.removeEventListener('mouseup', onMouseUp);
+          document.removeEventListener('keydown', onKeyDown);
         }
       }
     };
@@ -554,7 +574,7 @@ function buildChromeExtension() {
   const manifest = {
     manifest_version: 3,
     name: 'OmniComment - Universal Web Annotator',
-    version: '0.3.6',
+    version: '0.3.7',
     description: 'Select any text on any webpage to add inline comments, replies, and sync with a Python SQLite server or local storage.',
     permissions: ['storage', 'activeTab', 'contextMenus'],
     host_permissions: ['<all_urls>'],

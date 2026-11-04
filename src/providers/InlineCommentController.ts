@@ -273,7 +273,56 @@ export class InlineCommentController implements vscode.Disposable {
     draft.collapsibleState = vscode.CommentThreadCollapsibleState.Expanded;
     this._draftRangeByThread.set(draft, range);
     this._draftThreadByDoc.set(docKey, draft);
+    vscode.commands.executeCommand('setContext', 'omnicomment.hasActiveCommentBox', true);
     return draft;
+  }
+
+  // Invariant: Toggles the inline draft CommentThread box for the given selection (opens if closed, disposes if open on same range).
+  // Why: Allows clicking on the selected text or Add Comment action to toggle show/hide of the draft comment box.
+  // Example: toggleDraftThread(doc, sel, 'alpha') -> opens draft; calling again on 'alpha' -> disposes draft.
+  public toggleDraftThread(
+    document: vscode.TextDocument,
+    selection: vscode.Selection | vscode.Range,
+    selectedText: string
+  ): vscode.CommentThread | undefined {
+    const docKey = document.uri.toString();
+    const existingDraft = this._draftThreadByDoc.get(docKey);
+    const range = new vscode.Range(selection.start, selection.end);
+    if (existingDraft) {
+      const existingRange = this._draftRangeByThread.get(existingDraft) ?? existingDraft.range;
+      if (
+        existingRange &&
+        existingRange.isEqual(range) &&
+        existingDraft.collapsibleState === vscode.CommentThreadCollapsibleState.Expanded
+      ) {
+        this.disposeDraftThread(document.uri);
+        return undefined;
+      }
+    }
+    return this.openDraftThread(document, selection, selectedText);
+  }
+
+  // Invariant: Flips the collapsibleState of an active draft thread when the user clicks inside its selected range.
+  // Why: Clicking on the selected text toggles showing/hiding the draft comment box without losing the draft anchor.
+  // Example: toggleDraftThreadCollapse(uri) -> Expanded becomes Collapsed, Collapsed becomes Expanded.
+  public toggleDraftThreadCollapse(
+    documentUri: vscode.Uri
+  ): vscode.CommentThreadCollapsibleState | undefined {
+    const draft = this._draftThreadByDoc.get(documentUri.toString());
+    if (!draft) {
+      return undefined;
+    }
+    const nextState =
+      draft.collapsibleState === vscode.CommentThreadCollapsibleState.Collapsed
+        ? vscode.CommentThreadCollapsibleState.Expanded
+        : vscode.CommentThreadCollapsibleState.Collapsed;
+    draft.collapsibleState = nextState;
+    vscode.commands.executeCommand(
+      'setContext',
+      'omnicomment.hasActiveCommentBox',
+      nextState === vscode.CommentThreadCollapsibleState.Expanded
+    );
+    return nextState;
   }
 
   public disposeDraftThread(threadOrUri: vscode.CommentThread | vscode.Uri): void {
@@ -284,6 +333,7 @@ export class InlineCommentController implements vscode.Disposable {
         draft.dispose();
         this._draftThreadByDoc.delete(docKey);
       }
+      vscode.commands.executeCommand('setContext', 'omnicomment.hasActiveCommentBox', false);
       return;
     }
     const docKey = threadOrUri.uri.toString();
@@ -291,6 +341,78 @@ export class InlineCommentController implements vscode.Disposable {
       this._draftThreadByDoc.delete(docKey);
     }
     threadOrUri.dispose();
+    vscode.commands.executeCommand('setContext', 'omnicomment.hasActiveCommentBox', false);
+  }
+
+  // Invariant: Cancels a draft thread (disposes it) or collapses an existing expanded comment thread.
+  // Why: Powers both the inline "Cancel" button in the comment box and the Escape keybinding to dismiss the box.
+  // Example: cancelOrDismissThread(draftThread) -> disposes draft; cancelOrDismissThread(undefined, docUri) -> hides active box.
+  public cancelOrDismissThread(
+    thread?: vscode.CommentThread,
+    fallbackDocUri?: vscode.Uri,
+    focusedCommentId?: string | null
+  ): boolean {
+    if (thread) {
+      const commentId = this._commentIdByThread.get(thread);
+      if (!commentId) {
+        this.disposeDraftThread(thread);
+        return true;
+      }
+      thread.collapsibleState = vscode.CommentThreadCollapsibleState.Collapsed;
+      this._collapsedByUser.set(commentId, vscode.CommentThreadCollapsibleState.Collapsed);
+      vscode.commands.executeCommand('setContext', 'omnicomment.hasActiveCommentBox', false);
+      return true;
+    }
+
+    if (!fallbackDocUri) {
+      return false;
+    }
+
+    if (this.hasDraftThread(fallbackDocUri)) {
+      this.disposeDraftThread(fallbackDocUri);
+      return true;
+    }
+
+    return this._collapseFocusedOrExpandedThreads(fallbackDocUri, focusedCommentId);
+  }
+
+  private _collapseFocusedOrExpandedThreads(
+    documentUri: vscode.Uri,
+    focusedCommentId?: string | null
+  ): boolean {
+    const docThreads = this._threadsByDoc.get(documentUri.toString());
+    if (!docThreads) {
+      return false;
+    }
+
+    if (focusedCommentId) {
+      const focusedThread = docThreads.get(focusedCommentId);
+      if (
+        focusedThread &&
+        focusedThread.collapsibleState === vscode.CommentThreadCollapsibleState.Expanded
+      ) {
+        focusedThread.collapsibleState = vscode.CommentThreadCollapsibleState.Collapsed;
+        this._collapsedByUser.set(
+          focusedCommentId,
+          vscode.CommentThreadCollapsibleState.Collapsed
+        );
+        vscode.commands.executeCommand('setContext', 'omnicomment.hasActiveCommentBox', false);
+        return true;
+      }
+    }
+
+    let collapsedAny = false;
+    for (const [id, itemThread] of docThreads.entries()) {
+      if (itemThread.collapsibleState === vscode.CommentThreadCollapsibleState.Expanded) {
+        itemThread.collapsibleState = vscode.CommentThreadCollapsibleState.Collapsed;
+        this._collapsedByUser.set(id, vscode.CommentThreadCollapsibleState.Collapsed);
+        collapsedAny = true;
+      }
+    }
+    if (collapsedAny) {
+      vscode.commands.executeCommand('setContext', 'omnicomment.hasActiveCommentBox', false);
+    }
+    return collapsedAny;
   }
 
   public hasDraftThread(documentUri: vscode.Uri): boolean {
@@ -319,7 +441,31 @@ export class InlineCommentController implements vscode.Disposable {
     if (thread) {
       this._collapsedByUser.set(commentId, vscode.CommentThreadCollapsibleState.Expanded);
       thread.collapsibleState = vscode.CommentThreadCollapsibleState.Expanded;
+      vscode.commands.executeCommand('setContext', 'omnicomment.hasActiveCommentBox', true);
     }
+  }
+
+  // Invariant: Toggles the collapsibleState (show/hide) of an existing comment thread by its comment ID.
+  // Why: Clicking on highlighted/commented text in the editor toggles showing or hiding its comment box.
+  // Example: toggleCommentThreadById(uri, 'c1') -> Expanded becomes Collapsed, Collapsed becomes Expanded.
+  public toggleCommentThreadById(
+    documentUri: vscode.Uri,
+    commentId: string
+  ): vscode.CommentThreadCollapsibleState | undefined {
+    const docThreads = this._threadsByDoc.get(documentUri.toString());
+    const thread = docThreads?.get(commentId);
+    if (!thread) {
+      return undefined;
+    }
+    this.toggleThreadCollapsibleState(thread);
+    return thread.collapsibleState;
+  }
+
+  public getCommentThreadState(
+    documentUri: vscode.Uri,
+    commentId: string
+  ): vscode.CommentThreadCollapsibleState | undefined {
+    return this._threadsByDoc.get(documentUri.toString())?.get(commentId)?.collapsibleState;
   }
 
   public toggleThreadCollapsibleState(thread: vscode.CommentThread): void {
@@ -332,6 +478,11 @@ export class InlineCommentController implements vscode.Disposable {
     if (commentId) {
       this._collapsedByUser.set(commentId, nextState);
     }
+    vscode.commands.executeCommand(
+      'setContext',
+      'omnicomment.hasActiveCommentBox',
+      nextState === vscode.CommentThreadCollapsibleState.Expanded
+    );
   }
 
   public toggleAllThreads(documentUri: vscode.Uri): boolean {

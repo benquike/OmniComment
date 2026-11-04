@@ -2,7 +2,7 @@
   "name": "omnicomment",
   "displayName": "OmniComment - Universal Comments & Annotations",
   "description": "Universal commenting and inline annotation system for editors, web, and AI agents",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "bin": {
     "omnicomment": "./bin/omnicomment",
     "omnicomment-mcp": "./bin/omnicomment-mcp"
@@ -122,6 +122,12 @@
         "command": "omnicomment.inlineReplyComment",
         "title": "Submit Comment / Reply",
         "icon": "$(send)",
+        "category": "OmniComment"
+      },
+      {
+        "command": "omnicomment.inlineCancelComment",
+        "title": "Cancel",
+        "icon": "$(close)",
         "category": "OmniComment"
       },
       {
@@ -259,12 +265,17 @@
         {
           "command": "omnicomment.inlineReplyComment",
           "when": "commentController == omnicomment-inline",
-          "group": "inline"
+          "group": "inline@1"
+        },
+        {
+          "command": "omnicomment.inlineCancelComment",
+          "when": "commentController == omnicomment-inline",
+          "group": "inline@2"
         },
         {
           "command": "omnicomment.configureCommentBox",
           "when": "commentController == omnicomment-inline",
-          "group": "inline@2"
+          "group": "inline@3"
         }
       ],
       "comments/commentThread/title": [
@@ -308,6 +319,11 @@
         "key": "ctrl+shift+m",
         "mac": "cmd+shift+m",
         "when": "editorTextFocus || resourceScheme =~ /^(file|untitled|vscode-vfs|vscode-remote|git|vscode-notebook-cell)$/ || activeCustomEditorId == cweijan.markdownViewer || activeCustomEditorId == zaaack.markdown-editor || activeCustomEditorId == cweijan.officeViewer || activeCustomEditorId == pdf.view"
+      },
+      {
+        "command": "omnicomment.inlineCancelComment",
+        "key": "escape",
+        "when": "commentController == omnicomment-inline || inCommentEditor || omnicomment.hasActiveCommentBox"
       }
     ],
     "configuration": {
