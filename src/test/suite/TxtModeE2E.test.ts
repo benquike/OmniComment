@@ -1278,4 +1278,47 @@ suite('Plain Text (.txt) Mode End-to-End Test Suite', () => {
       'Inline comment thread created for .toml file'
     );
   });
+
+  // Topology: select text in .txt -> execute omnicomment.addComment (no preset content) -> inline draft thread box -> inlineReplyComment
+  // Expected: Selecting text and clicking Add Comment opens an inline draft CommentThread box directly in the editor; submitting via inlineReplyComment anchors to the exact selection and disposes the draft thread.
+  test('Txt 24: Selecting text and invoking Add Comment opens an inline draft comment box in the editor', async () => {
+    const txtPath = path.join(tempDir, 'inline-draft-box.txt');
+    fs.writeFileSync(
+      txtPath,
+      'First line\nSelect this exact phrase to comment inline\nThird line\n',
+      'utf-8'
+    );
+    const txtUri = vscode.Uri.file(txtPath);
+    const txtDoc = await vscode.workspace.openTextDocument(txtUri);
+    const txtEditor = await vscode.window.showTextDocument(txtDoc);
+
+    // Select "exact phrase" on line 1 (chars 12..24)
+    txtEditor.selection = new vscode.Selection(new vscode.Position(1, 12), new vscode.Position(1, 24));
+    const inlineController = getInlineCommentControllerForTesting();
+    assert.strictEqual(inlineController.hasDraftThread(txtUri), false);
+
+    // Invoke omnicomment.addComment without preset content (simulates clicking CodeLens or pressing Ctrl+Shift+M)
+    await vscode.commands.executeCommand('omnicomment.addComment', { uri: txtUri });
+
+    const draftThread = inlineController.getDraftThread(txtUri);
+    assert.ok(draftThread, 'An inline draft CommentThread box must open in the editor');
+    assert.strictEqual(draftThread!.collapsibleState, vscode.CommentThreadCollapsibleState.Expanded);
+    assert.ok(
+      draftThread!.label?.includes('exact phrase'),
+      `Draft thread label should display selected phrase, got: ${draftThread!.label}`
+    );
+
+    // Submit the comment via the inline thread's Submit button (omnicomment.inlineReplyComment)
+    await vscode.commands.executeCommand('omnicomment.inlineReplyComment', {
+      thread: draftThread,
+      text: 'Submitted from the dedicated inline comment box!'
+    });
+
+    assert.strictEqual(inlineController.hasDraftThread(txtUri), false, 'Draft thread disposed after submit');
+    const savedComments = getCommentServiceForTesting().getComments(txtDoc);
+    assert.strictEqual(savedComments.length, 1);
+    assert.strictEqual(savedComments[0].anchor.text, 'exact phrase');
+    assert.strictEqual(savedComments[0].content, 'Submitted from the dedicated inline comment box!');
+    assert.strictEqual(inlineController.getThreadCount(txtUri), 1, 'Saved comment thread is now rendered inline');
+  });
 });

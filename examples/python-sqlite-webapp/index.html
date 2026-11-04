@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OmniComment Web App + Python SQLite Demo</title>
+  <!-- 1. Include OmniComment Web Stylesheet -->
+  <link rel="stylesheet" href="/omnicomment-web.css" />
+  <style>
+    body {
+      max-width: 860px;
+      margin: 40px auto;
+      padding: 0 20px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.65;
+      color: #0f172a;
+      background: #f8fafc;
+    }
+    article#article-content {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 28px 32px;
+      box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04);
+    }
+    h1 { margin-top: 0; color: #0f172a; }
+    code {
+      background: #f1f5f9;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 0.92em;
+    }
+    .hint-banner {
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      color: #1e40af;
+      border-radius: 8px;
+      padding: 12px 16px;
+      margin-bottom: 20px;
+      font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+  <div class="hint-banner">
+    <strong>Try it live:</strong> Highlight any sentence inside the article below, click the floating
+    <strong>💬 Add Comment</strong> chip, and submit your note. Comments are saved in SQLite
+    (<code>comments.db</code>) by the Python backend!
+  </div>
+
+  <!-- 2. Target Document Container -->
+  <article id="article-content">
+    <h1>Distributed Cache Architecture Specification</h1>
+    <p>
+      The distributed cache layer uses consistent hashing with virtual nodes to partition keys
+      evenly across storage shards while minimizing key movement during node membership changes.
+    </p>
+    <p>
+      Every write operation acquires a lightweight per-key lease before committing to the write-ahead
+      log. Readers may serve cached entries directly from memory without blocking on background
+      compaction tasks.
+    </p>
+    <p>
+      When a shard detects a version mismatch via SHA-256 content fingerprinting, it triggers an
+      incremental anti-entropy sync with its replica peers.
+    </p>
+  </article>
+
+  <!-- 3. Embed the <omni-comment> Web Component wired to the Python SQLite REST API -->
+  <omni-comment
+    target="#article-content"
+    document-id="architecture-spec"
+    preset="team-collaboration"
+    storage="rest"
+    api-endpoint="/api/documents/architecture-spec/comments"
+    author="Alice"
+  ></omni-comment>
+
+  <!-- 4. Load the OmniComment Web Module Bundle -->
+  <script src="/omnicomment-web.js"></script>
+</body>
+</html>

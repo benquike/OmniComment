@@ -1,0 +1,681 @@
+#!/usr/bin/env node
+/**
+ * Build script for OmniComment Web Module Component (`dist/web/`)
+ * and Chrome Extension Manifest V3 (`dist/chrome-extension/`).
+ *
+ * Usage:
+ *   node scripts/build-web-and-chrome.js --target=web
+ *   node scripts/build-web-and-chrome.js --target=chrome
+ *   node scripts/build-web-and-chrome.js --target=all
+ */
+
+const fs = require('fs');
+const path = require('path');
+
+const ROOT_DIR = path.resolve(__dirname, '..');
+const DIST_WEB_DIR = path.join(ROOT_DIR, 'dist', 'web');
+const DIST_CHROME_DIR = path.join(ROOT_DIR, 'dist', 'chrome-extension');
+
+const WEB_CSS = `/* OmniComment Standalone Web Component & Embed Stylesheet */
+:root {
+  --omni-highlight-bg: rgba(255, 212, 0, 0.28);
+  --omni-highlight-border: #d97706;
+  --omni-highlight-resolved-bg: rgba(16, 185, 129, 0.16);
+  --omni-surface-bg: #1e293b;
+  --omni-surface-fg: #f8fafc;
+  --omni-border-color: #334155;
+  --omni-accent-color: #3b82f6;
+}
+
+mark.omni-web-highlight {
+  background: var(--omni-highlight-bg);
+  border-bottom: 2px solid var(--omni-highlight-border);
+  border-radius: 2px;
+  padding: 0 2px;
+  cursor: pointer;
+  color: inherit;
+  transition: background-color 0.15s ease;
+}
+
+mark.omni-web-highlight:hover {
+  background: rgba(255, 190, 0, 0.45);
+}
+
+mark.omni-web-highlight[data-resolved="true"] {
+  background: var(--omni-highlight-resolved-bg);
+  border-bottom: 1px dashed #10b981;
+}
+
+.omni-floating-chip {
+  position: absolute;
+  z-index: 2147483640;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #0f172a;
+  color: #f8fafc;
+  border: 1px solid #f59e0b;
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+  cursor: pointer;
+}
+
+.omni-floating-chip:hover {
+  background: #1e293b;
+}
+
+.omni-inline-composer {
+  position: absolute;
+  z-index: 2147483641;
+  width: 340px;
+  background: #ffffff;
+  color: #0f172a;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 12px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.22);
+}
+
+.omni-inline-composer-quote {
+  font-size: 12px;
+  color: #475569;
+  border-left: 3px solid #f59e0b;
+  padding-left: 8px;
+  margin-bottom: 8px;
+  max-height: 48px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.omni-inline-composer textarea {
+  width: 100%;
+  min-height: 68px;
+  box-sizing: border-box;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  padding: 8px;
+  font-size: 13px;
+  font-family: inherit;
+  resize: vertical;
+}
+
+.omni-inline-composer-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.omni-btn {
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #0f172a;
+  border-radius: 6px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.omni-btn-primary {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+}
+`;
+
+const WEB_JS_CORE = `/**
+ * OmniComment Web Module Component & Browser SDK
+ * Provides both <omni-comment> Custom Element and initOmniComment() API.
+ */
+(function (globalScope) {
+  'use strict';
+
+  function createLocalAdapter(docId) {
+    var storageKey = 'omnicomment_doc_' + docId;
+    return {
+      loadComments: function () {
+        try {
+          var raw = localStorage.getItem(storageKey);
+          return Promise.resolve(raw ? JSON.parse(raw) : []);
+        } catch (_e) {
+          return Promise.resolve([]);
+        }
+      },
+      createComment: function (payload) {
+        return this.loadComments().then(function (list) {
+          var now = new Date().toISOString();
+          var comment = {
+            id: payload.id || ('comment-' + Math.random().toString(36).slice(2, 10)),
+            documentId: docId,
+            anchor: payload.anchor,
+            content: payload.content,
+            author: payload.author || 'Anonymous',
+            createdAt: now,
+            updatedAt: now,
+            resolved: false,
+            replies: []
+          };
+          list.push(comment);
+          localStorage.setItem(storageKey, JSON.stringify(list));
+          return comment;
+        });
+      },
+      addReply: function (commentId, payload) {
+        return this.loadComments().then(function (list) {
+          var target = list.find(function (c) { return c.id === commentId; });
+          if (!target) return null;
+          var reply = {
+            id: 'reply-' + Math.random().toString(36).slice(2, 10),
+            content: payload.content,
+            author: payload.author || 'Anonymous',
+            createdAt: new Date().toISOString()
+          };
+          target.replies = target.replies || [];
+          target.replies.push(reply);
+          localStorage.setItem(storageKey, JSON.stringify(list));
+          return reply;
+        });
+      },
+      toggleResolve: function (commentId, resolved) {
+        return this.loadComments().then(function (list) {
+          var target = list.find(function (c) { return c.id === commentId; });
+          if (!target) return null;
+          target.resolved = resolved;
+          localStorage.setItem(storageKey, JSON.stringify(list));
+          return target;
+        });
+      },
+      deleteComment: function (commentId) {
+        return this.loadComments().then(function (list) {
+          var next = list.filter(function (c) { return c.id !== commentId; });
+          localStorage.setItem(storageKey, JSON.stringify(next));
+          return true;
+        });
+      }
+    };
+  }
+
+  function createRestAdapter(endpoint, headers) {
+    var baseHeaders = Object.assign({ 'Content-Type': 'application/json' }, headers || {});
+    var cleanEndpoint = endpoint.replace(/\\/+$/, '');
+    return {
+      loadComments: function () {
+        return fetch(cleanEndpoint, { headers: baseHeaders })
+          .then(function (r) { return r.json(); })
+          .then(function (data) { return data.comments || []; });
+      },
+      createComment: function (payload) {
+        return fetch(cleanEndpoint, {
+          method: 'POST',
+          headers: baseHeaders,
+          body: JSON.stringify(payload)
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (data) { return data.comment; });
+      },
+      addReply: function (commentId, payload) {
+        return fetch(cleanEndpoint + '/' + encodeURIComponent(commentId) + '/replies', {
+          method: 'POST',
+          headers: baseHeaders,
+          body: JSON.stringify(payload)
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (data) { return data.reply; });
+      },
+      toggleResolve: function (commentId, resolved) {
+        return fetch(cleanEndpoint + '/' + encodeURIComponent(commentId), {
+          method: 'PATCH',
+          headers: baseHeaders,
+          body: JSON.stringify({ resolved: resolved })
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (data) { return data.comment; });
+      },
+      deleteComment: function (commentId) {
+        return fetch(cleanEndpoint + '/' + encodeURIComponent(commentId), {
+          method: 'DELETE',
+          headers: baseHeaders
+        }).then(function (r) { return r.json(); });
+      }
+    };
+  }
+
+  function escapeHtml(text) {
+    return String(text || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function initOmniComment(options) {
+    var config = options || {};
+    var targetSelector = config.target || 'body';
+    var docId = config.documentId || (typeof location !== 'undefined' ? location.pathname : 'default');
+    var author = config.author || 'Guest';
+    var storageOpt = config.storage || 'local';
+    var adapter;
+
+    if (typeof storageOpt === 'object' && storageOpt.type === 'rest') {
+      adapter = createRestAdapter(storageOpt.endpoint, storageOpt.headers);
+    } else if (typeof storageOpt === 'string' && (storageOpt.indexOf('http') === 0 || storageOpt.indexOf('/') === 0)) {
+      adapter = createRestAdapter(storageOpt, {});
+    } else if (config.apiEndpoint) {
+      adapter = createRestAdapter(config.apiEndpoint, {});
+    } else {
+      adapter = createLocalAdapter(docId);
+    }
+
+    var state = {
+      comments: [],
+      chipEl: null,
+      composerEl: null,
+      panelContainer: config.panelContainer || null
+    };
+
+    function removeFloatingUi() {
+      if (state.chipEl && state.chipEl.parentNode) {
+        state.chipEl.parentNode.removeChild(state.chipEl);
+      }
+      if (state.composerEl && state.composerEl.parentNode) {
+        state.composerEl.parentNode.removeChild(state.composerEl);
+      }
+      state.chipEl = null;
+      state.composerEl = null;
+    }
+
+    function openComposer(rect, selectedText) {
+      removeFloatingUi();
+      var box = document.createElement('div');
+      box.className = 'omni-inline-composer';
+      box.style.top = Math.max(8, window.scrollY + rect.bottom + 8) + 'px';
+      box.style.left = Math.max(8, window.scrollX + rect.left) + 'px';
+      box.innerHTML =
+        '<div class="omni-inline-composer-quote">"' + escapeHtml(selectedText) + '"</div>' +
+        '<textarea placeholder="Write a comment... (Ctrl+Enter to submit)"></textarea>' +
+        '<div class="omni-inline-composer-actions">' +
+        '  <button type="button" class="omni-btn" data-action="cancel">Cancel</button>' +
+        '  <button type="button" class="omni-btn omni-btn-primary" data-action="submit">Add Comment</button>' +
+        '</div>';
+      document.body.appendChild(box);
+      state.composerEl = box;
+
+      var textarea = box.querySelector('textarea');
+      if (textarea) textarea.focus();
+
+      function submit() {
+        var text = textarea ? textarea.value.trim() : '';
+        if (!text) return;
+        var payload = {
+          anchor: {
+            text: selectedText,
+            startLine: 0,
+            startChar: 0,
+            endLine: 0,
+            endChar: selectedText.length
+          },
+          content: text,
+          author: author
+        };
+        adapter.createComment(payload).then(function (created) {
+          removeFloatingUi();
+          if (window.getSelection) {
+            var sel = window.getSelection();
+            if (sel) sel.removeAllRanges();
+          }
+          if (config.onCommentAdded && created) {
+            config.onCommentAdded(created);
+          }
+          refresh();
+        });
+      }
+
+      box.querySelector('[data-action="cancel"]').addEventListener('click', removeFloatingUi);
+      box.querySelector('[data-action="submit"]').addEventListener('click', submit);
+      if (textarea) {
+        textarea.addEventListener('keydown', function (ev) {
+          if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') {
+            ev.preventDefault();
+            submit();
+          } else if (ev.key === 'Escape') {
+            removeFloatingUi();
+          }
+        });
+      }
+    }
+
+    function showSelectionChip(rect, selectedText) {
+      removeFloatingUi();
+      var chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'omni-floating-chip';
+      chip.textContent = '💬 Add Comment';
+      chip.style.top = Math.max(8, window.scrollY + rect.top - 36) + 'px';
+      chip.style.left = Math.max(8, window.scrollX + rect.left) + 'px';
+      chip.addEventListener('mousedown', function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openComposer(rect, selectedText);
+      });
+      document.body.appendChild(chip);
+      state.chipEl = chip;
+    }
+
+    function onMouseUp(ev) {
+      if (state.composerEl && state.composerEl.contains(ev.target)) return;
+      if (state.chipEl && state.chipEl.contains(ev.target)) return;
+      var targetEl = document.querySelector(targetSelector);
+      if (!targetEl || !window.getSelection) return;
+      var sel = window.getSelection();
+      if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+        if (!state.composerEl) removeFloatingUi();
+        return;
+      }
+      var range = sel.getRangeAt(0);
+      if (!targetEl.contains(range.commonAncestorContainer)) return;
+      var selectedText = sel.toString().trim();
+      if (!selectedText) return;
+      var rect = range.getBoundingClientRect();
+      showSelectionChip(rect, selectedText);
+    }
+
+    function renderPanel() {
+      if (!state.panelContainer) return;
+      state.panelContainer.innerHTML = '';
+      var wrapper = document.createElement('div');
+      wrapper.className = 'omni-panel';
+      var header = document.createElement('div');
+      header.className = 'omni-panel-header';
+      header.innerHTML =
+        '<strong>💬 Comments (' + state.comments.length + ')</strong>' +
+        '<span class="omni-badge">' + escapeHtml(config.preset || 'documentation-site') + '</span>';
+      wrapper.appendChild(header);
+
+      if (state.comments.length === 0) {
+        var empty = document.createElement('p');
+        empty.className = 'omni-empty';
+        empty.textContent = 'Select any text in the document to add a comment.';
+        wrapper.appendChild(empty);
+      } else {
+        state.comments.forEach(function (comment) {
+          var card = document.createElement('div');
+          card.className = 'omni-card' + (comment.resolved ? ' is-resolved' : '');
+          var repliesHtml = (comment.replies || []).map(function (r) {
+            return '<div class="omni-reply"><strong>' + escapeHtml(r.author) + ':</strong> ' + escapeHtml(r.content) + '</div>';
+          }).join('');
+          card.innerHTML =
+            '<div class="omni-card-meta">' +
+            '  <strong>' + escapeHtml(comment.author) + '</strong>' +
+            '  <span>' + (comment.resolved ? '✓ Resolved' : 'Open') + '</span>' +
+            '</div>' +
+            '<blockquote class="omni-card-quote">"' + escapeHtml(comment.anchor && comment.anchor.text) + '"</blockquote>' +
+            '<div class="omni-card-body">' + escapeHtml(comment.content) + '</div>' +
+            '<div class="omni-replies">' + repliesHtml + '</div>' +
+            '<div class="omni-card-actions">' +
+            '  <input type="text" class="omni-reply-input" placeholder="Reply..." />' +
+            '  <button type="button" data-act="reply">Reply</button>' +
+            '  <button type="button" data-act="resolve">' + (comment.resolved ? 'Reopen' : 'Resolve') + '</button>' +
+            '  <button type="button" data-act="delete">Delete</button>' +
+            '</div>';
+
+          var replyInput = card.querySelector('.omni-reply-input');
+          card.querySelector('[data-act="reply"]').addEventListener('click', function () {
+            var val = replyInput.value.trim();
+            if (!val) return;
+            adapter.addReply(comment.id, { content: val, author: author }).then(refresh);
+          });
+          card.querySelector('[data-act="resolve"]').addEventListener('click', function () {
+            adapter.toggleResolve(comment.id, !comment.resolved).then(function () {
+              if (config.onCommentResolved) config.onCommentResolved(comment.id);
+              refresh();
+            });
+          });
+          card.querySelector('[data-act="delete"]').addEventListener('click', function () {
+            adapter.deleteComment(comment.id).then(refresh);
+          });
+          wrapper.appendChild(card);
+        });
+      }
+      state.panelContainer.appendChild(wrapper);
+    }
+
+    function refresh() {
+      return adapter.loadComments().then(function (comments) {
+        state.comments = Array.isArray(comments) ? comments : [];
+        renderPanel();
+        return state.comments;
+      });
+    }
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('mouseup', onMouseUp);
+      refresh();
+    }
+
+    return {
+      refresh: refresh,
+      getComments: function () { return state.comments.slice(); },
+      addComment: function (payload) { return adapter.createComment(payload).then(refresh); },
+      deleteComment: function (id) { return adapter.deleteComment(id).then(refresh); },
+      destroy: function () {
+        removeFloatingUi();
+        if (typeof document !== 'undefined') {
+          document.removeEventListener('mouseup', onMouseUp);
+        }
+      }
+    };
+  }
+
+  if (typeof HTMLElement !== 'undefined') {
+    class OmniCommentElement extends HTMLElement {
+      static get observedAttributes() {
+        return ['preset', 'target', 'storage', 'document-id', 'api-endpoint', 'author'];
+      }
+      connectedCallback() {
+        if (typeof document === 'undefined') return;
+        if (!this.shadowRoot && 'attachShadow' in this) {
+          this.shadow = this.attachShadow({ mode: 'open' });
+          var style = document.createElement('style');
+          style.textContent =
+            ':host { display: block; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin-top: 16px; }' +
+            '.omni-panel { border: 1px solid #cbd5e1; border-radius: 10px; padding: 14px; background: #f8fafc; color: #0f172a; }' +
+            '.omni-panel-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }' +
+            '.omni-badge { display: inline-flex; padding: 2px 8px; border-radius: 999px; background: #2563eb; color: #fff; font-size: 11px; }' +
+            '.omni-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px; margin-top: 8px; }' +
+            '.omni-card.is-resolved { opacity: 0.68; }' +
+            '.omni-card-meta { display: flex; justify-content: space-between; font-size: 12px; color: #475569; }' +
+            '.omni-card-quote { margin: 6px 0; padding-left: 8px; border-left: 3px solid #f59e0b; color: #334155; font-size: 12px; }' +
+            '.omni-card-body { font-size: 13px; margin: 6px 0; }' +
+            '.omni-reply { font-size: 12px; padding: 4px 8px; background: #f1f5f9; border-radius: 4px; margin-top: 4px; }' +
+            '.omni-card-actions { display: flex; gap: 6px; margin-top: 8px; }' +
+            '.omni-reply-input { flex: 1; padding: 4px 8px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 12px; }' +
+            '.omni-card-actions button { padding: 4px 8px; font-size: 12px; border: 1px solid #cbd5e1; border-radius: 4px; background: #f8fafc; cursor: pointer; }';
+          this.container = document.createElement('div');
+          this.container.className = 'omni-comment-root';
+          this.shadow.appendChild(style);
+          this.shadow.appendChild(this.container);
+        }
+        this.mountInstance();
+      }
+      disconnectedCallback() {
+        if (this._instance) {
+          this._instance.destroy();
+          this._instance = null;
+        }
+      }
+      attributeChangedCallback(_name, oldVal, newVal) {
+        if (oldVal !== newVal && this.isConnected) {
+          this.mountInstance();
+        }
+      }
+      mountInstance() {
+        if (this._instance) {
+          this._instance.destroy();
+        }
+        this._instance = initOmniComment({
+          target: this.getAttribute('target') || 'body',
+          preset: this.getAttribute('preset') || 'documentation-site',
+          storage: this.getAttribute('storage') || 'local',
+          documentId: this.getAttribute('document-id') || undefined,
+          apiEndpoint: this.getAttribute('api-endpoint') || undefined,
+          author: this.getAttribute('author') || 'Guest',
+          panelContainer: this.container
+        });
+      }
+    }
+
+    if (typeof customElements !== 'undefined' && !customElements.get('omni-comment')) {
+      customElements.define('omni-comment', OmniCommentElement);
+    }
+    globalScope.OmniCommentElement = OmniCommentElement;
+  }
+
+  globalScope.initOmniComment = initOmniComment;
+})(typeof window !== 'undefined' ? window : globalThis);
+`;
+
+function buildWebBundle() {
+  fs.mkdirSync(DIST_WEB_DIR, { recursive: true });
+  fs.writeFileSync(path.join(DIST_WEB_DIR, 'omnicomment-web.css'), WEB_CSS, 'utf8');
+  fs.writeFileSync(path.join(DIST_WEB_DIR, 'omnicomment-web.js'), WEB_JS_CORE, 'utf8');
+  const esmContent = `${WEB_JS_CORE}\nexport const initOmniComment = globalThis.initOmniComment;\nexport const OmniCommentElement = globalThis.OmniCommentElement;\n`;
+  fs.writeFileSync(path.join(DIST_WEB_DIR, 'omnicomment-web.esm.js'), esmContent, 'utf8');
+  console.log('[build:web] Built dist/web/omnicomment-web.js, dist/web/omnicomment-web.esm.js, and dist/web/omnicomment-web.css');
+}
+
+function buildChromeExtension() {
+  fs.mkdirSync(DIST_CHROME_DIR, { recursive: true });
+  const manifest = {
+    manifest_version: 3,
+    name: 'OmniComment - Universal Web Annotator',
+    version: '0.3.6',
+    description: 'Select any text on any webpage to add inline comments, replies, and sync with a Python SQLite server or local storage.',
+    permissions: ['storage', 'activeTab', 'contextMenus'],
+    host_permissions: ['<all_urls>'],
+    action: {
+      default_popup: 'popup.html',
+      default_title: 'OmniComment Annotations'
+    },
+    background: {
+      service_worker: 'background.js'
+    },
+    content_scripts: [
+      {
+        matches: ['<all_urls>'],
+        css: ['omnicomment-web.css'],
+        js: ['omnicomment-web.js', 'contentScript.js'],
+        run_at: 'document_idle'
+      }
+    ]
+  };
+
+  const backgroundJs = `chrome.runtime.onInstalled.addListener(() => {
+  chrome.contextMenus.create({
+    id: 'omnicomment-add',
+    title: 'Add OmniComment on selection',
+    contexts: ['selection']
+  });
+});
+
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  if (info.menuItemId === 'omnicomment-add' && tab && tab.id) {
+    chrome.tabs.sendMessage(tab.id, { type: 'OMNICOMMENT_OPEN_COMPOSER', selectionText: info.selectionText || '' });
+  }
+});
+`;
+
+  const contentScriptJs = `(function () {
+  if (window.__omniCommentChromeLoaded) return;
+  window.__omniCommentChromeLoaded = true;
+
+  var docId = encodeURIComponent(location.host + location.pathname);
+  chrome.storage.sync.get(['apiBaseUrl', 'authorName'], function (cfg) {
+    var apiBase = (cfg && cfg.apiBaseUrl) ? cfg.apiBaseUrl.replace(/\\/+$/, '') : '';
+    var endpoint = apiBase ? (apiBase + '/api/documents/' + docId + '/comments') : undefined;
+    window.__omniCommentInstance = window.initOmniComment({
+      target: 'body',
+      documentId: docId,
+      author: (cfg && cfg.authorName) || 'ChromeUser',
+      apiEndpoint: endpoint,
+      storage: endpoint ? 'rest' : 'local'
+    });
+  });
+})();
+`;
+
+  const popupHtml = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>OmniComment</title>
+  <style>
+    body { width: 300px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 12px; color: #0f172a; }
+    h3 { margin: 0 0 8px; font-size: 15px; }
+    label { display: block; font-size: 12px; font-weight: 600; margin-top: 8px; }
+    input { width: 100%; box-sizing: border-box; padding: 6px; margin-top: 4px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 12px; }
+    button { margin-top: 10px; width: 100%; padding: 7px; background: #2563eb; color: #fff; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; }
+    .status { font-size: 11px; color: #16a34a; margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <h3>💬 OmniComment Settings</h3>
+  <label for="authorName">Author Name</label>
+  <input id="authorName" type="text" placeholder="Alice" />
+  <label for="apiBaseUrl">Python SQLite Server URL (optional)</label>
+  <input id="apiBaseUrl" type="text" placeholder="http://localhost:8000" />
+  <button id="saveBtn" type="button">Save Settings</button>
+  <div id="status" class="status"></div>
+  <script src="popup.js"></script>
+</body>
+</html>
+`;
+
+  const popupJs = `document.addEventListener('DOMContentLoaded', function () {
+  var authorInput = document.getElementById('authorName');
+  var apiInput = document.getElementById('apiBaseUrl');
+  var statusEl = document.getElementById('status');
+
+  chrome.storage.sync.get(['authorName', 'apiBaseUrl'], function (cfg) {
+    if (cfg.authorName) authorInput.value = cfg.authorName;
+    if (cfg.apiBaseUrl) apiInput.value = cfg.apiBaseUrl;
+  });
+
+  document.getElementById('saveBtn').addEventListener('click', function () {
+    chrome.storage.sync.set({
+      authorName: authorInput.value.trim() || 'ChromeUser',
+      apiBaseUrl: apiInput.value.trim()
+    }, function () {
+      statusEl.textContent = 'Saved! Reload tab to apply.';
+    });
+  });
+});
+`;
+
+  fs.writeFileSync(path.join(DIST_CHROME_DIR, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf8');
+  fs.writeFileSync(path.join(DIST_CHROME_DIR, 'omnicomment-web.css'), WEB_CSS, 'utf8');
+  fs.writeFileSync(path.join(DIST_CHROME_DIR, 'omnicomment-web.js'), WEB_JS_CORE, 'utf8');
+  fs.writeFileSync(path.join(DIST_CHROME_DIR, 'background.js'), backgroundJs, 'utf8');
+  fs.writeFileSync(path.join(DIST_CHROME_DIR, 'contentScript.js'), contentScriptJs, 'utf8');
+  fs.writeFileSync(path.join(DIST_CHROME_DIR, 'popup.html'), popupHtml, 'utf8');
+  fs.writeFileSync(path.join(DIST_CHROME_DIR, 'popup.js'), popupJs, 'utf8');
+  console.log('[build:chrome] Built unpacked Manifest V3 extension in dist/chrome-extension/');
+}
+
+function main() {
+  const targetArg = process.argv.find((a) => a.startsWith('--target='));
+  const target = targetArg ? targetArg.split('=')[1] : 'all';
+  if (target === 'web' || target === 'all') {
+    buildWebBundle();
+  }
+  if (target === 'chrome' || target === 'all') {
+    buildChromeExtension();
+  }
+}
+
+main();

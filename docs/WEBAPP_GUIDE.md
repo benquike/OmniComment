@@ -55,9 +55,21 @@ flowchart TD
 
 ---
 
-## 2. Quickstart: Zero-Build Web Component
+## 2. Quickstart: Building & Embedding the Web Module Component
 
-For static sites (Hugo, Jekyll, 11ty, or raw HTML), embed the `<omni-comment>` custom web component with zero build tooling:
+### Step 1: Build the Web Module Bundle (`dist/web/`)
+From the repository root, run:
+```bash
+npm run build:web
+```
+This outputs three files in `dist/web/`:
+- `dist/web/omnicomment-web.js` — Standalone browser script registering the `<omni-comment>` custom element and `window.initOmniComment()`.
+- `dist/web/omnicomment-web.esm.js` — Standard ES Module (`export { initOmniComment, OmniCommentElement }`) for bundlers (Vite, Next.js, Webpack, Rollup).
+- `dist/web/omnicomment-web.css` — Stylesheet for text highlights, the floating **`💬 Add Comment`** selection chip, and the inline comment composer box.
+
+### Step 2: Embed `<omni-comment>` into Your HTML / Web App
+
+For static sites (Hugo, Jekyll, 11ty, raw HTML) or server-rendered web apps, embed the `<omni-comment>` custom web component directly:
 
 ```html
 <!DOCTYPE html>
@@ -66,7 +78,7 @@ For static sites (Hugo, Jekyll, 11ty, or raw HTML), embed the `<omni-comment>` c
   <meta charset="UTF-8">
   <title>Documentation Page</title>
   <!-- 1. Load OmniComment Stylesheet -->
-  <link rel="stylesheet" href="https://unpkg.com/@omnicomment/web-plugin@0.1.0/dist/omnicomment.css">
+  <link rel="stylesheet" href="/dist/web/omnicomment-web.css">
 </head>
 <body>
 
@@ -76,19 +88,25 @@ For static sites (Hugo, Jekyll, 11ty, or raw HTML), embed the `<omni-comment>` c
     <p>OmniComment enables universal commenting across all developer platforms.</p>
   </main>
 
-  <!-- 2. Mount OmniComment Web Component -->
+  <!-- 2. Mount OmniComment Web Component (local storage or REST API) -->
   <omni-comment
     target="#doc-content"
+    document-id="api-overview"
     preset="documentation-site"
-    storage="local"
-    allow-anonymous="true"
+    storage="rest"
+    api-endpoint="http://localhost:8000/api/documents/api-overview/comments"
+    author="Alice"
   ></omni-comment>
 
-  <!-- 3. Load OmniComment JavaScript Module -->
-  <script type="module" src="https://unpkg.com/@omnicomment/web-plugin@0.1.0/dist/index.js"></script>
+  <!-- 3. Load OmniComment Web Module -->
+  <script src="/dist/web/omnicomment-web.js"></script>
 </body>
 </html>
 ```
+
+> [!TIP]
+> **Want to run a complete Web App + Python SQLite Server right now?**
+> Run `npm run build:web && python3 examples/python-sqlite-webapp/server.py --port 8000` and open `http://127.0.0.1:8000` in your browser! See [`examples/python-sqlite-webapp/`](../examples/python-sqlite-webapp/) for the full source code.
 
 ### Supported Web Component Attributes:
 | Attribute | Type | Default | Description |

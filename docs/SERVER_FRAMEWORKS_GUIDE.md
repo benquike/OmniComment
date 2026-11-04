@@ -140,7 +140,20 @@ Complete thread record:
 
 ## 3. Python Backend Implementations
 
-Ready-to-run source code is located in [`servers/python-fastapi/`](../servers/python-fastapi/).
+Ready-to-run source code is located in:
+- [`examples/python-sqlite-webapp/`](../examples/python-sqlite-webapp/) — **Zero-dependency Python standard library (`sqlite3` + `http.server`)** serving both the SQLite REST API and an embedded `<omni-comment>` web app (`index.html`).
+- [`servers/python-fastapi/`](../servers/python-fastapi/) — **Asynchronous FastAPI + `aiosqlite` + Pydantic v2** server.
+
+### Zero-Dependency Python Standard Library (`sqlite3` + `http.server`)
+
+Runs immediately on any Python 3 installation with zero `pip install` requirements:
+
+```bash
+npm run build:web
+python3 examples/python-sqlite-webapp/server.py --port 8000 --db comments.db
+```
+
+Open `http://127.0.0.1:8000` to test the embedded `<omni-comment>` web application backed by `comments.db`.
 
 ### FastAPI (Asynchronous & Pydantic v2)
 

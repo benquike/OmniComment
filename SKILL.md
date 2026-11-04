@@ -24,11 +24,11 @@ Use this skill whenever the user asks you to:
 After installing the OmniComment VS Code extension (`benquike.omnicomment`), the MCP server (`omnicomment-mcp`) and CLI (`omnicomment`) are located inside the installed extension folder:
 
 - **Local VS Code (Desktop)**:
-  - MCP Server: `~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment-mcp`
-  - CLI Binary: `~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment`
+  - MCP Server: `~/.vscode/extensions/benquike.omnicomment-0.3.6/bin/omnicomment-mcp`
+  - CLI Binary: `~/.vscode/extensions/benquike.omnicomment-0.3.6/bin/omnicomment`
 - **VS Code Remote-SSH (`vscode-server`)**:
-  - MCP Server: `~/.vscode-server/extensions/benquike.omnicomment-0.3.5/bin/omnicomment-mcp`
-  - CLI Binary: `~/.vscode-server/extensions/benquike.omnicomment-0.3.5/bin/omnicomment`
+  - MCP Server: `~/.vscode-server/extensions/benquike.omnicomment-0.3.6/bin/omnicomment-mcp`
+  - CLI Binary: `~/.vscode-server/extensions/benquike.omnicomment-0.3.6/bin/omnicomment`
 
 ### 1.1 Install the Skill (`SKILL.md`)
 
@@ -37,10 +37,10 @@ Copy or symlink `SKILL.md` from the installed extension directory into your agen
 ```bash
 # Claude Code (User or Project scope):
 mkdir -p ~/.claude/skills/omnicomment
-cp ~/.vscode/extensions/benquike.omnicomment-0.3.5/SKILL.md ~/.claude/skills/omnicomment/SKILL.md
+cp ~/.vscode/extensions/benquike.omnicomment-0.3.6/SKILL.md ~/.claude/skills/omnicomment/SKILL.md
 
 # Or on a Remote-SSH host (~/.vscode-server):
-cp ~/.vscode-server/extensions/benquike.omnicomment-0.3.5/SKILL.md ~/.claude/skills/omnicomment/SKILL.md
+cp ~/.vscode-server/extensions/benquike.omnicomment-0.3.6/SKILL.md ~/.claude/skills/omnicomment/SKILL.md
 ```
 
 ### 1.2 Configure the OmniComment MCP Server (`omnicomment-mcp`)
@@ -48,7 +48,7 @@ cp ~/.vscode-server/extensions/benquike.omnicomment-0.3.5/SKILL.md ~/.claude/ski
 #### A. Claude Code (`claude mcp add` or `.mcp.json`)
 Run from the terminal (use `~/.vscode-server/extensions/...` when running on a Remote-SSH host):
 ```bash
-claude mcp add --scope user omnicomment -- node ~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment-mcp
+claude mcp add --scope user omnicomment -- node ~/.vscode/extensions/benquike.omnicomment-0.3.6/bin/omnicomment-mcp
 ```
 Or add to `.mcp.json` in your repository root (or `~/.claude.json`):
 ```json
@@ -57,7 +57,7 @@ Or add to `.mcp.json` in your repository root (or `~/.claude.json`):
     "omnicomment": {
       "command": "node",
       "args": [
-        "~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment-mcp"
+        "~/.vscode/extensions/benquike.omnicomment-0.3.6/bin/omnicomment-mcp"
       ]
     }
   }
@@ -72,7 +72,7 @@ Add to `~/.config/Claude/claude_desktop_config.json` (Linux) or `~/Library/Appli
     "omnicomment": {
       "command": "node",
       "args": [
-        "~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment-mcp"
+        "~/.vscode/extensions/benquike.omnicomment-0.3.6/bin/omnicomment-mcp"
       ]
     }
   }
@@ -86,7 +86,7 @@ Add to `~/.config/Claude/claude_desktop_config.json` (Linux) or `~/Library/Appli
     "omnicomment": {
       "command": "node",
       "args": [
-        "~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment-mcp"
+        "~/.vscode/extensions/benquike.omnicomment-0.3.6/bin/omnicomment-mcp"
       ]
     }
   }
@@ -101,7 +101,7 @@ Add to `~/.config/Claude/claude_desktop_config.json` (Linux) or `~/Library/Appli
       "type": "stdio",
       "command": "node",
       "args": [
-        "~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment-mcp"
+        "~/.vscode/extensions/benquike.omnicomment-0.3.6/bin/omnicomment-mcp"
       ]
     }
   }
@@ -119,7 +119,7 @@ Find all files that currently have comments stored in the workspace's `omnicomme
 - **Via MCP**: Call `omnicomment_list_files` with `{ "workspace": "/abs/path/to/workspace" }`.
 - **Via CLI**:
   ```bash
-  ~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment list --workspace /abs/path/to/workspace
+  ~/.vscode/extensions/benquike.omnicomment-0.3.6/bin/omnicomment list --workspace /abs/path/to/workspace
   ```
 
 ### Step 2: Read Open Comments & Check File Version Drift
@@ -128,10 +128,10 @@ Fetch all unresolved comments and check `isFileModifiedSinceLastSave`:
 - **Via CLI**:
   ```bash
   # Structured JSON (includes storedVersion, currentVersion, isFileModifiedSinceLastSave, comments):
-  ~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment get /abs/path/to/file --unresolved
+  ~/.vscode/extensions/benquike.omnicomment-0.3.6/bin/omnicomment get /abs/path/to/file --unresolved
 
   # Or compact Markdown formatted for LLM context:
-  ~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment get /abs/path/to/file --unresolved --format llm
+  ~/.vscode/extensions/benquike.omnicomment-0.3.6/bin/omnicomment get /abs/path/to/file --unresolved --format llm
   ```
 
 ### Step 3: Act on Comments (Edit Code, Reply, or Post New Findings)
@@ -164,11 +164,11 @@ Fetch all unresolved comments and check `isFileModifiedSinceLastSave`:
 ## 4. CLI Reference (`omnicomment`)
 
 Installed binary path:
-- Local VS Code: `~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment`
-- Remote-SSH VS Code Server: `~/.vscode-server/extensions/benquike.omnicomment-0.3.5/bin/omnicomment`
+- Local VS Code: `~/.vscode/extensions/benquike.omnicomment-0.3.6/bin/omnicomment`
+- Remote-SSH VS Code Server: `~/.vscode-server/extensions/benquike.omnicomment-0.3.6/bin/omnicomment`
 
 ```bash
-OMNICOMMENT=~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment
+OMNICOMMENT=~/.vscode/extensions/benquike.omnicomment-0.3.6/bin/omnicomment
 
 # 1. List all commented files in a workspace:
 $OMNICOMMENT list --workspace /path/to/repo

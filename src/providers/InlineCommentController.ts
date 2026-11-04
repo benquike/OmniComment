@@ -68,6 +68,8 @@ export class InlineCommentController implements vscode.Disposable {
   private readonly _controller: vscode.CommentController;
   private readonly _threadsByDoc = new Map<string, Map<string, vscode.CommentThread>>();
   private readonly _commentIdByThread = new WeakMap<vscode.CommentThread, string>();
+  private readonly _draftRangeByThread = new WeakMap<vscode.CommentThread, vscode.Range>();
+  private readonly _draftThreadByDoc = new Map<string, vscode.CommentThread>();
   private readonly _collapsedByUser = new Map<string, vscode.CommentThreadCollapsibleState>();
   private readonly _lastDocComments = new Map<string, { doc: vscode.TextDocument; comments: Comment[] }>();
   private _allCollapsed = false;
@@ -240,6 +242,65 @@ export class InlineCommentController implements vscode.Disposable {
     return this._commentIdByThread.get(thread);
   }
 
+  public getDraftRangeForThread(thread: vscode.CommentThread): vscode.Range | undefined {
+    return this._draftRangeByThread.get(thread) ?? thread.range;
+  }
+
+  // Invariant: Opens or updates an inline draft CommentThread box directly below the selected text in any TextEditor.
+  // Why: Matches the WYSIWYG Markdown and PDF comment composer UX instead of showing a top-of-window showInputBox modal.
+  // Example: openDraftThread(doc, selection, 'alpha') => expands an empty CommentThread at selection with reply box ready.
+  public openDraftThread(
+    document: vscode.TextDocument,
+    selection: vscode.Selection | vscode.Range,
+    selectedText: string
+  ): vscode.CommentThread {
+    const docKey = document.uri.toString();
+    const existingDraft = this._draftThreadByDoc.get(docKey);
+    if (existingDraft) {
+      existingDraft.dispose();
+      this._draftThreadByDoc.delete(docKey);
+    }
+    const range = new vscode.Range(selection.start, selection.end);
+    const startLine = range.start.line + 1;
+    const endLine = range.end.line + 1;
+    const lineLabel = startLine === endLine ? `Line ${startLine}` : `Lines ${startLine}–${endLine}`;
+    const snippet = selectedText.trim().replace(/\s+/g, ' ').slice(0, 60);
+
+    const draft = this._controller.createCommentThread(document.uri, range, []);
+    draft.canReply = true;
+    draft.contextValue = 'draft';
+    draft.label = snippet ? `${lineLabel} · Add comment on "${snippet}"` : `${lineLabel} · Add comment`;
+    draft.collapsibleState = vscode.CommentThreadCollapsibleState.Expanded;
+    this._draftRangeByThread.set(draft, range);
+    this._draftThreadByDoc.set(docKey, draft);
+    return draft;
+  }
+
+  public disposeDraftThread(threadOrUri: vscode.CommentThread | vscode.Uri): void {
+    if (threadOrUri instanceof vscode.Uri) {
+      const docKey = threadOrUri.toString();
+      const draft = this._draftThreadByDoc.get(docKey);
+      if (draft) {
+        draft.dispose();
+        this._draftThreadByDoc.delete(docKey);
+      }
+      return;
+    }
+    const docKey = threadOrUri.uri.toString();
+    if (this._draftThreadByDoc.get(docKey) === threadOrUri) {
+      this._draftThreadByDoc.delete(docKey);
+    }
+    threadOrUri.dispose();
+  }
+
+  public hasDraftThread(documentUri: vscode.Uri): boolean {
+    return this._draftThreadByDoc.has(documentUri.toString());
+  }
+
+  public getDraftThread(documentUri: vscode.Uri): vscode.CommentThread | undefined {
+    return this._draftThreadByDoc.get(documentUri.toString());
+  }
+
   // Invariant: Maps a comment id back to the document it was last synced from.
   // Why: Per-comment actions (e.g. "Reply to this") receive only the vscode.Comment, not its URI.
   // Example: findDocumentForComment('c1') => TextDocument(notes.txt).
@@ -302,6 +363,10 @@ export class InlineCommentController implements vscode.Disposable {
   }
 
   public dispose(): void {
+    for (const draft of this._draftThreadByDoc.values()) {
+      draft.dispose();
+    }
+    this._draftThreadByDoc.clear();
     for (const docThreads of this._threadsByDoc.values()) {
       for (const thread of docThreads.values()) {
         thread.dispose();

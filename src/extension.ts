@@ -1095,8 +1095,9 @@ export function activate(context: vscode.ExtensionContext) {
           await saveDocumentIfCustomEditor({ document: doc, editor });
           await refreshForContext(doc, editor);
         } else {
-          const selection = resolveAnchorSelectionForThread(doc, reply.thread.range);
-          reply.thread.dispose();
+          const draftRange = inlineCommentController.getDraftRangeForThread(reply.thread);
+          const selection = resolveAnchorSelectionForThread(doc, draftRange);
+          inlineCommentController.disposeDraftThread(reply.thread);
           const comment = await commentService.addComment(doc, selection, reply.text.trim());
           if (comment) {
             await saveDocumentIfCustomEditor({ document: doc, editor });
@@ -1141,7 +1142,7 @@ export function activate(context: vscode.ExtensionContext) {
         }
         const commentId = inlineCommentController.getCommentIdForThread(thread);
         if (!commentId) {
-          thread.dispose();
+          inlineCommentController.disposeDraftThread(thread);
           return;
         }
         const doc = await vscode.workspace.openTextDocument(thread.uri);
@@ -1921,26 +1922,6 @@ export async function saveCommentBoxConfigHandler(newConfig: Partial<CommentBoxC
   }
 }
 
-// Invariant: Prompts user for comment text in standard TextEditor mode using VS Code input box.
-// Why: workbench.action.addComment fails silently without an existing interactive thread; prompt guarantees comment creation.
-// Example: User selects "heading", prompt displays 'Add comment on "heading"', user types "needs revision".
-async function promptForTextEditorCommentContent(selectedText: string): Promise<string | undefined> {
-  if (isTestMode) {
-    return undefined;
-  }
-  const promptText =
-    selectedText.length > 36
-      ? `Add comment on "${selectedText.slice(0, 33)}..."`
-      : `Add comment on "${selectedText}"`;
-
-  const entered = await vscode.window.showInputBox({
-    prompt: promptText,
-    placeHolder: 'Type your comment and press Enter...'
-  });
-
-  return entered && entered.trim() ? entered.trim() : undefined;
-}
-
 // Invariant: Reads omnicomment.storage; anything other than "inFile" means the database.
 // Why: Database is the default so files stay clean; inFile keeps the legacy behaviour.
 // Example: unset => 'database'; "inFile" => 'inFile'.
@@ -2126,14 +2107,18 @@ async function addCommentCommand(arg?: unknown) {
       return;
     }
 
-    const commentBody =
-      options.content || (await promptForTextEditorCommentContent(selectedText));
-    if (!commentBody) {
+    // Invariant: Without preset content, open an in-editor draft CommentThread box directly below the selection.
+    // Why: Gives all text/code editors (.txt, .py, .rs, .cfg, .toml, .java, .md source) a dedicated inline comment
+    //      composer box matching WYSIWYG Markdown and PDF viewers instead of a top-of-window modal input box.
+    // Example: Select text in notes.txt -> click CodeLens or press Ctrl+Shift+M -> inline comment box expands below line.
+    if (!options.content) {
+      inlineCommentController.openDraftThread(ctx.document, selection, selectedText);
       sidebarProvider.showAddCommentForm(true, selectedText, false);
       return;
     }
 
-    const comment = await commentService.addComment(ctx.document, selection, commentBody);
+    inlineCommentController.disposeDraftThread(ctx.document.uri);
+    const comment = await commentService.addComment(ctx.document, selection, options.content);
     if (comment) {
       await saveDocumentIfCustomEditor(ctx);
       await refreshForContext(ctx.document, ctx.editor);

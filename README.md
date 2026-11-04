@@ -175,13 +175,13 @@ const result = await vscode.commands.executeCommand('omnicomment.agent.deleteCom
 
 ### 6. External Agent CLI (`bin/omnicomment`) & Live VS Code Sync
 
-External AI agents (Claude Code, Cursor, Codex, CI scripts) running **outside** the VS Code process can read, post, reply to, resolve, and delete comments on any text, Markdown, or PDF file using the installed `omnicomment` CLI (`~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment` or `~/.vscode-server/extensions/benquike.omnicomment-0.3.5/bin/omnicomment`):
+External AI agents (Claude Code, Cursor, Codex, CI scripts) running **outside** the VS Code process can read, post, reply to, resolve, and delete comments on any text, Markdown, or PDF file using the installed `omnicomment` CLI (`~/.vscode/extensions/benquike.omnicomment-0.3.6/bin/omnicomment` or `~/.vscode-server/extensions/benquike.omnicomment-0.3.6/bin/omnicomment`):
 
 - **Automatic Workspace DB Discovery**: OmniComment maintains `~/.config/omnicomment/workspaces.json` (and scans `~/.vscode-server/data/User/workspaceStorage` and `~/.config/Code/User/workspaceStorage` as fallback) so you only pass the file path—no need to look up VS Code's workspace hash.
 - **Live VS Code UI Sync**: Every external mutation writes `omnicomment.sync.json` alongside `omnicomment.db`. An active `fs.watch` listener inside the VS Code extension immediately reloads the SQLite store and refreshes open text editors, Markdown editors, PDF viewers, and the sidebar in real time.
 
 ```bash
-OMNICOMMENT=~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment
+OMNICOMMENT=~/.vscode/extensions/benquike.omnicomment-0.3.6/bin/omnicomment
 
 # List all files with stored comments in a workspace:
 $OMNICOMMENT list --workspace /path/to/repo
@@ -221,37 +221,37 @@ $OMNICOMMENT delete /path/to/repo/notes.md --id "<comment-id>"
 
 ### 7. MCP Server (`bin/omnicomment-mcp`) & Agent Skill ([`SKILL.md`](SKILL.md))
 
-OmniComment ships a zero-dependency **Model Context Protocol (MCP)** stdio server (`~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment-mcp`) and an **Agent Skill** ([`SKILL.md`](SKILL.md) / [`skills/omnicomment/SKILL.md`](skills/omnicomment/SKILL.md)).
+OmniComment ships a zero-dependency **Model Context Protocol (MCP)** stdio server (`~/.vscode/extensions/benquike.omnicomment-0.3.6/bin/omnicomment-mcp`) and an **Agent Skill** ([`SKILL.md`](SKILL.md) / [`skills/omnicomment/SKILL.md`](skills/omnicomment/SKILL.md)).
 
 #### Installing the Agent Skill (`SKILL.md`)
 
 ```bash
 # Claude Code:
 mkdir -p ~/.claude/skills/omnicomment
-cp ~/.vscode/extensions/benquike.omnicomment-0.3.5/SKILL.md ~/.claude/skills/omnicomment/SKILL.md
+cp ~/.vscode/extensions/benquike.omnicomment-0.3.6/SKILL.md ~/.claude/skills/omnicomment/SKILL.md
 ```
 
 #### Configuring the MCP Server
 
 | Client | Configuration File / Command |
 | :--- | :--- |
-| **Claude Code** | `claude mcp add --scope user omnicomment -- node ~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment-mcp` (or `.mcp.json` / `~/.claude.json`) |
+| **Claude Code** | `claude mcp add --scope user omnicomment -- node ~/.vscode/extensions/benquike.omnicomment-0.3.6/bin/omnicomment-mcp` (or `.mcp.json` / `~/.claude.json`) |
 | **Claude Desktop** | `~/.config/Claude/claude_desktop_config.json` (Linux) or `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS) |
 | **Cursor** | `~/.cursor/mcp.json` or `.cursor/mcp.json` |
 | **VS Code** | `.vscode/mcp.json` (under `"servers"`) |
 
-**Standard `mcpServers` JSON (`~/.gemini/config/mcp_config.json`, `~/.gemini/settings.json`, `.mcp.json`, `~/.cursor/mcp.json`):**
+**Standard `mcpServers` JSON (`.mcp.json`, `~/.cursor/mcp.json`, `claude_desktop_config.json`):**
 ```json
 {
   "mcpServers": {
     "omnicomment": {
       "command": "node",
-      "args": ["/abs/path/to/Markco/bin/omnicomment-mcp"]
+      "args": ["/home/<user>/.vscode/extensions/benquike.omnicomment-0.3.6/bin/omnicomment-mcp"]
     }
   }
 }
 ```
-*(If installed solely via the VSIX package, point `args` to `~/.vscode/extensions/benquike.omnicomment-0.3.4/bin/omnicomment-mcp`.)*
+*(In a Remote-SSH workspace, point `args` to `/home/<user>/.vscode-server/extensions/benquike.omnicomment-0.3.6/bin/omnicomment-mcp`.)*
 
 **VS Code `.vscode/mcp.json`:**
 ```json
@@ -260,7 +260,7 @@ cp ~/.vscode/extensions/benquike.omnicomment-0.3.5/SKILL.md ~/.claude/skills/omn
     "omnicomment": {
       "type": "stdio",
       "command": "node",
-      "args": ["/abs/path/to/Markco/bin/omnicomment-mcp"]
+      "args": ["/home/<user>/.vscode/extensions/benquike.omnicomment-0.3.6/bin/omnicomment-mcp"]
     }
   }
 }
@@ -457,6 +457,231 @@ For text/Markdown files, you can optionally store or export comments directly in
   ]
 }
 -->
+```
+
+---
+
+## Building & Packaging (VS Code Extension, Chrome Extension, Web Module Component)
+
+OmniComment can be built from a single repository into three deployment targets:
+
+| Target | Build Command | Output Artifact / Directory |
+| :--- | :--- | :--- |
+| **1. VS Code Extension (`.vsix`)** | `npm run build:vscode` | `omnicomment-0.3.6.vsix` (`out/extension.js`, `bin/omnicomment`, `bin/omnicomment-mcp`) |
+| **2. Chrome Extension (Manifest V3)** | `npm run build:chrome` | `dist/chrome-extension/` (`manifest.json`, `background.js`, `contentScript.js`, `popup.html`) |
+| **3. Web Module Component (`<omni-comment>`)** | `npm run build:web` | `dist/web/omnicomment-web.js` (IIFE), `dist/web/omnicomment-web.esm.js` (ESM), `dist/web/omnicomment-web.css` |
+| **All Targets** | `npm run build:all` | Compiles TypeScript (`out/`) + builds `dist/web/` and `dist/chrome-extension/` |
+
+### 1. Building & Installing the VS Code Extension (`.vsix`)
+
+```bash
+# 1. Install dependencies and compile TypeScript to out/
+npm install
+npm run compile
+
+# 2. Package the VSIX archive
+npm run build:vscode
+# (Equivalent to: npx --yes @vscode/vsce package --allow-missing-repository -o omnicomment-0.3.6.vsix)
+
+# 3. Install into local VS Code
+code --install-extension omnicomment-0.3.6.vsix --force
+```
+
+### 2. Building & Loading the Chrome Extension (Manifest V3)
+
+```bash
+# Build the unpacked Manifest V3 Chrome Extension into dist/chrome-extension/
+npm run build:chrome
+```
+
+To load in Google Chrome / Chromium / Brave / Edge:
+1. Open `chrome://extensions/` in your browser.
+2. Enable **Developer mode** (top-right toggle).
+3. Click **Load unpacked** and select the `dist/chrome-extension/` directory.
+4. *(Optional)* Click the **OmniComment** toolbar icon and enter your Python SQLite Server URL (e.g. `http://localhost:8000`) to persist browser annotations directly into SQLite instead of local browser storage.
+
+### 3. Building the Web Module Component (`<omni-comment>`)
+
+```bash
+# Build the standalone Web Component & ES Module bundle into dist/web/
+npm run build:web
+```
+
+This produces:
+- `dist/web/omnicomment-web.js` — Zero-dependency browser bundle registering `<omni-comment>` and `window.initOmniComment()`.
+- `dist/web/omnicomment-web.esm.js` — Standard ES Module exporting `initOmniComment` and `OmniCommentElement` for Vite / Webpack / Next.js / Rollup.
+- `dist/web/omnicomment-web.css` — Stylesheet for text highlights, the floating **`💬 Add Comment`** selection chip, and the inline comment composer box.
+
+---
+
+## How to Embed OmniComment into a Web App
+
+You can embed OmniComment into any web application using **either** the declarative `<omni-comment>` custom HTML element **or** the programmatic `initOmniComment()` JavaScript/TypeScript API.
+
+### Method 1: Declarative `<omni-comment>` Custom Element (HTML / Static Sites / Server-Rendered Apps)
+
+Include `omnicomment-web.css` and `omnicomment-web.js`, wrap your annotatable content in any selector (e.g. `#article-content`), and drop `<omni-comment>` onto the page:
+
+```html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <link rel="stylesheet" href="/omnicomment-web.css" />
+</head>
+<body>
+  <!-- 1. The content container users can highlight and comment on -->
+  <article id="article-content">
+    <h1>System Design Proposal</h1>
+    <p>Select any text in this article to open the inline comment box.</p>
+  </article>
+
+  <!-- 2. Declarative <omni-comment> Web Component -->
+  <omni-comment
+    target="#article-content"
+    document-id="system-design-v1"
+    preset="team-collaboration"
+    storage="rest"
+    api-endpoint="http://localhost:8000/api/documents/system-design-v1/comments"
+    author="Alice"
+  ></omni-comment>
+
+  <!-- 3. Load Web Component bundle -->
+  <script src="/omnicomment-web.js"></script>
+</body>
+</html>
+```
+
+### Method 2: Programmatic ES Module API (`initOmniComment`) for SPAs (React, Vue, Svelte, Angular)
+
+```javascript
+import { initOmniComment } from './dist/web/omnicomment-web.esm.js';
+import './dist/web/omnicomment-web.css';
+
+const omni = initOmniComment({
+  target: '#article-content',
+  documentId: 'system-design-v1',
+  author: 'Alice',
+  preset: 'team-collaboration',
+  storage: {
+    type: 'rest',
+    endpoint: 'http://localhost:8000/api/documents/system-design-v1/comments',
+    headers: {
+      'Content-Type': 'application/json'
+    }
+  },
+  panelContainer: document.getElementById('comments-sidebar'),
+  onCommentAdded: (comment) => console.log('Saved to SQLite:', comment),
+  onCommentResolved: (commentId) => console.log('Resolved thread:', commentId)
+});
+
+// Clean up listeners when unmounting component:
+// omni.destroy();
+```
+
+#### React Wrapper Example (`OmniCommentEmbed.tsx`)
+```tsx
+import React, { useEffect, useRef } from 'react';
+import { initOmniComment } from './omnicomment-web.esm.js';
+import './omnicomment-web.css';
+
+export function OmniCommentEmbed({ target, docId, apiBaseUrl, author = 'Alice' }: {
+  target: string;
+  docId: string;
+  apiBaseUrl: string;
+  author?: string;
+}) {
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const instance = initOmniComment({
+      target,
+      documentId: docId,
+      author,
+      apiEndpoint: `${apiBaseUrl}/api/documents/${encodeURIComponent(docId)}/comments`,
+      panelContainer: panelRef.current
+    });
+    return () => instance.destroy();
+  }, [target, docId, apiBaseUrl, author]);
+
+  return <div ref={panelRef} />;
+}
+```
+
+---
+
+## Complete Example: Web App + Python SQLite Server
+
+A complete, runnable, zero-dependency example is included in [`examples/python-sqlite-webapp/`](examples/python-sqlite-webapp/) (and an async FastAPI + `aiosqlite` implementation is in [`servers/python-fastapi/`](servers/python-fastapi/)).
+
+### Run the Example in 2 Commands
+
+```bash
+# 1. Build the Web Component bundle (dist/web/omnicomment-web.js & .css)
+npm run build:web
+
+# 2. Launch the Python + SQLite server (uses only Python stdlib sqlite3 + http.server)
+python3 examples/python-sqlite-webapp/server.py --port 8000 --db /tmp/comments.db
+```
+
+Now open **[http://127.0.0.1:8000](http://127.0.0.1:8000)** in your browser:
+1. Select any text inside the article → click the floating **`💬 Add Comment`** button.
+2. Type a comment inside the inline comment box and click **Add Comment** (or press `Ctrl+Enter`).
+3. Add replies, resolve/reopen threads, or delete comments — all persisted in `/tmp/comments.db`.
+
+### Minimal Python + `sqlite3` Backend (`examples/python-sqlite-webapp/server.py`)
+
+Below is the core SQLite schema and REST handler logic used by [`examples/python-sqlite-webapp/server.py`](examples/python-sqlite-webapp/server.py):
+
+```python
+import json, sqlite3, uuid
+from datetime import datetime, timezone
+
+def init_db(db_path: str = "comments.db") -> None:
+    with sqlite3.connect(db_path) as conn:
+        conn.executescript("""
+            PRAGMA journal_mode = WAL;
+            CREATE TABLE IF NOT EXISTS comments (
+                id TEXT PRIMARY KEY,
+                document_id TEXT NOT NULL,
+                anchor_json TEXT NOT NULL,
+                content TEXT NOT NULL,
+                author TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                resolved INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS replies (
+                id TEXT PRIMARY KEY,
+                comment_id TEXT NOT NULL,
+                content TEXT NOT NULL,
+                author TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY(comment_id) REFERENCES comments(id) ON DELETE CASCADE
+            );
+        """)
+
+def save_comment(db_path: str, doc_id: str, payload: dict) -> dict:
+    now = datetime.now(timezone.utc).isoformat()
+    comment_id = payload.get("id") or f"comment-{uuid.uuid4().hex[:12]}"
+    anchor = payload["anchor"]
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "INSERT INTO comments VALUES (?, ?, ?, ?, ?, ?, ?, 0)",
+            (comment_id, doc_id, json.dumps(anchor), payload["content"], payload["author"], now, now),
+        )
+        conn.commit()
+    return {
+        "id": comment_id,
+        "documentId": doc_id,
+        "anchor": anchor,
+        "content": payload["content"],
+        "author": payload["author"],
+        "createdAt": now,
+        "updatedAt": now,
+        "resolved": False,
+        "replies": [],
+    }
 ```
 
 ---

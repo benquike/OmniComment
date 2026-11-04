@@ -132,20 +132,19 @@ browser-extension/
 ## 3. Developer Setup & Installation
 
 ### Step 1: Build the Extension
-From the repository root or `browser-extension/` directory:
+From the repository root, run:
 ```bash
-cd browser-extension
-npm install
-npm run build
+npm run build:chrome
 ```
-This generates the bundled output inside `browser-extension/dist/`.
+This generates the complete, ready-to-load unpacked Manifest V3 extension inside `dist/chrome-extension/` (`manifest.json`, `background.js`, `contentScript.js`, `omnicomment-web.js`, `omnicomment-web.css`, `popup.html`, `popup.js`).
 
 ### Step 2: Load Unpacked in Chrome
 1. Open Google Chrome and navigate to `chrome://extensions/`.
-2. Enable **Developer mode** toggle in the top-right corner.
+2. Enable the **Developer mode** toggle in the top-right corner.
 3. Click **Load unpacked** in the top-left corner.
-4. Select the `browser-extension/` directory (or its `dist/` build directory).
+4. Select the `dist/chrome-extension/` directory.
 5. The **OmniComment** icon will now appear in your browser toolbar!
+6. *(Optional)* Click the **OmniComment** toolbar icon and set **Python SQLite Server URL** to `http://127.0.0.1:8000` (started via `python3 examples/python-sqlite-webapp/server.py`) to persist all webpage comments directly into SQLite.
 
 ---
 
