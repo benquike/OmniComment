@@ -20,18 +20,18 @@ Welcome to the **OmniComment** hands-on tutorial. This guide walks you through e
 ### 1.1 Installation
 1. Package or download the latest VSIX package:
    ```bash
-   npx @vscode/vsce package --no-dependencies -o omnicomment-0.1.0.vsix
+   npx @vscode/vsce package --no-dependencies -o omnicomment-0.3.4.vsix
    ```
 2. In VS Code, open the Extensions view (`Ctrl+Shift+X` or `Cmd+Shift+X`), click the **`...`** (Views and More Actions) menu at the top-right, and select **Install from VSIX...**.
-3. Choose `omnicomment-0.1.0.vsix`.
+3. Choose `omnicomment-0.3.4.vsix`.
 
-### 1.2 Creating Your First Inline Comment
-1. Open any Markdown file (e.g., `README.md` or `design.md`).
-2. Highlight a phrase or sentence you want to discuss.
-   > [!NOTE]
-   > If you do not select any text, OmniComment automatically selects the word under your cursor or the full line.
-3. Press **`Cmd+Shift+M`** (macOS) or **`Ctrl+Shift+M`** (Windows/Linux), or right-click and choose **OmniComment: Add Comment**.
-4. An inline card will open immediately below the text. Type your comment and press **Enter** (or click **Comment**).
+### 1.2 Creating Your First Inline Comment (Any Code, Markdown, or PDF File)
+1. Open **any file** in VS Code—a Python/TypeScript/C++/Go source file, a Markdown document, a Git diff view, a Jupyter Notebook, or a **PDF** (with `mathematic.vscode-pdf` or `cweijan.vscode-office`).
+2. Highlight a phrase, code expression, or sentence you want to discuss:
+   - **In any text or code editor**: Click the **`💬 Add Comment`** CodeLens that appears directly above your selection, click the **`+`** icon in the line gutter, or press **`Cmd+Shift+M`** (macOS) / **`Ctrl+Shift+M`** (Windows/Linux).
+   - **In a PDF viewer**: Highlight text and click **`💬 Comment`**, or click **`📐 Region comment`** in the top-right toolbar and drag a rectangle over any figure, formula, or table.
+3. Type your comment and press **Enter** (or `Ctrl+Enter`).
+4. By default (`"omnicomment.storage": "database"`), OmniComment stores your comment in an extension-managed SQLite database (`omnicomment.db`, schema v2) with SHA-256 and Git version tracking so your workspace files stay completely clean on disk! (If you want to embed comments inside a Markdown/text file for Git sharing, run **OmniComment: Export Comments to File**.)
 
 ```markdown
 # Architecture Overview

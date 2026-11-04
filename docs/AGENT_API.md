@@ -8,53 +8,174 @@ Rather than forcing AI assistants to generate diffs or inject arbitrary text dir
 
 ## Table of Contents
 
-1. [Overview & Agent Interaction Loop](#overview--agent-interaction-loop)
-2. [VS Code Command API](#vs-code-command-api)
-   - [`omnicomment.agent.getComments`](#1-retrieve-comments-omnicommentagentgetcomments)
+1. [Overview &amp; 4 Agent Accessibility Surfaces](#overview--4-agent-accessibility-surfaces)
+2. [Surface 1: Standalone CLI (`bin/omnicomment`) &amp; Live VS Code Sync](#surface-1-standalone-cli-binomnicomment--live-vs-code-sync)
+   - [Automatic Workspace DB Discovery &amp; Live UI Sync](#automatic-workspace-db-discovery--live-ui-sync)
+   - [CLI Subcommands (`list`, `get`, `version`, `post`, `reply`, `resolve`, `delete`, `db-path`)](#cli-subcommands)
+3. [Surface 2: Built-in Model Context Protocol (MCP) Server (`bin/omnicomment-mcp`)](#surface-2-built-in-model-context-protocol-mcp-server-binomnicomment-mcp)
+4. [Surface 3: VS Code Extension Host Command API (`omnicomment.agent.*`)](#surface-3-vs-code-extension-host-command-api-omnicommentagent)
+   - [`omnicomment.agent.listFiles`](#0-list-commented-files-omnicommentagentlistfiles)
+   - [`omnicomment.agent.getComments` &amp; `omnicomment.agent.getFileVersion`](#1-retrieve-comments--file-version-omnicommentagentgetcomments--omnicommentagentgetfileversion)
    - [`omnicomment.agent.postComment`](#2-post-a-comment-omnicommentagentpostcomment)
    - [`omnicomment.agent.replyComment`](#3-reply-to-a-thread-omnicommentagentreplycomment)
    - [`omnicomment.agent.resolveComment`](#4-resolve-or-reopen-a-thread-omnicommentagentresolvecomment)
-   - [`omnicomment.agent.deleteComment`](#5-delete-a-comment-omnicommentagentdeletecomment)
-3. [Model Context Protocol (MCP) Toolset](#model-context-protocol-mcp-toolset)
-4. [Prompt Context Injection (`exportContextForLLM`)](#prompt-context-injection-exportcontextforllm)
-5. [End-to-End Code Examples](#end-to-end-code-examples)
-   - [TypeScript (VS Code Extension / Extension Host)](#typescript-example)
+   - [`omnicomment.agent.deleteComment`](#5-delete-a-comment-or-reply-omnicommentagentdeletecomment)
+5. [Surface 4: Agent Skill (`skills/omnicomment/SKILL.md`)](#surface-4-agent-skill-skillsomnicommentskillmd)
+6. [Prompt Context Injection (`exportContextForLLM`)](#prompt-context-injection-exportcontextforllm)
+7. [End-to-End Code Examples](#end-to-end-code-examples)
+   - [TypeScript (VS Code Extension Host)](#typescript-example)
    - [Python (MCP / Headless Automation)](#python-mcp-agent-example)
 
 ---
 
-## Overview & Agent Interaction Loop
+## Overview & 4 Agent Accessibility Surfaces
+
+OmniComment exposes **4 complementary surfaces** so AI agents can read, post, reply to, resolve, and delete comments on **any file type** (source code, Markdown, plain text, notebooks, or PDFs) whether running inside or outside VS Code:
+
+| Surface | Entry Point | Ideal For |
+| :--- | :--- | :--- |
+| **1. Standalone CLI** | [`bin/omnicomment`](../bin/omnicomment) | Terminal agents (Jetski, Gemini CLI, Claude Code, Codex), shell scripts, CI pipelines |
+| **2. MCP Server** | [`bin/omnicomment-mcp`](../bin/omnicomment-mcp) | Any MCP-compatible client (Claude Desktop/Code, Cursor, Windsurf, Gemini CLI) |
+| **3. VS Code Commands** | `omnicomment.agent.*` | In-process VS Code extensions, Copilot/agent participants, automated extension tests |
+| **4. Agent Skill** | [`skills/omnicomment/SKILL.md`](../skills/omnicomment/SKILL.md) | Skill-aware coding agents (`~/.gemini/jetski/skills/omnicomment/SKILL.md`) |
 
 ```
-  +------------------+                    +---------------------+
-  |                  |   1. getComments   |                     |
-  |     AI Agent     | -----------------> |     OmniComment     |
-  |  (LLM / Reviewer)| <----------------- |     Controller      |
-  |                  |   Active Threads   |                     |
-  |                  |                    +---------------------+
-  |                  |                               |
-  |                  |   2. postComment (Finding)    |
-  |                  | ----------------------------> | [Inline Widget Created]
-  |                  |                               |
-  |  [Developer Edits / Responds via UI]             |
-  |                  |                               |
-  |                  |   3. replyComment (Answer)    |
-  |                  | ----------------------------> | [Thread Updated]
-  |                  |                               |
-  |  [Fix Verified]  |   4. resolveComment (Closed)  |
-  |                  | ----------------------------> | [Folded / Resolved]
-  +------------------+                               +---------------------+
+  +----------------------+                         +-------------------------+
+  |                      |  1. list / getComments  |                         |
+  |       AI Agent       | ----------------------> |   omnicomment.db (WAL)  |
+  | (CLI / MCP / VSCode) | <---------------------- | + omnicomment.sync.json |
+  |                      |  Active Threads + Hash  |                         |
+  |                      |                         +------------+------------+
+  |                      |                                      |
+  |                      |  2. postComment / replyComment       | fs.watch live reload
+  |                      | -----------------------------------> v
+  |                      |                         +-------------------------+
+  |  [Developer Edits / Responds in VS Code UI]    |   Open VS Code Editors  |
+  |                      |                         | (Code, Diff, MD, PDF,   |
+  |  [Fix Verified]      |  3. resolveComment      |  Notebook, Sidebar)     |
+  |                      | ----------------------> +-------------------------+
+  +----------------------+
 ```
 
 ---
 
-## VS Code Command API
+## Surface 1: Standalone CLI (`bin/omnicomment`) & Live VS Code Sync
+
+### Automatic Workspace DB Discovery & Live UI Sync
+
+- **Zero-Config Workspace DB Discovery**: Whenever VS Code opens a workspace, OmniComment registers the mapping `workspaceRoot -> omnicomment.db` in `~/.config/omnicomment/workspaces.json` (and [`WorkspaceDbRegistry.ts`](../src/storage/WorkspaceDbRegistry.ts) also scans `~/.config/Code/User/workspaceStorage/*/workspace.json` as a fallback). You only pass a file path or `--workspace /path/to/repo`—the CLI automatically locates the right `omnicomment.db`.
+- **Live VS Code UI Sync (`omnicomment.sync.json`)**: Every CLI or MCP write (`post`, `reply`, `resolve`, `delete`) touches `omnicomment.sync.json` next to `omnicomment.db`. An active `fs.watch` watcher in [`src/extension.ts`](../src/extension.ts) immediately reloads the SQLite store and refreshes all open TextEditors, WYSIWYG Markdown editors, PDF viewers (`vscode-pdf` & `vscode-office`), and the OmniComment Sidebar in real time.
+
+### CLI Subcommands
+
+```bash
+# 1. List all files with stored comments in a workspace:
+./bin/omnicomment list --workspace /path/to/repo
+
+# 2. Read comments for any code, Markdown, or PDF file (JSON, LLM prompt block, or ANSI TUI):
+./bin/omnicomment get /path/to/repo/src/main.py
+./bin/omnicomment get /path/to/repo/notes.md --unresolved --format llm
+./bin/omnicomment get /path/to/repo/notes.md --format tui
+
+# 3. Inspect file version fingerprint (SHA-256, size, mtime, git commit/blob) & drift status:
+./bin/omnicomment version /path/to/repo/paper.pdf
+
+# 4. Post a comment on a source code or Markdown file (by anchor text or 1-based line):
+./bin/omnicomment post /path/to/repo/src/main.py \
+  --anchor "def compute_loss(" \
+  --content "Guard against empty batch tensor before reduction." \
+  --author "CodeReviewAgent"
+
+./bin/omnicomment post /path/to/repo/src/main.py \
+  --line 42 \
+  --content "Check for negative index here." \
+  --author "CodeReviewAgent"
+
+# 5. Post a comment on a PDF file (by 1-based page and optional normalized x,y,w,h rect):
+./bin/omnicomment post /path/to/repo/paper.pdf \
+  --page 2 \
+  --rect "0.12,0.25,0.75,0.04" \
+  --anchor "Theorem 2.1" \
+  --content "Double-check the constant factor in Equation (4)." \
+  --author "PaperReviewAgent"
+
+# 6. Reply to a thread (or to a specific mid-thread comment/reply via --in-reply-to):
+./bin/omnicomment reply /path/to/repo/src/main.py \
+  --id "<comment-id>" \
+  --in-reply-to "<comment-or-reply-id>" \
+  --content "Fixed in commit 9c4e12." \
+  --author "Developer"
+
+# 7. Resolve or reopen a comment thread:
+./bin/omnicomment resolve /path/to/repo/src/main.py --id "<comment-id>"
+./bin/omnicomment resolve /path/to/repo/src/main.py --id "<comment-id>" --reopen
+
+# 8. Delete an entire comment thread or a single reply:
+./bin/omnicomment delete /path/to/repo/src/main.py --id "<comment-id>" --reply-id "<reply-id>"
+./bin/omnicomment delete /path/to/repo/src/main.py --id "<comment-id>"
+
+# 9. Print the resolved omnicomment.db path for a file or workspace:
+./bin/omnicomment db-path /path/to/repo/src/main.py
+```
+
+---
+
+## Surface 2: Built-in Model Context Protocol (MCP) Server (`bin/omnicomment-mcp`)
+
+OmniComment includes a zero-dependency stdio JSON-RPC 2.0 MCP server ([`bin/omnicomment-mcp`](../bin/omnicomment-mcp) / [`src/mcp/omnicommentMcpServer.ts`](../src/mcp/omnicommentMcpServer.ts)).
+
+### Registering the MCP Server
+
+```json
+{
+  "mcpServers": {
+    "omnicomment": {
+      "command": "node",
+      "args": ["/abs/path/to/Markco/bin/omnicomment-mcp"]
+    }
+  }
+}
+```
+
+### Exposed MCP Tools (7 Tools)
+
+| Tool Name | Required Args | Optional Args | Description |
+| :--- | :--- | :--- | :--- |
+| `omnicomment_list_files` | — | `workspace`, `dbPath` | Lists every file in the workspace SQLite database that has comments, along with open/resolved counts and stored `FileVersionInfo`. |
+| `omnicomment_get_comments` | `uri` | `includeResolved`, `format` (`json` \| `llm`), `workspace`, `dbPath` | Reads comments for any text, code, Markdown, or PDF file, along with `storedVersion`, `currentVersion`, and `isFileModifiedSinceLastSave`. |
+| `omnicomment_get_file_version` | `uri` | `workspace`, `dbPath` | Returns the stored vs. current `FileVersionInfo` (`fileHash`, `fileSize`, `fileMtime`, `gitCommit`, `gitBlob`) and whether the file drifted since comments were last saved. |
+| `omnicomment_post_comment` | `uri`, `content` | `anchorText`, `line` (1-based), `page` (1-based PDF), `rects` (`[{x,y,w,h}]`), `author`, `storage`, `workspace`, `dbPath` | Posts a new comment on a text/code/Markdown file (by `anchorText` or `line`) or on a PDF file (by `page` and optional normalized `rects`). |
+| `omnicomment_reply_comment` | `uri`, `commentId`, `content` | `inReplyTo`, `author`, `storage`, `workspace`, `dbPath` | Appends a reply to an existing comment thread, optionally targeting a specific mid-thread comment or reply ID (`inReplyTo`). |
+| `omnicomment_resolve_comment` | `uri`, `commentId` | `resolved` (`boolean`), `storage`, `workspace`, `dbPath` | Resolves (`resolved: true`), reopens (`resolved: false`), or toggles (`resolved` omitted) a comment thread. |
+| `omnicomment_delete_comment` | `uri`, `commentId` | `replyId`, `storage`, `workspace`, `dbPath` | Deletes an entire comment thread, or deletes a single reply when `replyId` is provided. |
+
+---
+
+## Surface 3: VS Code Extension Host Command API (`omnicomment.agent.*`)
 
 The following commands are registered in VS Code and can be executed via `vscode.commands.executeCommand(commandName, ...args)`:
 
+### 0. List Commented Files (`omnicomment.agent.listFiles`)
+
+Lists all files that currently have comments stored in the workspace's `omnicomment.db`.
+
+```typescript
+const files = await vscode.commands.executeCommand('omnicomment.agent.listFiles');
+// files => [
+//   {
+//     uri: 'file:///abs/path/to/src/main.py',
+//     fsPath: '/abs/path/to/src/main.py',
+//     commentCount: 3,
+//     unresolvedCount: 2,
+//     updatedAt: '2026-11-03T...',
+//     version: { fileHash: '...', fileSize: 4120, gitCommit: '...', gitBlob: '...' }
+//   }
+// ]
+```
+
 ### 1. Retrieve Comments & File Version (`omnicomment.agent.getComments` / `omnicomment.agent.getFileVersion`)
 
-Fetches all comments or a filtered subset from the active editor/PDF viewer tab or a specified document URI (including `.pdf`, `.md`, `.txt`, and source files), optionally including the stored and current file version fingerprints (`SHA-256`, `fileSize`, `fileMtime`, `gitCommit`, `gitBlob`).
+Fetches all comments or a filtered subset from the active editor/PDF viewer tab or a specified document URI (including `.pdf`, `.py`, `.ts`, `.md`, `.txt`, and any other file), optionally including the stored and current file version fingerprints (`SHA-256`, `fileSize`, `fileMtime`, `gitCommit`, `gitBlob`).
 
 #### Arguments
 ```typescript
@@ -77,7 +198,7 @@ const comments = await vscode.commands.executeCommand('omnicomment.agent.getComm
   includeResolved: false // Retrieve only unresolved/active comments
 });
 
-// Specific PDF or text file by path:
+// Specific PDF or source code file by path:
 const pdfComments = await vscode.commands.executeCommand('omnicomment.agent.getComments', {
   uri: '/abs/path/to/paper.pdf'
 });
@@ -86,80 +207,65 @@ const pdfComments = await vscode.commands.executeCommand('omnicomment.agent.getC
 const versionStatus = await vscode.commands.executeCommand('omnicomment.agent.getFileVersion', {
   uri: '/abs/path/to/paper.pdf'
 });
-// versionStatus => {
-//   uri: 'file:///abs/path/to/paper.pdf',
-//   storedVersion: { fileHash: '...', fileSize: 14200, fileMtime: '...', gitCommit: '...', gitBlob: '...' },
-//   currentVersion: { fileHash: '...', fileSize: 14200, fileMtime: '...', gitCommit: '...', gitBlob: '...' },
-//   isFileModifiedSinceLastSave: false,
-//   updatedAt: '2026-11-02T...',
-//   comments: [ { id: '...', createdFileHash: '...', fileVersion: { ... }, ... } ]
-// }
-```
-
-#### Reading Comments Directly from SQLite (Headless CLI / Python / Node.js)
-
-Because OmniComment stores comments in `omnicomment.db` (SQLite in WAL mode, safe for concurrent reads while VS Code is running), external scripts and CLI agents can also query `file_comments` directly without going through the VS Code extension host:
-
-- **Workspace storage**: `~/.config/Code/User/workspaceStorage/<workspace-hash>/benquike.omnicomment/omnicomment.db`
-- **No-workspace storage**: `~/.config/Code/User/globalStorage/benquike.omnicomment/no-workspace/omnicomment.db`
-
-```python
-import json, sqlite3
-
-conn = sqlite3.connect("/path/to/omnicomment.db")
-row = conn.execute(
-    """
-    SELECT comments, file_hash, file_size, file_mtime, git_commit, git_blob, updated_at
-    FROM file_comments WHERE file_key = ?
-    """,
-    ("file:///abs/path/to/paper.pdf",),
-).fetchone()
-comments = json.loads(row[0]) if row else []
 ```
 
 ---
 
 ### 2. Post a Comment (`omnicomment.agent.postComment`)
 
-Attaches a new inline comment thread to target anchor text within a document.
+Attaches a new inline comment thread to target anchor text within a text/code/Markdown document, or to a page/region on a PDF file.
 
 #### Arguments
 ```typescript
 interface PostCommentArgs {
-  /** Optional document URI. Defaults to active editor. */
+  /** Optional document URI or path. Defaults to active editor or active PDF tab. */
   uri?: string | vscode.Uri;
-  /** Exact or normalized text in the document where the comment should attach. */
-  anchorText: string;
+  /** Exact or normalized text in the document where the comment should attach (optional for PDF region comments). */
+  anchorText?: string;
   /** Comment content (supports Markdown). */
   content: string;
   /** Author display name (e.g., "ReviewerAgent", "SecurityAuditBot"). */
   author?: string;
+  /** 1-based page number when posting a comment on a PDF file. */
+  page?: number;
+  /** Optional normalized [0, 1] bounding boxes ({ x, y, w, h }) for a PDF highlight or region comment. */
+  rects?: Array<{ x: number; y: number; w: number; h: number }>;
 }
 ```
 
 #### Returns
-`Promise<Comment | null>` (returns the newly created comment object with its generated UUID).
+`Promise<Comment | null>` (returns the newly created comment object with its generated UUID and `createdFileHash`).
 
 ```typescript
-const newComment = await vscode.commands.executeCommand('omnicomment.agent.postComment', {
+// Post on a source file:
+const codeComment = await vscode.commands.executeCommand('omnicomment.agent.postComment', {
+  uri: '/abs/path/to/src/auth.ts',
   anchorText: 'const apiKey = process.env.API_KEY;',
   content: '⚠️ **Security Notice**: Ensure API keys are validated against empty strings.',
   author: 'SecurityAuditAgent'
 });
 
-console.log('Created comment ID:', newComment.id);
+// Post on a PDF page:
+const pdfComment = await vscode.commands.executeCommand('omnicomment.agent.postComment', {
+  uri: '/abs/path/to/paper.pdf',
+  page: 2,
+  rects: [{ x: 0.12, y: 0.25, w: 0.75, h: 0.04 }],
+  anchorText: 'Theorem 2.1',
+  content: 'Verify whether Lemma 1.3 is required for this bound.',
+  author: 'PaperReviewAgent'
+});
 ```
 
 ---
 
 ### 3. Reply to a Thread (`omnicomment.agent.replyComment`)
 
-Appends a new reply to an existing comment thread.
+Appends a new reply to an existing comment thread on any text, code, Markdown, or PDF file. Supports replying to a specific mid-thread comment or reply via `inReplyTo`.
 
 #### Arguments
 ```typescript
 interface ReplyCommentArgs {
-  /** Optional document URI. Defaults to active editor. */
+  /** Optional document URI or path. Defaults to active editor or active PDF tab. */
   uri?: string | vscode.Uri;
   /** UUID of the parent comment thread. */
   commentId: string;
@@ -167,6 +273,8 @@ interface ReplyCommentArgs {
   content: string;
   /** Author display name. */
   author?: string;
+  /** Optional ID of the root comment or a specific earlier reply in the thread. */
+  inReplyTo?: string;
 }
 ```
 
@@ -175,7 +283,9 @@ interface ReplyCommentArgs {
 
 ```typescript
 const reply = await vscode.commands.executeCommand('omnicomment.agent.replyComment', {
+  uri: '/abs/path/to/src/auth.ts',
   commentId: '5c903516-cf11-444e-9581-567a37228917',
+  inReplyTo: 'r-91f2a3',
   content: 'I verified the updated check in commit 7a8b9c. Looking good!',
   author: 'SecurityAuditAgent'
 });
@@ -185,12 +295,12 @@ const reply = await vscode.commands.executeCommand('omnicomment.agent.replyComme
 
 ### 4. Resolve or Reopen a Thread (`omnicomment.agent.resolveComment`)
 
-Changes the resolution state of a comment thread.
+Changes the resolution state of a comment thread on any text, code, Markdown, or PDF file.
 
 #### Arguments
 ```typescript
 interface ResolveCommentArgs {
-  /** Optional document URI. Defaults to active editor. */
+  /** Optional document URI or path. Defaults to active editor or active PDF tab. */
   uri?: string | vscode.Uri;
   /** UUID of the target comment thread. */
   commentId: string;
@@ -207,26 +317,21 @@ interface ResolveCommentArgs {
 #### Returns
 `Promise<Comment | null>` (the updated comment with `resolved` set).
 
-```typescript
-const resolvedComment = await vscode.commands.executeCommand('omnicomment.agent.resolveComment', {
-  commentId: '5c903516-cf11-444e-9581-567a37228917',
-  resolved: true
-});
-```
-
 ---
 
-### 5. Delete a Comment (`omnicomment.agent.deleteComment`)
+### 5. Delete a Comment or Reply (`omnicomment.agent.deleteComment`)
 
-Permanently deletes a comment thread and its replies.
+Permanently deletes an entire comment thread, or deletes a single reply when `replyId` is provided.
 
 #### Arguments
 ```typescript
 interface DeleteCommentArgs {
-  /** Optional document URI. Defaults to active editor. */
+  /** Optional document URI or path. Defaults to active editor or active PDF tab. */
   uri?: string | vscode.Uri;
-  /** UUID of the comment thread to delete. */
+  /** UUID of the comment thread. */
   commentId: string;
+  /** Optional UUID of a single reply to delete while keeping the parent thread intact. */
+  replyId?: string;
 }
 ```
 
@@ -234,93 +339,54 @@ interface DeleteCommentArgs {
 `Promise<{ success: boolean }>`
 
 ```typescript
-const result = await vscode.commands.executeCommand('omnicomment.agent.deleteComment', {
+// Delete a single reply:
+await vscode.commands.executeCommand('omnicomment.agent.deleteComment', {
+  uri: '/abs/path/to/src/auth.ts',
+  commentId: '5c903516-cf11-444e-9581-567a37228917',
+  replyId: 'r-91f2a3'
+});
+
+// Delete the entire thread:
+await vscode.commands.executeCommand('omnicomment.agent.deleteComment', {
+  uri: '/abs/path/to/src/auth.ts',
   commentId: '5c903516-cf11-444e-9581-567a37228917'
 });
 ```
 
 ---
 
-## Model Context Protocol (MCP) Toolset
+## Surface 4: Agent Skill (`skills/omnicomment/SKILL.md`)
 
-For AI agents running via MCP (Claude Desktop, Cursor, Gemini CLI, Jetski), OmniComment exposes the following tool declarations:
+OmniComment ships a ready-to-use Agent Skill in [`skills/omnicomment/SKILL.md`](../skills/omnicomment/SKILL.md) (installed at `~/.gemini/jetski/skills/omnicomment/SKILL.md`) that teaches autonomous coding agents:
 
-```json
-{
-  "tools": [
-    {
-      "name": "omnicomment_get_comments",
-      "description": "Retrieve inline comments and discussion threads from a document.",
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "uri": { "type": "string", "description": "Absolute file path or file URI" },
-          "includeResolved": { "type": "boolean", "default": true }
-        }
-      }
-    },
-    {
-      "name": "omnicomment_post_comment",
-      "description": "Post an inline comment anchored to specific text in a document.",
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "uri": { "type": "string", "description": "Target file path or URI" },
-          "anchorText": { "type": "string", "description": "Snippet of text to anchor to" },
-          "content": { "type": "string", "description": "Comment markdown content" },
-          "author": { "type": "string", "description": "Agent name" }
-        },
-        "required": ["anchorText", "content"]
-      }
-    },
-    {
-      "name": "omnicomment_reply_comment",
-      "description": "Reply to an existing comment thread.",
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "uri": { "type": "string" },
-          "commentId": { "type": "string", "description": "Parent comment UUID" },
-          "content": { "type": "string" },
-          "author": { "type": "string" }
-        },
-        "required": ["commentId", "content"]
-      }
-    },
-    {
-      "name": "omnicomment_resolve_comment",
-      "description": "Resolve or reopen an inline comment thread.",
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "uri": { "type": "string" },
-          "commentId": { "type": "string" },
-          "resolved": { "type": "boolean" }
-        },
-        "required": ["commentId"]
-      }
-    }
-  ]
-}
-```
+- How to discover commented files in any workspace (`omnicomment list --workspace <dir>`).
+- How to inspect comments and verify whether a file has drifted since a comment was written (`omnicomment version <file>`).
+- How to post inline review findings on code, Markdown, and PDF files, reply to specific messages (`--in-reply-to`), and resolve threads after verifying fixes.
 
 ---
 
 ## Prompt Context Injection (`exportContextForLLM`)
 
-When preparing context for an LLM prompt, the `exportContextForLLM()` helper converts the active comments into a compact, model-friendly representation:
+When preparing context for an LLM prompt, [`exportContextForLLM()`](../src/core/AgentAPI.ts) converts active comments (including PDF page coordinates, file version hashes, and reply IDs) into a compact, model-friendly representation:
 
 ```typescript
-function exportContextForLLM(comments: Comment[]): string {
+export function exportContextForLLM(comments: Comment[]): string {
   return comments
     .map(c => {
       const status = c.resolved ? '[RESOLVED]' : '[OPEN]';
+      const locationLabel = c.anchor.pdf
+        ? `PDF page ${c.anchor.pdf.page} (${c.anchor.pdf.kind})`
+        : `lines ${c.anchor.startLine + 1}-${c.anchor.endLine + 1}`;
+      const versionLabel = c.createdFileHash ? ` [fileHash: ${c.createdFileHash.slice(0, 12)}]` : '';
       const replies = (c.replies || [])
-        .map(r => `    - Reply by @${r.author}: "${r.content}"`)
+        .map(r => {
+          const targetSuffix = r.inReplyTo ? ` (inReplyTo: ${r.inReplyTo})` : '';
+          return `    - Reply by @${r.author} [ID: ${r.id}]${targetSuffix}: "${r.content}"`;
+        })
         .join('\n');
       return [
-        `### Comment [ID: ${c.id}] ${status}`,
-        `Anchored to: "${c.anchor.text}" (lines ${c.anchor.startLine + 1}-${c.anchor.endLine + 1})`,
+        `### Comment [ID: ${c.id}] ${status}${versionLabel}`,
+        `Anchored to: "${c.anchor.text}" (${locationLabel})`,
         `Author: @${c.author}`,
         `Message: "${c.content}"`,
         replies ? `Replies:\n${replies}` : null
@@ -332,12 +398,12 @@ function exportContextForLLM(comments: Comment[]): string {
 
 #### Output Sample
 ```markdown
-### Comment [ID: 5c903516-cf11-444e-9581-567a37228917] [OPEN]
+### Comment [ID: 5c903516-cf11-444e-9581-567a37228917] [OPEN] [fileHash: 8a1f3c9b201e]
 Anchored to: "function parseCommentsFromSource(src: string)" (lines 146-146)
 Author: @CodeReviewer
 Message: "Can we support both omnicomment and legacy markers here?"
 Replies:
-    - Reply by @OmniAgent: "Updated in latest commit with dual-block detection."
+    - Reply by @OmniAgent [ID: r-91f2a3] (inReplyTo: 5c903516-cf11-444e-9581-567a37228917): "Updated in latest commit with dual-block detection."
 ```
 
 ---

@@ -49,93 +49,97 @@ The decoupled core engine (`AnchorEngine` and `MarkdownStorageAdapter`) provides
 
 ---
 
-## 2. OmniComment CLI Utility (`omnicomment-cli`)
+## 2. OmniComment CLI Utility (`bin/omnicomment`)
+
+OmniComment includes a built-in, zero-dependency CLI ([`bin/omnicomment`](../bin/omnicomment) / [`src/cli/omnicommentCli.ts`](../src/cli/omnicommentCli.ts)) that works with both the extension-managed SQLite database (`omnicomment.db`) and in-file HTML blocks (`--storage inFile`). It automatically discovers your workspace's `omnicomment.db` via `~/.config/omnicomment/workspaces.json` and live-syncs edits to open VS Code editors via `omnicomment.sync.json`.
 
 ### CLI Installation
-Install the global CLI via npm:
+Run directly from the repository or link globally:
 ```bash
-npm install -g @omnicomment/cli
-# Or run directly via npx
-npx @omnicomment/cli --help
+./bin/omnicomment --help
+# Or link into your PATH:
+npm link
+omnicomment --help
 ```
 
 ---
 
-### Viewing Commented Documents with ANSI Highlighting
+### Viewing Commented Documents with ANSI TUI Cards (`get --format tui`)
 
-Render any commented Markdown or source file with syntax highlighting, inline comment boxes, and ANSI color escapes:
-
-```bash
-omnicomment view spec/OmniComment.md
-```
-
-#### Flags:
-- `--no-color`: Disable ANSI color escape codes (useful for piping into files).
-- `--unresolved-only`: Hide resolved threads to focus on open review items.
-- `--all`: Show full reply histories for each comment box.
-
----
-
-### Listing & Filtering Comments
-
-Print a concise summary table of all comment threads:
+Render any commented source file, Markdown file, or PDF's comment threads as ANSI box-drawing cards in the terminal:
 
 ```bash
-omnicomment list README.md
-```
-
-#### Example Output:
-```
-LINE  STATUS      AUTHOR             COMMENTS / ANCHOR
- 24   Unresolved  Hui Peng           "Nice overview of the universal architecture."
- 34   Unresolved  CodeReviewAgent 🤖 "Consider caching AST query matches in AnchorEngine"
- 52   Resolved    Oren Maoz          "Added configuration preset support" (2 replies)
-
-Total: 3 threads (2 open, 1 resolved)
-```
-
-#### JSON Output (For Automation & Scripting):
-```bash
-omnicomment list README.md --json
+./bin/omnicomment get docs/ARCHITECTURE.md --format tui
+./bin/omnicomment get docs/ARCHITECTURE.md --unresolved --format llm
 ```
 
 ---
 
-### Adding Comments from CLI
+### Listing & Filtering Comments (`list` & `get`)
 
-Add comments directly to a file from shell scripts, terminal pipelines, or editor macros:
+List all files with stored comments in a workspace:
 
 ```bash
-omnicomment add src/services/CommentService.ts \
+./bin/omnicomment list --workspace .
+```
+
+Read comments (and file version drift status) for a specific file as JSON:
+
+```bash
+./bin/omnicomment get README.md
+./bin/omnicomment version paper.pdf
+```
+
+---
+
+### Adding Comments from CLI (`post`)
+
+Add comments directly to any code, Markdown, or PDF file from shell scripts, terminal pipelines, or AI agents:
+
+```bash
+# Anchor by 1-based line number:
+./bin/omnicomment post src/services/CommentService.ts \
   --line 45 \
   --author "Alice" \
   --content "Should we add a metric counter here for cache misses?"
-```
 
-You can also anchor by exact text query instead of line number:
-```bash
-omnicomment add README.md \
+# Anchor by exact text query:
+./bin/omnicomment post README.md \
   --anchor "Built-in Configuration Presets" \
   --author "Bob" \
   --content "Please link to the presets guide."
+
+# Anchor on a PDF page (with optional normalized x,y,w,h bounding box):
+./bin/omnicomment post paper.pdf \
+  --page 2 \
+  --rect "0.12,0.25,0.75,0.04" \
+  --anchor "Theorem 2.1" \
+  --content "Double-check the constant factor."
 ```
 
 ---
 
-### Resolving & Replying
+### Resolving, Replying & Deleting (`reply` / `resolve` / `delete`)
 
-#### Replying to an Existing Thread:
+#### Replying to an Existing Thread (or a Specific Mid-Thread Reply):
 ```bash
-omnicomment reply spec/OmniComment.md \
+./bin/omnicomment reply spec/OmniComment.md \
   --id "e8589bbb-6cda-4e58-8620-376bf6885927" \
+  --in-reply-to "e8589bbb-6cda-4e58-8620-376bf6885927" \
   --author "Hui Peng" \
   --content "Fixed in commit 8a1b27f."
 ```
 
-#### Resolving a Thread:
+#### Resolving or Reopening a Thread:
 ```bash
-omnicomment resolve spec/OmniComment.md \
-  --id "e8589bbb-6cda-4e58-8620-376bf6885927"
+./bin/omnicomment resolve spec/OmniComment.md --id "e8589bbb-6cda-4e58-8620-376bf6885927"
+./bin/omnicomment resolve spec/OmniComment.md --id "e8589bbb-6cda-4e58-8620-376bf6885927" --reopen
+```
+
+#### Deleting a Thread or a Single Reply:
+```bash
+./bin/omnicomment delete spec/OmniComment.md --id "e8589bbb-6cda-4e58-8620-376bf6885927" --reply-id "r-123"
+./bin/omnicomment delete spec/OmniComment.md --id "e8589bbb-6cda-4e58-8620-376bf6885927"
 ```
 
 ---

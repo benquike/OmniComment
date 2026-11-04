@@ -6,12 +6,12 @@
 
 ### Universal In-Context Comments, Highlights, and Collaboration for Humans & AI
 
-[![Version](https://img.shields.io/badge/version-0.1.0-blue.svg?style=flat-square)](https://github.com/benquike/OmniComment)
+[![Version](https://img.shields.io/badge/version-0.3.4-blue.svg?style=flat-square)](https://github.com/benquike/OmniComment)
 [![License: MIT](https://img.shields.io/badge/License-MIT-emerald.svg?style=flat-square)](../LICENSE)
-[![Tests: 83 Passing](https://img.shields.io/badge/tests-83%20passing-brightgreen.svg?style=flat-square)](../src/test/)
+[![Tests: 126 Passing](https://img.shields.io/badge/tests-126%20passing-brightgreen.svg?style=flat-square)](../src/test/)
 [![VS Code](https://img.shields.io/badge/VS%20Code-^1.85.0-007ACC.svg?style=flat-square&logo=visual-studio-code)](https://marketplace.visualstudio.com/)
 [![Web Component](https://img.shields.io/badge/Web%20Component-%3Comni--comment%3E-orange.svg?style=flat-square)](INTEGRATION_GUIDE.md)
-[![Agent Ready](https://img.shields.io/badge/AI%20Agent-First--Class%20API-purple.svg?style=flat-square)](AGENT_API.md)
+[![Agent Ready](https://img.shields.io/badge/AI%20Agent-CLI%20%7C%20MCP%20%7C%20API-purple.svg?style=flat-square)](AGENT_API.md)
 
 [**Tutorial**](TUTORIAL.md) · [**API Reference**](API_REFERENCE.md) · [**Web Apps**](WEBAPP_GUIDE.md) · [**Chrome Extension**](CHROME_EXTENSION_GUIDE.md) · [**Terminal TUI**](TUI_APPS_GUIDE.md) · [**VS Code Modes**](VSCODE_MODES_GUIDE.md) · [**Presets**](CONFIGURATION_PRESETS.md) · [**Architecture**](ARCHITECTURE.md)
 
@@ -23,14 +23,14 @@
 
 **OmniComment** is a universal annotation, threaded discussion, and collaborative review system that works everywhere you read and write:
 
-1. **In Your Code Editor**: Rich inline comment bubbles, diff reviews, Vditor WYSIWYG, and Jupyter notebook support in **VS Code** (see [VS Code Editor Modes Guide](VSCODE_MODES_GUIDE.md)).
+1. **In Your Code Editor (All Modes & All Files)**: Rich inline comment threads, Selection CodeLens (`💬 Add Comment`), Git diff reviews (`git:` ↔ `file:` sync), Vditor WYSIWYG Markdown, Jupyter notebooks (`.ipynb`), and **PDF viewers** (`vscode-pdf` & `vscode-office` with text highlights and rectangular region annotations) in **VS Code** across all languages (`.py`, `.ts`, `.cc`, `.go`, `.rs`, `.json`, `.md`, `.txt`, `.pdf`, etc.) (see [VS Code Editor Modes Guide](VSCODE_MODES_GUIDE.md)).
 2. **On the Web**: Zero-dependency `<omni-comment>` custom web component for React, Next.js, Vue, Nuxt, Svelte, Docusaurus, and VitePress with real-time WebSocket sync (see [Web Applications Guide](WEBAPP_GUIDE.md) & [Integration Guide](INTEGRATION_GUIDE.md)).
 3. **Across the Browser**: A Chrome Manifest V3 extension for capturing highlights, personal notes, and team feedback on any live website using W3C TextQuoteSelectors (see [Chrome Extension Guide](CHROME_EXTENSION_GUIDE.md)).
-4. **Inside the Terminal**: An ANSI terminal renderer, Neovim `virt_lines` extmark plugin, Python Textual app, and Go Bubbletea UI for CLI workflows (see [Terminal & TUI Guide](TUI_APPS_GUIDE.md)).
-5. **For Autonomous AI Agents**: Structured, programmatic API commands (`omnicomment.agent.*`) and MCP tools that let LLMs inspect context, post targeted reviews, and resolve threads (see [AI Agent API Guide](AGENT_API.md)).
+4. **Inside the Terminal**: A zero-dependency CLI (`bin/omnicomment`), ANSI terminal renderer, Neovim `virt_lines` extmark plugin, Python Textual app, and Go Bubbletea UI for CLI workflows (see [Terminal & TUI Guide](TUI_APPS_GUIDE.md)).
+5. **For Autonomous AI Agents**: 4 complementary surfaces—Standalone CLI (`bin/omnicomment`), stdio MCP Server (`bin/omnicomment-mcp`), VS Code commands (`omnicomment.agent.*`), and Agent Skill (`skills/omnicomment/SKILL.md`)—with live VS Code UI sync (see [AI Agent API Guide](AGENT_API.md)).
 
 > [!TIP]
-> **Zero Vendor Lock-In**: Comments can be stored directly within your Markdown files using human-readable, Git-versioned comments (`<!-- omnicomment ... -->`), in local files, or synced to cloud endpoints.
+> **Clean Files by Default + Full Portability**: Comments are stored by default in an extension-managed SQLite database (`omnicomment.db`, schema v2) with SHA-256 and Git version tracking so your source files and PDFs stay 100% clean on disk, or optionally exported into Git-versioned HTML blocks (`<!-- omnicomment ... -->`).
 
 ---
 

@@ -7,81 +7,80 @@ A detailed guide on utilizing **OmniComment** across all editor surfaces, custom
 ## Table of Contents
 
 1. [Supported VS Code Editor Surfaces](#1-supported-vs-code-editor-surfaces)
-2. [Standard TextEditor Mode (Markdown &amp; Code)](#2-standard-texteditor-mode)
-   - [Enabling Programming Languages (`python`, `typescript`, etc.)](#enabling-programming-languages)
-   - [Cursor &amp; Decoration Architecture](#cursor--decoration-architecture)
+2. [Standard Text &amp; Code Editor Mode (All File Types)](#2-standard-text--code-editor-mode-all-file-types)
+   - [Zero-Config Universal Language Support](#zero-config-universal-language-support)
+   - [4 Ways to Add a Comment in Any Text or Code File](#4-ways-to-add-a-comment-in-any-text-or-code-file)
+   - [Cursor, Inline Thread &amp; Decoration Architecture](#cursor-inline-thread--decoration-architecture)
 3. [Custom WYSIWYG Editors (&#34;Markdown Editor&#34; / Vditor)](#3-custom-wysiwyg-editors)
    - [Bidirectional Bridge Architecture](#bidirectional-bridge-architecture)
    - [Dynamic Vertical Margin Reservation](#dynamic-vertical-margin-reservation)
    - [In-Situ Zone Events &amp; Position Sync](#in-situ-zone-events--position-sync)
-4. [Jupyter Notebooks (`.ipynb`)](#4-jupyter-notebooks)
-5. [Git Diff &amp; SCM Review Mode (Split &amp; Unified)](#5-git-diff--scm-review-mode)
-6. [Split Panes &amp; Multi-Window Synchronization](#6-split-panes--multi-window-synchronization)
-7. [Comprehensive Keyboard Shortcuts &amp; Commands](#7-comprehensive-keyboard-shortcuts--commands)
+4. [PDF Viewer Mode (`vscode-pdf` &amp; `vscode-office`)](#4-pdf-viewer-mode-vscode-pdf--vscode-office)
+   - [Supported PDF Extensions](#supported-pdf-extensions)
+   - [Text Highlights &amp; Rectangular Region Annotations](#text-highlights--rectangular-region-annotations)
+   - [Normalized Coordinate Storage in SQLite](#normalized-coordinate-storage-in-sqlite)
+5. [Jupyter Notebooks (`.ipynb`)](#5-jupyter-notebooks-ipynb)
+6. [Git Diff &amp; SCM Review Mode (Split &amp; Unified)](#6-git-diff--scm-review-mode-split--unified)
+7. [Split Panes, External CLI/MCP &amp; Multi-Window Synchronization](#7-split-panes-external-climcp--multi-window-synchronization)
+8. [Comprehensive Keyboard Shortcuts &amp; Commands](#8-comprehensive-keyboard-shortcuts--commands)
 
 ---
 
 ## 1. Supported VS Code Editor Surfaces
 
-OmniComment is engineered to operate seamlessly across **every** editing environment provided by the VS Code platform:
+OmniComment operates seamlessly across **every** editing and viewing surface in Visual Studio Code on **all file types**:
 
 ```mermaid
 flowchart TD
-    CORE["OmniComment Unified Core Extension\n(extension.ts)"]
+    CORE["OmniComment Unified Core Extension (extension.ts + omnicomment.db)"]
 
-    TEXT["1. Standard TextEditor\n(.md, .skill, .py, .ts)"]
-    CUSTOM["2. Custom WYSIWYG Editor\n(Vditor / 'Markdown Editor')"]
-    NOTEBOOK["3. Jupyter Notebooks\n(.ipynb Markdown & Code Cells)"]
-    DIFF["4. Git Diff & Review\n(Side-by-Side & Inline Diffs)"]
-    PREVIEW["5. Markdown Preview\n(markdown-it plugin)"]
+    TEXT["1. Standard Text and Code Editor (All languages: .py, .ts, .cc, .go, .rs, .json, .md, .txt, .log)"]
+    CUSTOM["2. Custom WYSIWYG Editor (Vditor / cweijan.vscode-office)"]
+    PDF["3. PDF Custom Editors (mathematic.vscode-pdf and cweijan.vscode-office)"]
+    NOTEBOOK["4. Jupyter Notebooks (.ipynb Code and Markdown Cells)"]
+    DIFF["5. Git Diff and SCM Review (Side-by-Side and Inline Diffs, git: to file: sync)"]
+    PREVIEW["6. Built-in Markdown Preview (markdown-it plugin)"]
 
     CORE <--> TEXT
     CORE <--> CUSTOM
+    CORE <--> PDF
     CORE <--> NOTEBOOK
     CORE <--> DIFF
     CORE <--> PREVIEW
 ```
 
+| Surface | Schemes / View Types | File Types | Storage Backend |
+| :--- | :--- | :--- | :--- |
+| **Standard Text / Code Editor** | `file:`, `untitled:` | **All text & code files** (`.py`, `.ts`, `.js`, `.cc`, `.h`, `.go`, `.rs`, `.java`, `.json`, `.yaml`, `.toml`, `.html`, `.css`, `.sh`, `.sql`, `.md`, `.txt`, `.log`, `.skill`, etc.) | Extension-managed SQLite (`omnicomment.db`, default) or optional In-File HTML block |
+| **Git Diff Editor** | `git:` ↔ `file:` | All Git-tracked text & code files | Canonicalized to the working-tree `file://` URI in `omnicomment.db` |
+| **Jupyter Notebook Editor** | `vscode-notebook-cell:` | `.ipynb` (Code & Markdown cells) | Extension-managed SQLite (`omnicomment.db`) |
+| **Custom WYSIWYG Markdown** | `cweijan.markdownViewer`, `office.markdown.preview` | `.md`, `.markdown` | Extension-managed SQLite (`omnicomment.db`, default) or In-File HTML block |
+| **PDF Viewers** | `pdf.view` (`mathematic.vscode-pdf`), `cweijan.officeViewer` (`cweijan.vscode-office`) | `.pdf` | Always stored in `omnicomment.db` with normalized `[0, 1]` page coordinates |
+| **Built-in Markdown Preview** | `vscode.markdown.preview.editor` | `.md`, `.markdown` | Live-synced from `omnicomment.db` |
+
 ---
 
-## 2. Standard TextEditor Mode
+## 2. Standard Text & Code Editor Mode (All File Types)
 
-The default mode used for plain `.md` files, `.skill` files, and source code documents.
+### Zero-Config Universal Language Support
 
-### Enabling Programming Languages
+Starting in `v0.3.4`, OmniComment supports **all text and source code files out of the box** with zero configuration—including Python (`.py`), TypeScript/JavaScript (`.ts`, `.tsx`, `.js`, `.jsx`), C/C++ (`.c`, `.cc`, `.cpp`, `.h`, `.hpp`), Go (`.go`), Rust (`.rs`), Java (`.java`), JSON/YAML/TOML, Shell scripts (`.sh`), SQL (`.sql`), HTML/CSS, Markdown (`.md`), plain text (`.txt`), and logs (`.log`).
 
-By default, OmniComment is activated for `markdown` and `skill` languages. You can enable inline commenting for any other language supported by VS Code (e.g. Python, TypeScript, C++, Rust, YAML, JSON).
+Because comments are saved by default in OmniComment's extension-managed SQLite database (`"omnicomment.storage": "database"`), adding comments to source code, JSON, or configuration files **never modifies the file on disk** and never introduces syntax errors or dirty Git diffs.
 
-In your user or workspace `settings.json`:
+### 4 Ways to Add a Comment in Any Text or Code File
 
-```json
-{
-  "omnicomment.enabledLanguages": [
-    "markdown",
-    "skill",
-    "typescript",
-    "typescriptreact",
-    "javascript",
-    "javascriptreact",
-    "python",
-    "go",
-    "rust",
-    "cpp",
-    "yaml",
-    "json"
-  ]
-}
-```
+1. **Selection CodeLens (`$(comment) Add Comment`)**: Highlight any text in any file—an inline **`💬 Add Comment`** CodeLens action appears directly above the first line of your selection. Click it to open the inline comment box.
+2. **Gutter `+` Icon**: Hover or click the **`+`** icon in the editor line-number gutter on any line.
+3. **Keyboard Shortcut**: Press `Ctrl+Shift+M` (Windows/Linux) or `Cmd+Shift+M` (macOS). If no text is selected, OmniComment automatically selects the word under the cursor or the current line.
+4. **Right-Click Context Menu / Editor Title Bar**: Right-click selected text and choose **OmniComment: Add Comment**, or click the comment icon in the editor title bar.
 
-### Cursor & Decoration Architecture
+### Cursor, Inline Thread & Decoration Architecture
 
-- **Non-Destructive Highlighting**: Highlights are projected onto the editor using `vscode.window.createTextEditorDecorationType`. The underlying text remains completely unmodified.
-- **Smart Text Selection**:
-  - If you select text and press `Cmd+Shift+M` (or `Ctrl+Shift+M`), the selected range is commented.
-  - If your cursor is on a word without selection, OmniComment automatically expands to that word.
-  - If your cursor is on an empty line, OmniComment selects the entire line.
-- **Gutter Indicators**: A `💬` comment icon appears in the editor line number gutter for every line containing an unresolved comment thread.
-- **Hover Tooltips**: Hovering your mouse over any highlighted word reveals a rich hover markdown card displaying the author, timestamp, comment text, and reply counts.
+- **Non-Destructive Highlighting**: Highlights are projected onto the editor using `vscode.window.createTextEditorDecorationType`. The underlying source file remains untouched on disk.
+- **Collapsible Inline Comment Threads**: Every comment thread renders as an inline widget directly below the anchored line via VS Code's `CommentController` API, supporting nested replies (`inReplyTo`), one-click resolve/reopen, individual reply deletion, and zero-height collapse (`OmniComment: Collapse / Expand All Comments`).
+- **Hover Tooltips**: Hovering over any highlighted span reveals a rich Markdown hover card displaying the author, timestamp, comment body, reply chain, and quick action links (`Reply`, `Resolve`, `Delete`).
+- **Automatic File Version Tracking & Drift Re-Anchoring**: Each file save in `omnicomment.db` records `FileVersionInfo` (`fileHash` SHA-256, `fileSize`, `fileMtime`, `gitCommit`, `gitBlob`) and stamps new comments with `createdFileHash`. If the file is edited externally (e.g., `git pull` or a formatter), OmniComment automatically re-anchors `anchor.text` to its new line/column coordinates while preserving each comment's original `createdFileHash`.
 
 ---
 
@@ -98,15 +97,15 @@ sequenceDiagram
     participant Vditor as Vditor WYSIWYG Editor
 
     Note over VSCode,Vditor: Document Opened
-    VSCode->>Bridge: Register Command 'office.markdown.queryOmniInlineState'
-    Bridge->>Vditor: Init omniAnnotations.js
-  
+    VSCode->>Bridge: Register office.markdown.queryOmniInlineState
+    Bridge->>Vditor: Initialize omniAnnotations.js
+
     Note over Vditor: User clicks Comment or edits
-    Vditor->>Bridge: emit("command", "omnicomment.editorCommentAction")
-    Bridge->>VSCode: Add Comment / Reply
-    VSCode->>VSCode: Save to omnicomment storage block
+    Vditor->>Bridge: emit omnicomment.editorCommentAction
+    Bridge->>VSCode: Add Comment or Reply
+    VSCode->>VSCode: Save to omnicomment.db SQLite store
     VSCode->>Vditor: syncFromExternalUpdate()
-    Vditor->>Vditor: syncZonePositions() (recalculates margins)
+    Vditor->>Vditor: syncZonePositions() recalculates margins
 ```
 
 ### Dynamic Vertical Margin Reservation
@@ -129,7 +128,50 @@ When you collapse a comment thread via the chevron (`⌃`), the zone height drop
 
 ---
 
-## 4. Jupyter Notebooks (`.ipynb`)
+## 4. PDF Viewer Mode (`vscode-pdf` & `vscode-office`)
+
+OmniComment provides full interactive PDF annotation inside VS Code without modifying the binary `.pdf` file on disk.
+
+### Supported PDF Extensions
+
+OmniComment automatically instruments both of the most widely used VS Code PDF viewers via [`src/services/OfficeViewerInjector.ts`](../src/services/OfficeViewerInjector.ts) and [`media/pdfAnnotations.js`](../media/pdfAnnotations.js):
+
+1. **`mathematic.vscode-pdf`** (`viewType: "pdf.view"`)
+2. **`cweijan.vscode-office`** (`viewType: "cweijan.officeViewer"`)
+
+### Text Highlights & Rectangular Region Annotations
+
+- **Text Selection Highlight (`💬 Comment`)**: Select any text on a PDF page. A floating **`💬 Comment`** button appears near your selection. Click it (or press `Ctrl+Shift+M` / `Cmd+Shift+M`) to open an inline composer, enter your comment, and highlight the exact text lines on the PDF page.
+- **Rectangular Region Annotation (`📐 Region comment`)**: Click **`📐 Region comment`** in the floating top-right OmniComment toolbar (or press `Ctrl+Shift+M` with no text selected to enter region-draw mode), then click and drag a rectangle over any figure, formula, chart, or table on any page.
+- **Right-Margin Thread Cards & Mid-Thread Replies**: Comment threads appear in the right margin alongside their target page, supporting multi-turn replies (including replying to a specific message via `inReplyTo`), resolving/reopening, deleting individual replies or threads, and collapsing/expanding all cards.
+- **Bidirectional Sidebar Navigation**: Clicking a PDF comment in the OmniComment Sidebar scrolls the PDF viewer directly to the annotated page and pulses the highlight box.
+
+### Normalized Coordinate Storage in SQLite
+
+PDF comments are always stored in `omnicomment.db` with `anchor.pdf` coordinates normalized to `[0, 1]` relative to each page's width and height, ensuring highlights stay aligned across zoom levels and window resizes:
+
+```json
+{
+  "anchor": {
+    "text": "Theorem 2.1",
+    "startLine": 1,
+    "startChar": 0,
+    "endLine": 1,
+    "endChar": 11,
+    "pdf": {
+      "page": 2,
+      "kind": "text",
+      "rects": [
+        { "x": 0.12, "y": 0.25, "w": 0.75, "h": 0.04 }
+      ]
+    }
+  }
+}
+```
+
+---
+
+## 5. Jupyter Notebooks (`.ipynb`)
 
 OmniComment supports annotating both **Markdown Documentation Cells** and **Executable Code Cells** in Jupyter Notebooks:
 
@@ -149,40 +191,33 @@ OmniComment supports annotating both **Markdown Documentation Cells** and **Exec
 
 ### Notebook Specifics:
 
-- **Cell Metadata Anchoring**: Anchors record the notebook cell index (`cellIndex`) in addition to line offsets.
-- **Cell Reordering Resilience**: If cells are moved up or down within the notebook, comments follow their respective cell content without loss of alignment.
-- **Clean Execution Output**: Comments are stored in cell metadata or trailing HTML comments, ensuring that running `Execute All Cells` is never disrupted.
+- **Cell Metadata Anchoring**: Anchors operate inside `vscode-notebook-cell` documents with full CodeLens, gutter `+`, and inline thread support.
+- **Clean Execution Output**: Because comments are stored in `omnicomment.db`, running `Execute All Cells` or committing `.ipynb` files is never disrupted by comment metadata.
 
 ---
 
-## 5. Git Diff & SCM Review Mode (Split & Unified)
+## 6. Git Diff & SCM Review Mode (Split & Unified)
 
-OmniComment provides first-class support for code review within VS Code's diff viewers:
+OmniComment provides first-class support for code review within VS Code's Git diff viewers:
 
-### Side-by-Side Diffing
+### Automatic `git:` ↔ `file:` URI Canonicalization
 
-- Comments can be added to either the **original (left)** or **modified (right)** buffer.
-- When commenting on modified lines, the anchor is attached to the modified line number and tracked against the Git working-tree revision.
+When you open a file from the Source Control (SCM) sidebar, VS Code opens a side-by-side or inline diff editor where the original side uses the `git:` URI scheme and the modified side uses the `file:` URI scheme.
 
-### GitHub Pull Requests Integration
+OmniComment's [`CommentService.toCanonicalStoreKey()`](../src/services/CommentService.ts) automatically canonicalizes `git:` URIs (extracting the underlying `fsPath` from the `git:` query payload or URI path) to the working-tree `file://` URI. As a result:
 
-When reviewing Pull Requests using the official `GitHub Pull Requests and Issues` extension:
-
-- OmniComment displays alongside GitHub review threads.
-- You can export all OmniComment threads into GitHub PR comments with a single command:
-  ```
-  OmniComment: Export All Comments to GitHub Review...
-  ```
+- Comments added on either side of a **Git Diff view** are saved under the same `file://` key in `omnicomment.db`.
+- Switching between the Git Diff view and the normal file editor shows the exact same comment threads immediately.
 
 ---
 
-## 6. Split Panes & Multi-Window Synchronization
+## 7. Split Panes, External CLI/MCP & Multi-Window Synchronization
 
-Developers often open the same document in split panes (e.g. Markdown source on the left, WYSIWYG or preview on the right):
+Developers often open the same document in split panes (e.g. Markdown source on the left, WYSIWYG or preview on the right) or run external AI agents (`bin/omnicomment` CLI or `bin/omnicomment-mcp` MCP server) in a terminal while viewing the file in VS Code:
 
 ```
 ┌──────────────────────────────┬──────────────────────────────┐
-│ Left: TextEditor (Source)    │ Right: Vditor (WYSIWYG)      │
+│ Left: TextEditor (Source)    │ Right: Vditor / PDF Viewer   │
 │ 1 # Architecture             │ # Architecture               │
 │ 2 The controller embeds...   │ The controller embeds...     │
 │                              │   ┌─ 💬 Inline Zone ────────┐│
@@ -192,38 +227,34 @@ Developers often open the same document in split panes (e.g. Markdown source on 
 
 ### Synchronization Invariants:
 
-1. **Zero Lag**: When you add, edit, or resolve a comment in the left pane, the right pane updates its inline zones within 40ms via `syncFromExternalUpdate()`.
-2. **Cursor Safety**: Background updates do not steal focus or alter cursor selection in the active editor.
-3. **Storage Single Source of Truth**: The active document text buffer is the authoritative state; disk writebacks occur without race conditions.
+1. **Zero Lag Across Split Panes**: When you add, edit, or resolve a comment in the left pane, the right pane updates its inline zones via `syncFromExternalUpdate()`.
+2. **Live External CLI / MCP Sync (`omnicomment.sync.json`)**: When an external agent posts, replies, resolves, or deletes a comment via `bin/omnicomment` or `bin/omnicomment-mcp`, it writes a lightweight signal file (`omnicomment.sync.json`) next to `omnicomment.db`. The running VS Code extension detects the change via `fs.watch`, reloads the SQLite store, and refreshes all open TextEditors, WYSIWYG editors, PDF viewers, and the Sidebar in real time.
+3. **Cursor Safety**: Background updates do not steal focus or alter cursor selection in the active editor.
 
 ---
 
-## 7. Comprehensive Keyboard Shortcuts & Commands
+## 8. Comprehensive Keyboard Shortcuts & Commands
 
 ### Default Keyboard Shortcuts
 
-| Shortcut (macOS)     | Shortcut (Windows/Linux) | Action                            | Command ID                         |
-| :------------------- | :----------------------- | :-------------------------------- | :--------------------------------- |
-| `Cmd + Shift + M`  | `Ctrl + Shift + M`     | Add Comment to selection / line   | `omnicomment.addComment`         |
-| `Alt + Down`       | `Alt + Down`           | Jump to Next Comment              | `omnicomment.nextComment`        |
-| `Alt + Up`         | `Alt + Up`             | Jump to Previous Comment          | `omnicomment.previousComment`    |
-| `Cmd + Option + R` | `Ctrl + Alt + R`       | Toggle Resolve on current comment | `omnicomment.toggleResolve`      |
-| `Cmd + Shift + C`  | `Ctrl + Shift + C`     | Open Comment Sidebar              | `omnicomment.commentsView.focus` |
+| Shortcut (macOS)   | Shortcut (Windows/Linux) | Action                                              | Command ID                    |
+| :----------------- | :----------------------- | :-------------------------------------------------- | :---------------------------- |
+| `Cmd + Shift + M`  | `Ctrl + Shift + M`       | Add Comment to selection / word / line / PDF region | `omnicomment.addComment`      |
+| `Cmd + Enter`      | `Ctrl + Enter`           | Submit comment or reply in inline widget / sidebar  | —                             |
+| `Escape`           | `Escape`                 | Cancel active comment or region selection           | —                             |
 
 ---
 
 ### Command Palette Actions (`Ctrl+Shift+P` / `Cmd+Shift+P`)
 
-| Command Label                                  | Description                                                |
-| :--------------------------------------------- | :--------------------------------------------------------- |
-| `OmniComment: Add Comment`                   | Prompts for comment text and attaches to current selection |
-| `OmniComment: Next Comment`                  | Navigates to the next inline comment in document order     |
-| `OmniComment: Previous Comment`              | Navigates to previous inline comment                       |
-| `OmniComment: Toggle Resolved`               | Toggles the resolved status of the comment under cursor    |
-| `OmniComment: Delete Comment`                | Deletes the comment thread at cursor                       |
-| `OmniComment: Apply Preset Configuration...` | Interactive selector for 6 built-in presets                |
-| `OmniComment: Export Context for LLM`        | Generates structured Markdown context for AI agents        |
-| `OmniComment: Refresh Annotations`           | Forces full re-scan and anchor re-alignment                |
+| Command Label                                    | Command ID                                  | Description                                                       |
+| :----------------------------------------------- | :------------------------------------------ | :---------------------------------------------------------------- |
+| `OmniComment: Add Comment`                       | `omnicomment.addComment`                    | Prompts for comment text and attaches to current selection        |
+| `OmniComment: Toggle Comments Sidebar`           | `omnicomment.toggleSidebar`                 | Opens or focuses the OmniComment sidebar panel                    |
+| `OmniComment: Collapse / Expand All Comments`    | `omnicomment.toggleCollapseAllComments`     | Toggles zero-height collapse for all inline comment threads       |
+| `OmniComment: Export Comments to File`           | `omnicomment.exportCommentsToFile`          | Exports SQLite comments into an in-file `<!-- omnicomment -->` block |
+| `OmniComment: Import Comments from File to Database` | `omnicomment.importCommentsFromFile`    | Imports an in-file `<!-- omnicomment -->` block into `omnicomment.db` and cleans the file |
+| `OmniComment: Apply Preset Configuration...`     | `omnicomment.applyPreset`                   | Interactive selector for built-in configuration presets           |
 
 <!-- omnicomment
 {
@@ -233,14 +264,24 @@ Developers often open the same document in split panes (e.g. Markdown source on 
       "id": "56c6fe62-fc4a-4361-a800-f55a79715ed5",
       "anchor": {
         "text": "Bidirectional Bridge Architecture",
-        "startLine": 13,
-        "startChar": 6,
-        "endLine": 13,
-        "endChar": 39
+        "startLine": 115,
+        "startChar": 4,
+        "endLine": 115,
+        "endChar": 37
       },
       "content": "This mermaid diagram could not be rendered in browser, showing \"Syntax error in text mermaid version 10.9.8\", please fix it",
       "author": "Hui Peng",
-      "createdAt": "2026-10-29T07:03:22.535Z"
+      "createdAt": "2026-10-29T07:03:22.535Z",
+      "resolved": true,
+      "updatedAt": "2026-11-03T19:08:00.000Z",
+      "replies": [
+        {
+          "id": "reply-fix-mermaid-modes-guide",
+          "content": "Fixed! Removed literal `\\n` escapes inside flowchart node labels and unescaped quotes in sequenceDiagram messages so Mermaid 10.9.8 renders both diagrams cleanly.",
+          "author": "Jetski",
+          "createdAt": "2026-11-03T19:08:00.000Z"
+        }
+      ]
     }
   ]
 }

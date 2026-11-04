@@ -4,17 +4,34 @@ Universal commenting, inline highlight, and thread annotation system for editors
 
 ## Key Highlights
 
-- **Universal Multi-Surface Support**:
-  - **VS Code Editors**: Standard text editors, split diffs, and custom WYSIWYG editors (like Vditor / "Markdown Editor").
+- **Universal Multi-Surface & All-File Support**:
+  - **All VS Code Editor Modes & File Types**: Standard text/code editors on **any language** (`.py`, `.ts`, `.js`, `.cc`, `.h`, `.go`, `.rs`, `.java`, `.json`, `.yaml`, `.toml`, `.html`, `.css`, `.sh`, `.sql`, `.md`, `.txt`, `.log`, `.skill`, etc.) with zero configuration, Git side-by-side & inline diffs (`git:` URI canonicalization), Jupyter Notebook cells (`.ipynb`), custom WYSIWYG Markdown editors (`cweijan.vscode-office` / Vditor), Markdown preview, and **PDF viewers** (`mathematic.vscode-pdf` and `cweijan.vscode-office`) with both text-selection highlights and rectangular region annotations.
   - **Web Embeddable**: Zero-dependency web component (`<omni-comment>`) embeddable into any documentation site, blog, or CMS.
   - **Browser Extension**: Chrome Manifest V3 extension for annotating arbitrary web pages.
-- **First-Class AI Agent APIs**:
-  - Programmatic VS Code commands and headless APIs for posting, reading, replying, and resolving comment threads.
-  - Perfect for agent review loops, automated code audits, and human-agent collaboration.
+- **First-Class AI Agent Accessibility (4 Surfaces)**:
+  - **VS Code Extension Host Commands**: `omnicomment.agent.*` (`listFiles`, `getComments`, `getFileVersion`, `postComment`, `replyComment`, `resolveComment`, `deleteComment`).
+  - **Standalone CLI (`bin/omnicomment`)**: Zero-dependency CLI with automatic workspace SQLite discovery (`~/.config/omnicomment/workspaces.json`) and live VS Code UI sync (`omnicomment.sync.json`).
+  - **MCP Server (`bin/omnicomment-mcp`)**: Stdio JSON-RPC 2.0 server exposing 7 `omnicomment_*` tools for Claude Code, Cursor, Gemini CLI, and Jetski.
+  - **Agent Skill ([`skills/omnicomment/SKILL.md`](skills/omnicomment/SKILL.md))**: Ready-to-load workflow instructions for autonomous coding agents.
 - **Ready-to-Use Preset Configurations**:
   - One-click configuration switching between `documentation-site`, `git-file-review`, `browser-annotator`, `team-collaboration`, and `ai-agent-reviewer`.
-- **Portable & Version-Controlled Storage**:
-  - Stored directly in the document (in an HTML `<!-- omnicomment` block) or connected to local/cloud storage backends.
+- **Clean Extension-Managed SQLite Storage with File Version Tracking**:
+  - Stored by default in an extension-managed SQLite database (`omnicomment.db`, schema v2) so workspace files stay 100% clean on disk (no dirty indicator, no unwanted git diffs), with SHA-256 / Git commit / Git blob version fingerprinting (`FileVersionInfo`), per-comment `createdFileHash`, and automatic fuzzy re-anchoring when files change externally—or optionally exported in-file (`<!-- omnicomment ... -->`).
+
+---
+
+## Supported VS Code Editor Modes & File Types
+
+OmniComment works out of the box across **all editor modes and all file types** without requiring per-language configuration:
+
+| Editor Mode | File Types Supported | How to Add Comments | Where Comments Render & Persist |
+| :--- | :--- | :--- | :--- |
+| **Standard Text / Code Editor** (`file:`) | **All text & code files** (`.py`, `.ts`, `.tsx`, `.js`, `.cc`, `.h`, `.go`, `.rs`, `.java`, `.json`, `.yaml`, `.toml`, `.html`, `.css`, `.sh`, `.sql`, `.md`, `.txt`, `.log`, `.skill`, etc.) | Select text → click the **`$(comment) Add Comment`** CodeLens above the selection, click the gutter **`+`** icon, right-click → **OmniComment: Add Comment**, or press `Ctrl+Shift+M` / `Cmd+Shift+M` | Highlighted text range, collapsible inline comment thread widget below the line, hover card, and OmniComment Sidebar (`omnicomment.db`) |
+| **Git Diff View** (Side-by-Side & Inline, `git:` ↔ `file:`) | **All tracked files** | Select text or click gutter **`+`** on either the original or modified side | Canonicalized to the working-tree `file://` URI so comments added in a diff view immediately appear in the normal editor and vice versa |
+| **Jupyter Notebook Editor** (`vscode-notebook-cell:`) | `.ipynb` (Code & Markdown cells) | Select text inside any cell → `Ctrl+Shift+M` / CodeLens / gutter **`+`** | Inline comment widget inside the cell and Sidebar |
+| **WYSIWYG Markdown Editor** (`cweijan.markdownViewer`, `office.markdown.preview`) | `.md`, `.markdown` | Select text → floating **Comment** chip or `Ctrl+Shift+M` | In-situ inline comment zones beneath Markdown blocks + Sidebar |
+| **VS Code Built-in Markdown Preview** | `.md`, `.markdown` | Live-synced with source/WYSIWYG comments | Highlighted spans with hover tooltips and comment badges |
+| **PDF Viewer (`mathematic.vscode-pdf` & `cweijan.vscode-office`)** (`pdf.view`, `cweijan.officeViewer`) | `.pdf` | Select PDF text → click **`💬 Comment`**, or click **`📐 Region comment`** in the top-right toolbar and drag a rectangle | Page-relative `[0, 1]` highlight overlays, right-margin thread cards with mid-thread reply/resolve/delete, and Sidebar (`omnicomment.db`) |
 
 ---
 

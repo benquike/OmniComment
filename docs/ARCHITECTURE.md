@@ -55,7 +55,7 @@ export interface Comment {
   /** Unique UUID v4 identifier */
   id: string;
 
-  /** Anchor target describing where the comment attaches */
+  /** Anchor target describing where the comment attaches (text/code lines or PDF normalized coordinates) */
   anchor: CommentAnchor;
 
   /** Comment body in Markdown format */
@@ -82,6 +82,12 @@ export interface Comment {
   /** True if anchor text was deleted and needs re-anchoring */
   orphaned?: boolean;
 
+  /** SHA-256 hex digest of the file when this comment was originally created */
+  createdFileHash?: string;
+
+  /** File version snapshot (SHA-256, size, mtime, git commit, git blob) */
+  fileVersion?: FileVersionInfo;
+
   /** W3C Web Annotation selector metadata */
   w3cSelector?: {
     type: 'TextQuoteSelector';
@@ -97,6 +103,11 @@ export interface CommentAnchor {
   startChar: number;
   endLine: number;
   endChar: number;
+  pdf?: {
+    page: number;
+    kind: 'text' | 'region';
+    rects: Array<{ x: number; y: number; w: number; h: number }>;
+  };
 }
 
 export interface Reply {
@@ -106,6 +117,7 @@ export interface Reply {
   createdAt: string;
   updatedAt?: string;
   thumbsUp?: string[];
+  inReplyTo?: string;
 }
 ```
 

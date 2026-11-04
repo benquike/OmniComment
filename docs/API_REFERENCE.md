@@ -117,7 +117,7 @@ All commands are contributed under the `omnicomment.*` namespace.
 
 | Command ID | Title | Description | Arguments |
 | :--- | :--- | :--- | :--- |
-| `omnicomment.addComment` | Add Comment | Adds a comment at current cursor or selection | None (reads active editor) |
+| `omnicomment.addComment` | Add Comment | Adds a comment at current cursor, selection, or PDF page/region | None (reads active editor or PDF viewer) |
 | `omnicomment.deleteComment` | Delete Comment | Deletes comment by ID | `(commentId: string)` |
 | `omnicomment.editComment` | Edit Comment | Prompts to update comment body | `(commentId: string)` |
 | `omnicomment.toggleSidebar` | Toggle Sidebar | Toggles comments sidebar panel | None |
@@ -129,38 +129,57 @@ All commands are contributed under the `omnicomment.*` namespace.
 | `omnicomment.inlineDeleteThread` | Delete Comment Thread | Deletes entire thread | `(thread: vscode.CommentThread)` |
 | `omnicomment.inlineDeleteCommentItem` | Delete Comment Item | Deletes single comment or reply item | `(item: OmniCommentInlineItem)` |
 | `omnicomment.toggleCollapseAllComments` | Collapse / Expand All | Toggles height collapse for all cards | None |
+| `omnicomment.exportCommentsToFile` | Export Comments to File | Exports SQLite comments into an in-file `<!-- omnicomment -->` block | None |
+| `omnicomment.importCommentsFromFile` | Import Comments from File to Database | Imports in-file `<!-- omnicomment -->` block into `omnicomment.db` and strips block from file | None |
 | `omnicomment.applyPreset` | Apply Preset Configuration... | Selects and activates a preset | `(presetName?: string)` |
+| `omnicomment.agent.listFiles` | Agent: List Commented Files | Lists all files in `omnicomment.db` with comment counts and version metadata | None |
+| `omnicomment.agent.getComments` | Agent: Get Comments | Retrieves comments for active or specified URI | `(params?: GetCommentsParams)` |
+| `omnicomment.agent.getFileVersion` | Agent: Get File Version | Retrieves stored vs. current `FileVersionInfo` and drift status | `(params?: { uri?: string \| vscode.Uri })` |
+| `omnicomment.agent.postComment` | Agent: Post Comment | Posts a new comment on a text/code/Markdown or PDF file | `(params: PostCommentParams)` |
+| `omnicomment.agent.replyComment` | Agent: Reply to Comment | Appends a reply to a comment thread (supports `inReplyTo`) | `(params: ReplyCommentParams)` |
+| `omnicomment.agent.resolveComment` | Agent: Resolve Comment | Resolves, reopens, or toggles a comment thread | `(params: ResolveCommentParams)` |
+| `omnicomment.agent.deleteComment` | Agent: Delete Comment | Deletes a comment thread or single reply (`replyId`) | `(params: DeleteCommentParams)` |
 
 ---
 
 ## 3. AI Agent API Specification
 
-The programmatic Agent APIs allow autonomous AI agents, LLM tool-calling loops, and automation scripts to interact with OmniComment headless or inside VS Code.
+The programmatic Agent APIs allow autonomous AI agents, LLM tool-calling loops, and automation scripts to interact with OmniComment headless (via [`src/core/AgentAPI.ts`](../src/core/AgentAPI.ts), [`bin/omnicomment`](../bin/omnicomment), and [`bin/omnicomment-mcp`](../bin/omnicomment-mcp)) or inside VS Code.
 
-### `omnicomment.agent.getComments`
-Fetches comment threads for a document.
+### `omnicomment.agent.listFiles`
+Lists all files that currently have comments stored in the workspace's `omnicomment.db`.
+
+**Returns:** `Promise<Array<{ uri: string; fsPath?: string; commentCount: number; unresolvedCount: number; updatedAt: string; version?: FileVersionInfo }>>`
+
+---
+
+### `omnicomment.agent.getComments` & `omnicomment.agent.getFileVersion`
+Fetches comment threads (and optionally file version metadata) for any text, code, Markdown, or PDF file.
 
 **Parameters:**
 ```typescript
 interface GetCommentsParams {
-  uri?: string | vscode.Uri;    // Target document URI (default: active editor)
+  uri?: string | vscode.Uri;    // Target document URI or path (default: active editor/PDF tab)
   includeResolved?: boolean;    // Include resolved threads (default: true)
+  includeVersion?: boolean;     // Return FileCommentVersionStatus instead of Comment[]
 }
 ```
-**Returns:** `Promise<Comment[]>`
+**Returns:** `Promise<Comment[]>` (or `Promise<FileCommentVersionStatus | null>` when `includeVersion: true` or via `omnicomment.agent.getFileVersion`).
 
 ---
 
 ### `omnicomment.agent.postComment`
-Anchors a new comment thread to a specific text phrase in the document.
+Anchors a new comment thread to a specific text phrase in a text/code/Markdown document, or to a page/region on a PDF file.
 
 **Parameters:**
 ```typescript
 interface PostCommentParams {
-  uri?: string | vscode.Uri;    // Target document URI
-  anchorText: string;           // Exact or fuzzy target phrase in document
+  uri?: string | vscode.Uri;    // Target document URI or path
+  anchorText?: string;          // Exact or fuzzy target phrase in document (optional for PDF regions)
   content: string;              // Comment content (supports Markdown)
   author?: string;              // Author tag (e.g. "DocAuditAgent [AI]")
+  page?: number;                // 1-based page number when commenting on a PDF file
+  rects?: PdfRect[];            // Optional normalized [0, 1] bounding boxes for PDF comments
 }
 ```
 **Returns:** `Promise<Comment | null>` (returns created comment, or `null` if target text cannot be found).
@@ -168,15 +187,16 @@ interface PostCommentParams {
 ---
 
 ### `omnicomment.agent.replyComment`
-Adds a response to an existing comment thread.
+Adds a response to an existing comment thread on any text, code, Markdown, or PDF file.
 
 **Parameters:**
 ```typescript
 interface ReplyCommentParams {
-  uri?: string | vscode.Uri;    // Target document URI
+  uri?: string | vscode.Uri;    // Target document URI or path
   commentId: string;            // ID of parent comment thread
   content: string;              // Reply message
   author?: string;              // Author tag
+  inReplyTo?: string;           // Optional root comment ID or earlier reply ID to reply to
 }
 ```
 **Returns:** `Promise<Reply | null>`
@@ -189,9 +209,9 @@ Marks a comment thread as resolved or reopens it.
 **Parameters:**
 ```typescript
 interface ResolveCommentParams {
-  uri?: string | vscode.Uri;    // Target document URI
+  uri?: string | vscode.Uri;    // Target document URI or path
   commentId: string;            // ID of comment to update
-  resolved?: boolean;           // Explicit boolean state (default: true)
+  resolved?: boolean;           // Explicit boolean state (undefined toggles current state)
 }
 ```
 **Returns:** `Promise<Comment | null>`
@@ -199,13 +219,14 @@ interface ResolveCommentParams {
 ---
 
 ### `omnicomment.agent.deleteComment`
-Deletes a comment thread from the document.
+Deletes an entire comment thread, or deletes a single reply when `replyId` is specified.
 
 **Parameters:**
 ```typescript
 interface DeleteCommentParams {
-  uri?: string | vscode.Uri;    // Target document URI
-  commentId: string;            // ID of comment to delete
+  uri?: string | vscode.Uri;    // Target document URI or path
+  commentId: string;            // ID of comment thread
+  replyId?: string;             // Optional ID of a single reply to delete
 }
 ```
 **Returns:** `Promise<{ success: boolean }>`
@@ -246,9 +267,9 @@ export class AnchorEngine {
 
 ---
 
-## 5. Storage Adapter & SQLite Store API
+## 5. Storage Adapter, SQLite Store & Workspace Registry API
 
-Defined in [`src/storage/CommentStore.ts`](../src/storage/CommentStore.ts) and [`src/storage/MarkdownStorageAdapter.ts`](../src/storage/MarkdownStorageAdapter.ts).
+Defined in [`src/storage/CommentStore.ts`](../src/storage/CommentStore.ts), [`src/storage/WorkspaceDbRegistry.ts`](../src/storage/WorkspaceDbRegistry.ts), and [`src/storage/MarkdownStorageAdapter.ts`](../src/storage/MarkdownStorageAdapter.ts).
 
 ### Extension-Managed SQLite Store (`ICommentStore`)
 
@@ -260,10 +281,23 @@ export interface ICommentStore {
   readonly location: string;
   load(fileKey: string): Comment[];
   loadRecord(fileKey: string): StoredFileComments | undefined;
+  listRecords(): StoredFileComments[];
   save(fileKey: string, comments: Comment[], version?: FileVersionInfo): void;
   rename(oldKey: string, newKey: string): void;
   close(): void;
 }
+```
+
+### Workspace DB Registry & Live Sync (`WorkspaceDbRegistry.ts`)
+
+```typescript
+export function registerWorkspaceDbPath(workspaceRoot: string | undefined, dbPath: string): void;
+export function resolveSqliteDbPathForFile(options: {
+  filePath?: string;
+  workspaceRoot?: string;
+  explicitDbPath?: string;
+}): string;
+export function notifyExternalCommentChange(dbPath: string, fileKey: string, action: string): void;
 ```
 
 #### SQLite Table Schema (`omnicomment.db`, Schema Version 2)
