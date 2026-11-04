@@ -34,10 +34,10 @@ OmniComment exposes **4 complementary surfaces** so AI agents can read, post, re
 
 | Surface | Entry Point | Ideal For |
 | :--- | :--- | :--- |
-| **1. Standalone CLI** | [`bin/omnicomment`](../bin/omnicomment) | Terminal agents (Jetski, Gemini CLI, Claude Code, Codex), shell scripts, CI pipelines |
-| **2. MCP Server** | [`bin/omnicomment-mcp`](../bin/omnicomment-mcp) | Any MCP-compatible client (Claude Desktop/Code, Cursor, Windsurf, Gemini CLI) |
+| **1. Standalone CLI** | [`bin/omnicomment`](../bin/omnicomment) (`~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment`) | Terminal agents (Claude Code, Codex, Cursor), shell scripts, CI pipelines |
+| **2. MCP Server** | [`bin/omnicomment-mcp`](../bin/omnicomment-mcp) (`~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment-mcp`) | Any MCP-compatible client (Claude Desktop/Code, Cursor, Windsurf, VS Code) |
 | **3. VS Code Commands** | `omnicomment.agent.*` | In-process VS Code extensions, Copilot/agent participants, automated extension tests |
-| **4. Agent Skill** | [`skills/omnicomment/SKILL.md`](../skills/omnicomment/SKILL.md) | Skill-aware coding agents (`~/.gemini/jetski/skills/omnicomment/SKILL.md`) |
+| **4. Agent Skill** | [`skills/omnicomment/SKILL.md`](../skills/omnicomment/SKILL.md) (`~/.vscode/extensions/benquike.omnicomment-0.3.5/SKILL.md`) | Skill-aware coding agents (`~/.claude/skills/omnicomment/SKILL.md`) |
 
 ```
   +----------------------+                         +-------------------------+
@@ -126,38 +126,14 @@ OmniComment includes a zero-dependency stdio JSON-RPC 2.0 MCP server ([`bin/omni
 
 ### How to Configure MCP Across Agent Clients
 
-You can point your MCP client to either the repository binary (`/abs/path/to/Markco/bin/omnicomment-mcp`) or the installed VS Code extension binary (`~/.vscode/extensions/benquike.omnicomment-0.3.4/bin/omnicomment-mcp`).
+After installing the extension, `omnicomment-mcp` is located at:
+- **Local VS Code (Desktop)**: `~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment-mcp`
+- **VS Code Remote-SSH (`vscode-server`)**: `~/.vscode-server/extensions/benquike.omnicomment-0.3.5/bin/omnicomment-mcp`
 
-#### 1. Jetski / Antigravity (`~/.gemini/config/mcp_config.json`)
-Add `omnicomment` to `~/.gemini/config/mcp_config.json`:
-```json
-{
-  "mcpServers": {
-    "omnicomment": {
-      "command": "node",
-      "args": ["/abs/path/to/Markco/bin/omnicomment-mcp"]
-    }
-  }
-}
-```
-
-#### 2. Gemini CLI (`~/.gemini/settings.json` or `.gemini/settings.json`)
-Add `omnicomment` under `mcpServers` in `~/.gemini/settings.json` (global) or `.gemini/settings.json` (workspace):
-```json
-{
-  "mcpServers": {
-    "omnicomment": {
-      "command": "node",
-      "args": ["/abs/path/to/Markco/bin/omnicomment-mcp"]
-    }
-  }
-}
-```
-
-#### 3. Claude Code (`claude mcp add` or `.mcp.json`)
+#### 1. Claude Code (`claude mcp add` or `.mcp.json`)
 Register via CLI:
 ```bash
-claude mcp add --scope user omnicomment -- node /abs/path/to/Markco/bin/omnicomment-mcp
+claude mcp add --scope user omnicomment -- node ~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment-mcp
 ```
 Or add to `.mcp.json` in your repository root (or `~/.claude.json`):
 ```json
@@ -165,25 +141,25 @@ Or add to `.mcp.json` in your repository root (or `~/.claude.json`):
   "mcpServers": {
     "omnicomment": {
       "command": "node",
-      "args": ["/abs/path/to/Markco/bin/omnicomment-mcp"]
+      "args": ["~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment-mcp"]
     }
   }
 }
 ```
 
-#### 4. Claude Desktop & Cursor
+#### 2. Claude Desktop & Cursor
 Add the same `mcpServers` entry to:
 - **Cursor**: `~/.cursor/mcp.json` or `.cursor/mcp.json`
 - **Claude Desktop**: `~/.config/Claude/claude_desktop_config.json` (Linux) or `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS)
 
-#### 5. VS Code (`.vscode/mcp.json`)
+#### 3. VS Code (`.vscode/mcp.json`)
 ```json
 {
   "servers": {
     "omnicomment": {
       "type": "stdio",
       "command": "node",
-      "args": ["/abs/path/to/Markco/bin/omnicomment-mcp"]
+      "args": ["~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment-mcp"]
     }
   }
 }
@@ -192,7 +168,7 @@ Add the same `mcpServers` entry to:
 #### Verifying the MCP Server from the Terminal
 You can smoke-test the stdio server directly from a shell:
 ```bash
-printf '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}\n' | node ./bin/omnicomment-mcp
+printf '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}\n' | node ~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment-mcp
 ```
 
 ### Exposed MCP Tools (7 Tools)
@@ -415,7 +391,7 @@ await vscode.commands.executeCommand('omnicomment.agent.deleteComment', {
 
 ## Surface 4: Agent Skill (`skills/omnicomment/SKILL.md`)
 
-OmniComment ships a ready-to-use Agent Skill in [`skills/omnicomment/SKILL.md`](../skills/omnicomment/SKILL.md) (installed at `~/.gemini/jetski/skills/omnicomment/SKILL.md`) that teaches autonomous coding agents:
+OmniComment ships a ready-to-use Agent Skill in [`SKILL.md`](../SKILL.md) and [`skills/omnicomment/SKILL.md`](../skills/omnicomment/SKILL.md) (installed at `~/.vscode/extensions/benquike.omnicomment-0.3.5/SKILL.md` and `~/.vscode-server/extensions/benquike.omnicomment-0.3.5/SKILL.md`) that teaches autonomous coding agents:
 
 - How to discover commented files in any workspace (`omnicomment list --workspace <dir>`).
 - How to inspect comments and verify whether a file has drifted since a comment was written (`omnicomment version <file>`).

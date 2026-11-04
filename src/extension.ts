@@ -48,6 +48,44 @@ let lastActiveMarkdownUri: vscode.Uri | undefined;
 let pendingInlineStateResolver: ((state: any) => void) | undefined;
 let isTestMode = false;
 
+// Invariant: Finds all installed instances of a peer extension across both local VS Code and Remote-SSH vscode-server.
+// Why: When a machine hosts both ~/.vscode/extensions and ~/.vscode-server/extensions, syncing into every installed
+//      copy ensures Custom Editors (vscode-office, vscode-pdf) have the latest bridge regardless of which host activates first.
+// Example: findPeerExtensionPaths(extPath, 'cweijan.vscode-office', 'cweijan.vscode-office-') => ['~/.vscode-server/extensions/...', '~/.vscode/extensions/...'].
+function findPeerExtensionPaths(
+  extPath: string,
+  extensionId: string,
+  folderPrefix: string
+): string[] {
+  const found = new Set<string>();
+  const activeExtPath = vscode.extensions.getExtension(extensionId)?.extensionPath;
+  if (activeExtPath && fs.existsSync(activeExtPath)) {
+    found.add(path.resolve(activeExtPath));
+  }
+  const candidateRoots = [
+    path.dirname(extPath),
+    path.join(os.homedir(), '.vscode-server', 'extensions'),
+    path.join(os.homedir(), '.vscode', 'extensions')
+  ];
+  for (const extensionsDir of candidateRoots) {
+    if (!fs.existsSync(extensionsDir)) {
+      continue;
+    }
+    const match = fs
+      .readdirSync(extensionsDir)
+      .filter(e => e.startsWith(folderPrefix))
+      .sort()
+      .pop();
+    if (match) {
+      const candidate = path.join(extensionsDir, match);
+      if (fs.existsSync(candidate)) {
+        found.add(path.resolve(candidate));
+      }
+    }
+  }
+  return Array.from(found);
+}
+
 /**
  * Automatically ensures any installed `cweijan.vscode-office` ("Markdown Editor") extension
  * has the latest inlined comment widget assets (`omniAnnotations.js`, `index.js`, `util.js`,
@@ -55,26 +93,21 @@ let isTestMode = false;
  */
 function syncMarkdownEditorIntegration(extPath: string): void {
   try {
-    let officeExtPath: string | undefined =
-      vscode.extensions.getExtension('cweijan.vscode-office')?.extensionPath;
+    const officeExtPaths = findPeerExtensionPaths(
+      extPath,
+      'cweijan.vscode-office',
+      'cweijan.vscode-office-'
+    );
 
-    if (!officeExtPath || !fs.existsSync(officeExtPath)) {
-      const extensionsDir = path.join(os.homedir(), '.vscode', 'extensions');
-      if (fs.existsSync(extensionsDir)) {
-        const match = fs
-          .readdirSync(extensionsDir)
-          .filter(e => e.startsWith('cweijan.vscode-office-'))
-          .sort()
-          .pop();
-        if (match) {
-          officeExtPath = path.join(extensionsDir, match);
-        }
-      }
+    for (const officeExtPath of officeExtPaths) {
+      syncSingleMarkdownEditorInstallation(extPath, officeExtPath);
     }
+  } catch (err) {
+    console.warn('OmniComment: Could not auto-sync Markdown Editor assets:', err);
+  }
+}
 
-    if (!officeExtPath || !fs.existsSync(officeExtPath)) {
-      return;
-    }
+function syncSingleMarkdownEditorInstallation(extPath: string, officeExtPath: string): void {
 
     const srcDir = path.join(extPath, 'media', 'markdown-editor');
     const dstDir = path.join(officeExtPath, 'resource', 'markdown');
@@ -146,9 +179,6 @@ function syncMarkdownEditorIntegration(extPath: string): void {
     }
     // Runs after the Markdown host patch: the PDF relay is registered next to its commands.
     syncPdfViewerIntegration(extPath, officeExtPath);
-  } catch (err) {
-    console.warn('OmniComment: Could not auto-sync Markdown Editor assets:', err);
-  }
 }
 
 // Invariant: Syncs OmniComment PDF assets and host bridge into mathematic.vscode-pdf independent of vscode-office.
@@ -156,21 +186,12 @@ function syncMarkdownEditorIntegration(extPath: string): void {
 // Example: ~/.vscode/extensions/mathematic.vscode-pdf-0.2.6 receives omniPdfAnnotations.{js,css} and vscodePdf.omniEmit.
 function syncStandalonePdfViewerIntegration(extPath: string): void {
   try {
-    let vscodePdfPath = vscode.extensions.getExtension('mathematic.vscode-pdf')?.extensionPath;
-    if (!vscodePdfPath || !fs.existsSync(vscodePdfPath)) {
-      const extensionsDir = path.join(os.homedir(), '.vscode', 'extensions');
-      if (fs.existsSync(extensionsDir)) {
-        const match = fs
-          .readdirSync(extensionsDir)
-          .filter(e => e.startsWith('mathematic.vscode-pdf-'))
-          .sort()
-          .pop();
-        if (match) {
-          vscodePdfPath = path.join(extensionsDir, match);
-        }
-      }
-    }
-    if (vscodePdfPath && fs.existsSync(vscodePdfPath)) {
+    const vscodePdfPaths = findPeerExtensionPaths(
+      extPath,
+      'mathematic.vscode-pdf',
+      'mathematic.vscode-pdf-'
+    );
+    for (const vscodePdfPath of vscodePdfPaths) {
       syncVscodePdfIntegration(extPath, vscodePdfPath);
     }
   } catch (err) {
@@ -479,7 +500,13 @@ export function activate(context: vscode.ExtensionContext) {
   const commentStore = openCommentStore(storageDir);
   context.subscriptions.push({ dispose: () => commentStore.close() });
   commentService = new CommentService(commentStore, getCommentStorageMode);
+  // Invariant: Do not overwrite the user's real ~/.config/omnicomment/workspaces.json during e2e tests.
+  // Why: Mocha e2e tests use ephemeral /tmp/omnicomment-e2e-* storage that would pollute the global registry.
+  // Example: isTestMode && !process.env.OMNICOMMENT_REGISTRY_PATH => skip registerWorkspaceStorage.
   const syncWorkspaceRegistry = () => {
+    if (isTestMode && !process.env.OMNICOMMENT_REGISTRY_PATH) {
+      return;
+    }
     const folders = (vscode.workspace.workspaceFolders ?? []).map(f => f.uri.fsPath);
     registerWorkspaceStorage(folders, storageDir, noWorkspaceStorageDir);
   };
@@ -629,7 +656,7 @@ export function activate(context: vscode.ExtensionContext) {
     async () => {
       const ctx = await getActiveMarkdownContext();
       if (!ctx) {
-        vscode.window.showErrorMessage('Please open a Markdown, text, or SKILL file to add comments');
+        vscode.window.showErrorMessage('Please open a document to add comments');
         return;
       }
 
@@ -656,7 +683,7 @@ export function activate(context: vscode.ExtensionContext) {
     async (content: string, anchorText?: string) => {
       const ctx = await getActiveMarkdownContext();
       if (!ctx) {
-        vscode.window.showErrorMessage('Please open a Markdown, text, or SKILL file to add comments');
+        vscode.window.showErrorMessage('Please open a document to add comments');
         return;
       }
 
@@ -703,7 +730,7 @@ export function activate(context: vscode.ExtensionContext) {
     async (commentId: string) => {
       const ctx = await getActiveMarkdownContext();
       if (!ctx) {
-        vscode.window.showErrorMessage('Please open a Markdown, text, or SKILL file');
+        vscode.window.showErrorMessage('Please open a document to re-anchor comments');
         return;
       }
 

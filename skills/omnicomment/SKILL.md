@@ -2,82 +2,53 @@
 name: omnicomment
 description: >-
   Read, post, reply to, resolve, and delete OmniComment inline comments and PDF
-  annotations across all file types (.py, .ts, .cc, .go, .rs, .md, .txt, .ipynb,
-  .pdf) from AI agents via the MCP server (omnicomment-mcp) or CLI (omnicomment).
-  Automatically discovers the workspace SQLite database (omnicomment.db), tracks
-  SHA-256/Git file versions, and live-syncs with open VS Code editors and PDF viewers.
+  annotations across all file types (.py, .ts, .cc, .go, .rs, .toml, .cfg, .md,
+  .txt, .ipynb, .pdf) from AI agents via the MCP server (omnicomment-mcp) or CLI
+  (omnicomment). Automatically discovers the workspace SQLite database
+  (omnicomment.db), tracks SHA-256/Git file versions, and live-syncs with open
+  VS Code editors and PDF viewers.
 ---
 
 # OmniComment Agent Skill (`omnicomment`)
 
 Use this skill whenever the user asks you to:
-- Read, address, reply to, or resolve inline comments left by a human reviewer in VS Code (on source code, Markdown, plain text, notebooks, Git diffs, or PDFs).
+- Read, address, reply to, or resolve inline comments left by a human reviewer in VS Code (on source code, configuration files, Markdown, plain text, notebooks, Git diffs, or PDFs).
 - Perform an AI code, documentation, or PDF paper review and post inline comment threads directly into the user's editor.
 - Check whether a commented file has been modified since the comments were written (`storedVersion` vs. `currentVersion` SHA-256 / Git commit / Git blob).
 - Clean up or delete resolved/obsolete comment threads or specific replies.
 
 ---
 
-## 1. Installing This Skill & Configuring MCP
+## 1. Where `omnicomment-mcp` and `omnicomment` Are Installed
+
+After installing the OmniComment VS Code extension (`benquike.omnicomment`), the MCP server (`omnicomment-mcp`) and CLI (`omnicomment`) are located inside the installed extension folder:
+
+- **Local VS Code (Desktop)**:
+  - MCP Server: `~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment-mcp`
+  - CLI Binary: `~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment`
+- **VS Code Remote-SSH (`vscode-server`)**:
+  - MCP Server: `~/.vscode-server/extensions/benquike.omnicomment-0.3.5/bin/omnicomment-mcp`
+  - CLI Binary: `~/.vscode-server/extensions/benquike.omnicomment-0.3.5/bin/omnicomment`
 
 ### 1.1 Install the Skill (`SKILL.md`)
 
-Copy or symlink `SKILL.md` into your agent's skills directory:
+Copy or symlink `SKILL.md` from the installed extension directory into your agent's skills directory:
 
 ```bash
-# Jetski / Antigravity:
-mkdir -p ~/.gemini/jetski/skills/omnicomment
-cp /usr/local/google/home/phui/src/tools/editor/Markco/SKILL.md ~/.gemini/jetski/skills/omnicomment/SKILL.md
-
-# Global Gemini Config:
-mkdir -p ~/.gemini/config/skills/omnicomment
-cp /usr/local/google/home/phui/src/tools/editor/Markco/SKILL.md ~/.gemini/config/skills/omnicomment/SKILL.md
-
 # Claude Code (User or Project scope):
 mkdir -p ~/.claude/skills/omnicomment
-cp /usr/local/google/home/phui/src/tools/editor/Markco/SKILL.md ~/.claude/skills/omnicomment/SKILL.md
+cp ~/.vscode/extensions/benquike.omnicomment-0.3.5/SKILL.md ~/.claude/skills/omnicomment/SKILL.md
+
+# Or on a Remote-SSH host (~/.vscode-server):
+cp ~/.vscode-server/extensions/benquike.omnicomment-0.3.5/SKILL.md ~/.claude/skills/omnicomment/SKILL.md
 ```
 
-### 1.2 Configure the OmniComment MCP Server (`bin/omnicomment-mcp`)
+### 1.2 Configure the OmniComment MCP Server (`omnicomment-mcp`)
 
-OmniComment includes a zero-dependency stdio JSON-RPC 2.0 MCP server at:
-- **Repository path**: `/usr/local/google/home/phui/src/tools/editor/Markco/bin/omnicomment-mcp`
-- **Installed VS Code extension path**: `~/.vscode/extensions/benquike.omnicomment-0.3.4/bin/omnicomment-mcp`
-
-#### A. Jetski / Antigravity (`~/.gemini/config/mcp_config.json`)
-Add `omnicomment` to `~/.gemini/config/mcp_config.json`:
-```json
-{
-  "mcpServers": {
-    "omnicomment": {
-      "command": "node",
-      "args": [
-        "/usr/local/google/home/phui/src/tools/editor/Markco/bin/omnicomment-mcp"
-      ]
-    }
-  }
-}
-```
-
-#### B. Gemini CLI (`~/.gemini/settings.json`)
-Add `omnicomment` under `mcpServers` in `~/.gemini/settings.json` (or `.gemini/settings.json` in your project root):
-```json
-{
-  "mcpServers": {
-    "omnicomment": {
-      "command": "node",
-      "args": [
-        "/usr/local/google/home/phui/src/tools/editor/Markco/bin/omnicomment-mcp"
-      ]
-    }
-  }
-}
-```
-
-#### C. Claude Code (`claude mcp add` or `.mcp.json`)
-Run from the terminal:
+#### A. Claude Code (`claude mcp add` or `.mcp.json`)
+Run from the terminal (use `~/.vscode-server/extensions/...` when running on a Remote-SSH host):
 ```bash
-claude mcp add --scope user omnicomment -- node /usr/local/google/home/phui/src/tools/editor/Markco/bin/omnicomment-mcp
+claude mcp add --scope user omnicomment -- node ~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment-mcp
 ```
 Or add to `.mcp.json` in your repository root (or `~/.claude.json`):
 ```json
@@ -86,29 +57,43 @@ Or add to `.mcp.json` in your repository root (or `~/.claude.json`):
     "omnicomment": {
       "command": "node",
       "args": [
-        "/usr/local/google/home/phui/src/tools/editor/Markco/bin/omnicomment-mcp"
+        "~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment-mcp"
       ]
     }
   }
 }
 ```
 
-#### D. Cursor (`~/.cursor/mcp.json` or `.cursor/mcp.json`)
+#### B. Claude Desktop (`claude_desktop_config.json`)
+Add to `~/.config/Claude/claude_desktop_config.json` (Linux) or `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS):
 ```json
 {
   "mcpServers": {
     "omnicomment": {
       "command": "node",
       "args": [
-        "/usr/local/google/home/phui/src/tools/editor/Markco/bin/omnicomment-mcp"
+        "~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment-mcp"
       ]
     }
   }
 }
 ```
 
-#### E. VS Code (`settings.json` or `.vscode/mcp.json`)
-In `.vscode/mcp.json`:
+#### C. Cursor (`~/.cursor/mcp.json` or `.cursor/mcp.json`)
+```json
+{
+  "mcpServers": {
+    "omnicomment": {
+      "command": "node",
+      "args": [
+        "~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment-mcp"
+      ]
+    }
+  }
+}
+```
+
+#### D. VS Code (`.vscode/mcp.json`)
 ```json
 {
   "servers": {
@@ -116,7 +101,7 @@ In `.vscode/mcp.json`:
       "type": "stdio",
       "command": "node",
       "args": [
-        "/usr/local/google/home/phui/src/tools/editor/Markco/bin/omnicomment-mcp"
+        "~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment-mcp"
       ]
     }
   }
@@ -134,7 +119,7 @@ Find all files that currently have comments stored in the workspace's `omnicomme
 - **Via MCP**: Call `omnicomment_list_files` with `{ "workspace": "/abs/path/to/workspace" }`.
 - **Via CLI**:
   ```bash
-  /usr/local/google/home/phui/src/tools/editor/Markco/bin/omnicomment list --workspace /abs/path/to/workspace
+  ~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment list --workspace /abs/path/to/workspace
   ```
 
 ### Step 2: Read Open Comments & Check File Version Drift
@@ -143,10 +128,10 @@ Fetch all unresolved comments and check `isFileModifiedSinceLastSave`:
 - **Via CLI**:
   ```bash
   # Structured JSON (includes storedVersion, currentVersion, isFileModifiedSinceLastSave, comments):
-  /usr/local/google/home/phui/src/tools/editor/Markco/bin/omnicomment get /abs/path/to/file --unresolved
+  ~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment get /abs/path/to/file --unresolved
 
   # Or compact Markdown formatted for LLM context:
-  /usr/local/google/home/phui/src/tools/editor/Markco/bin/omnicomment get /abs/path/to/file --unresolved --format llm
+  ~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment get /abs/path/to/file --unresolved --format llm
   ```
 
 ### Step 3: Act on Comments (Edit Code, Reply, or Post New Findings)
@@ -176,35 +161,39 @@ Fetch all unresolved comments and check `isFileModifiedSinceLastSave`:
 
 ---
 
-## 4. CLI Reference (`bin/omnicomment`)
+## 4. CLI Reference (`omnicomment`)
 
-Binary path: `/usr/local/google/home/phui/src/tools/editor/Markco/bin/omnicomment`
+Installed binary path:
+- Local VS Code: `~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment`
+- Remote-SSH VS Code Server: `~/.vscode-server/extensions/benquike.omnicomment-0.3.5/bin/omnicomment`
 
 ```bash
+OMNICOMMENT=~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment
+
 # 1. List all commented files in a workspace:
-omnicomment list --workspace /path/to/repo
+$OMNICOMMENT list --workspace /path/to/repo
 
 # 2. Get comments for a file (JSON, LLM Markdown, or ANSI TUI):
-omnicomment get /path/to/repo/src/main.py
-omnicomment get /path/to/repo/src/main.py --unresolved --format llm
-omnicomment get /path/to/repo/src/main.py --format tui
+$OMNICOMMENT get /path/to/repo/src/main.py
+$OMNICOMMENT get /path/to/repo/src/main.py --unresolved --format llm
+$OMNICOMMENT get /path/to/repo/src/main.py --format tui
 
 # 3. Check file version fingerprint & drift status:
-omnicomment version /path/to/repo/paper.pdf
+$OMNICOMMENT version /path/to/repo/paper.pdf
 
 # 4. Post a comment on any code/text/Markdown file:
-omnicomment post /path/to/repo/src/main.py \
+$OMNICOMMENT post /path/to/repo/src/main.py \
   --anchor "def compute_loss(" \
   --content "Guard against empty batch tensor before reduction." \
   --author "agent"
 
-omnicomment post /path/to/repo/src/main.py \
+$OMNICOMMENT post /path/to/repo/src/main.py \
   --line 42 \
   --content "Check for negative index on line 42." \
   --author "agent"
 
 # 5. Post a comment on a PDF file (1-based page + optional normalized x,y,w,h rect):
-omnicomment post /path/to/repo/paper.pdf \
+$OMNICOMMENT post /path/to/repo/paper.pdf \
   --page 2 \
   --rect "0.12,0.25,0.75,0.04" \
   --anchor "Theorem 2.1" \
@@ -212,20 +201,20 @@ omnicomment post /path/to/repo/paper.pdf \
   --author "agent"
 
 # 6. Reply to a comment thread (or a specific mid-thread reply via --in-reply-to):
-omnicomment reply /path/to/repo/src/main.py \
+$OMNICOMMENT reply /path/to/repo/src/main.py \
   --id "<comment-id>" \
   --in-reply-to "<target-reply-or-comment-id>" \
   --content "Fixed in commit 9c4e12." \
   --author "agent"
 
 # 7. Resolve or reopen a comment thread:
-omnicomment resolve /path/to/repo/src/main.py --id "<comment-id>"
-omnicomment resolve /path/to/repo/src/main.py --id "<comment-id>" --reopen
+$OMNICOMMENT resolve /path/to/repo/src/main.py --id "<comment-id>"
+$OMNICOMMENT resolve /path/to/repo/src/main.py --id "<comment-id>" --reopen
 
 # 8. Delete an entire comment thread or a single reply:
-omnicomment delete /path/to/repo/src/main.py --id "<comment-id>" --reply-id "<reply-id>"
-omnicomment delete /path/to/repo/src/main.py --id "<comment-id>"
+$OMNICOMMENT delete /path/to/repo/src/main.py --id "<comment-id>" --reply-id "<reply-id>"
+$OMNICOMMENT delete /path/to/repo/src/main.py --id "<comment-id>"
 
 # 9. Print the resolved SQLite database path (omnicomment.db) for a file or workspace:
-omnicomment db-path /path/to/repo/src/main.py
+$OMNICOMMENT db-path /path/to/repo/src/main.py
 ```

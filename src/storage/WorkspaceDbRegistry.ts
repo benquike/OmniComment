@@ -134,11 +134,24 @@ function findLongestPrefixMatch(
   return bestMatch?.storageDir;
 }
 
+function isEphemeralTestStorageDir(dir: string | undefined): boolean {
+  if (!dir || Boolean(process.env.OMNICOMMENT_REGISTRY_PATH)) {
+    return false;
+  }
+  return dir.includes('omnicomment-e2e-');
+}
+
 function getVscodeUserDirs(): string[] {
   const home = os.homedir();
   const dirs: string[] = [];
   if (process.env.VSCODE_USER_DATA_DIR) {
     dirs.push(process.env.VSCODE_USER_DATA_DIR);
+  }
+  // Invariant: Include Remote-SSH server User directories ahead of local desktop directories.
+  // Why: On remote Linux hosts, VS Code Remote-SSH stores workspaceStorage under ~/.vscode-server/data/User.
+  // Example: ~/.vscode-server/data/User/workspaceStorage/<hash>/benquike.omnicomment/omnicomment.db.
+  for (const serverDir of ['.vscode-server', '.vscode-server-insiders', '.cursor-server', '.vscodium-server']) {
+    dirs.push(path.join(home, serverDir, 'data', 'User'));
   }
   const configRoot = process.env.XDG_CONFIG_HOME || path.join(home, '.config');
   for (const product of ['Code', 'Code - Insiders', 'Cursor', 'VSCodium']) {
@@ -165,14 +178,40 @@ function readWorkspaceFolderFromJson(workspaceJsonPath: string): string | undefi
   return undefined;
 }
 
-// Invariant: Scans VS Code's workspaceStorage/*/workspace.json directories for workspace matches.
-// Why: Allows CLI and MCP agents to locate a workspace's omnicomment.db even before workspaces.json exists.
-// Example: scanVscodeWorkspaceStorage('/w/repo/a.md') => '/home/u/.config/Code/User/workspaceStorage/hash/benquike.omnicomment'.
+// Invariant: Infers candidate workspace folders from existing file_comments keys inside omnicomment.db.
+// Why: VS Code Remote-SSH workspaceStorage/<hash> directories may omit workspace.json when opened on a remote host.
+// Example: file_key 'file:///home/u/repo/a.rs' yields parent folder '/home/u/repo' for prefix matching.
+function readCandidateFoldersFromExistingStore(storageDir: string): string[] {
+  const dbPath = path.join(storageDir, 'omnicomment.db');
+  if (!fs.existsSync(dbPath)) {
+    return [];
+  }
+  try {
+    const store = openCommentStore(storageDir);
+    const records = store.listRecords();
+    store.close();
+    const folders = new Set<string>();
+    for (const rec of records) {
+      if (rec.fileKey.startsWith('file://')) {
+        const fsPath = toCanonicalFsPath(rec.fileKey);
+        folders.add(path.dirname(fsPath));
+      }
+    }
+    return Array.from(folders);
+  } catch {
+    return [];
+  }
+}
+
+// Invariant: Scans VS Code's workspaceStorage/* directories for workspace matches via workspace.json or existing DB keys.
+// Why: Allows CLI and MCP agents to locate a workspace's omnicomment.db across both local and Remote-SSH VS Code sessions.
+// Example: scanVscodeWorkspaceStorage('/w/repo/a.rs') => '/home/u/.vscode-server/data/User/workspaceStorage/hash/benquike.omnicomment'.
 export function scanVscodeWorkspaceStorage(
   targetFsPath: string,
   userDirs: readonly string[] = getVscodeUserDirs()
 ): string | undefined {
   const candidates: Array<{ folder: string; storageDir: string }> = [];
+  const activeLockStores: Array<{ storageDir: string; mtimeMs: number }> = [];
   for (const userDir of userDirs) {
     const wsRoot = path.join(userDir, 'workspaceStorage');
     if (!fs.existsSync(wsRoot)) {
@@ -180,16 +219,35 @@ export function scanVscodeWorkspaceStorage(
     }
     for (const entry of fs.readdirSync(wsRoot)) {
       const wsDir = path.join(wsRoot, entry);
+      const storageDir = path.join(wsDir, EXTENSION_STORAGE_FOLDER);
       const folder = readWorkspaceFolderFromJson(path.join(wsDir, 'workspace.json'));
       if (folder) {
-        candidates.push({
-          folder,
-          storageDir: path.join(wsDir, EXTENSION_STORAGE_FOLDER)
-        });
+        candidates.push({ folder, storageDir });
+        continue;
+      }
+      for (const inferredFolder of readCandidateFoldersFromExistingStore(storageDir)) {
+        candidates.push({ folder: inferredFolder, storageDir });
+      }
+      const dbPath = path.join(storageDir, 'omnicomment.db');
+      const lockPath = path.join(wsDir, 'vscode.lock');
+      if (fs.existsSync(dbPath) && fs.existsSync(lockPath)) {
+        try {
+          activeLockStores.push({ storageDir, mtimeMs: fs.statSync(dbPath).mtimeMs });
+        } catch {
+          // Ignore stat failures
+        }
       }
     }
   }
-  return findLongestPrefixMatch(targetFsPath, candidates);
+  const matched = findLongestPrefixMatch(targetFsPath, candidates);
+  if (matched) {
+    return matched;
+  }
+  if (activeLockStores.length > 0) {
+    activeLockStores.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    return activeLockStores[0].storageDir;
+  }
+  return undefined;
 }
 
 function normalizeExplicitDbOption(explicitDbOrDir: string): string {
@@ -213,10 +271,12 @@ export function resolveStorageDirForTarget(
   }
   const registry = readWorkspaceRegistry(options?.registryPath);
   const targetFsPath = toCanonicalFsPath(targetPathOrUri || process.cwd());
-  const registryCandidates = Object.values(registry.workspaces).map(entry => ({
-    folder: entry.workspaceFolder,
-    storageDir: entry.storageDir
-  }));
+  const registryCandidates = Object.values(registry.workspaces)
+    .filter(entry => !isEphemeralTestStorageDir(entry.storageDir))
+    .map(entry => ({
+      folder: entry.workspaceFolder,
+      storageDir: entry.storageDir
+    }));
   const fromRegistry = findLongestPrefixMatch(targetFsPath, registryCandidates);
   if (fromRegistry) {
     return fromRegistry;
@@ -225,7 +285,7 @@ export function resolveStorageDirForTarget(
   if (fromVscodeScan) {
     return fromVscodeScan;
   }
-  if (registry.globalStorageDir) {
+  if (registry.globalStorageDir && !isEphemeralTestStorageDir(registry.globalStorageDir)) {
     return registry.globalStorageDir;
   }
   const userDirs = options?.userDirs ?? getVscodeUserDirs();

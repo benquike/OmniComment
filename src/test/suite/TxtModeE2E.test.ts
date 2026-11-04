@@ -1186,4 +1186,96 @@ suite('Plain Text (.txt) Mode End-to-End Test Suite', () => {
       'Guard against empty samples list (ZeroDivisionError)'
     );
   });
+
+  // Topology: .rs (Rust), .cfg (config), and .toml (TOML) files in TextEditor -> selection CodeLens + addComment + inline threads
+  // Expected: .rs, .cfg, and .toml files support full commenting, CodeLens, inline threads, and clean SQLite persistence.
+  test('Txt 23: Universal commenting on .rs (Rust), .cfg (configuration), and .toml (TOML) files', async () => {
+    const rsPath = path.join(tempDir, 'lib.rs');
+    fs.writeFileSync(
+      rsPath,
+      'pub fn parse_header(buf: &[u8]) -> Option<usize> {\n    buf.first().map(|&b| b as usize)\n}\n',
+      'utf-8'
+    );
+    const cfgPath = path.join(tempDir, 'server.cfg');
+    fs.writeFileSync(
+      cfgPath,
+      '[network]\nmax_connections = 1024\ntimeout_ms = 5000\n',
+      'utf-8'
+    );
+    const tomlPath = path.join(tempDir, 'Cargo.toml');
+    fs.writeFileSync(
+      tomlPath,
+      '[package]\nname = "omnicomment-rs"\nversion = "0.3.5"\nedition = "2021"\n',
+      'utf-8'
+    );
+
+    const lensProvider = getSelectionCodeLensProviderForTesting();
+    const service = getCommentServiceForTesting();
+
+    // 1. Test .rs file
+    const rsUri = vscode.Uri.file(rsPath);
+    const rsDoc = await vscode.workspace.openTextDocument(rsUri);
+    const rsEditor = await vscode.window.showTextDocument(rsDoc);
+    rsEditor.selection = new vscode.Selection(new vscode.Position(1, 4), new vscode.Position(1, 36));
+    lensProvider.setTargetForTesting(rsEditor);
+    assert.strictEqual(lensProvider.provideCodeLenses(rsDoc).length, 1, 'CodeLens works on .rs file');
+
+    await vscode.commands.executeCommand('omnicomment.addComment', {
+      uri: rsUri,
+      content: 'Validate header magic byte before casting'
+    });
+    assert.strictEqual(rsDoc.isDirty, false, 'lib.rs stays clean');
+    const rsComments = service.getComments(rsDoc);
+    assert.strictEqual(rsComments.length, 1);
+    assert.strictEqual(rsComments[0].anchor.text, 'buf.first().map(|&b| b as usize)');
+    assert.strictEqual(
+      getInlineCommentControllerForTesting().getThreadCount(rsUri),
+      1,
+      'Inline comment thread created for .rs file'
+    );
+
+    // 2. Test .cfg file
+    const cfgUri = vscode.Uri.file(cfgPath);
+    const cfgDoc = await vscode.workspace.openTextDocument(cfgUri);
+    const cfgEditor = await vscode.window.showTextDocument(cfgDoc);
+    cfgEditor.selection = new vscode.Selection(new vscode.Position(1, 0), new vscode.Position(1, 22));
+    lensProvider.setTargetForTesting(cfgEditor);
+    assert.strictEqual(lensProvider.provideCodeLenses(cfgDoc).length, 1, 'CodeLens works on .cfg file');
+
+    await vscode.commands.executeCommand('omnicomment.addComment', {
+      uri: cfgUri,
+      content: 'Raise max_connections to 4096 for production'
+    });
+    assert.strictEqual(cfgDoc.isDirty, false, 'server.cfg stays clean');
+    const cfgComments = service.getComments(cfgDoc);
+    assert.strictEqual(cfgComments.length, 1);
+    assert.strictEqual(cfgComments[0].anchor.text, 'max_connections = 1024');
+    assert.strictEqual(
+      getInlineCommentControllerForTesting().getThreadCount(cfgUri),
+      1,
+      'Inline comment thread created for .cfg file'
+    );
+
+    // 3. Test .toml file
+    const tomlUri = vscode.Uri.file(tomlPath);
+    const tomlDoc = await vscode.workspace.openTextDocument(tomlUri);
+    const tomlEditor = await vscode.window.showTextDocument(tomlDoc);
+    tomlEditor.selection = new vscode.Selection(new vscode.Position(1, 0), new vscode.Position(1, 23));
+    lensProvider.setTargetForTesting(tomlEditor);
+    assert.strictEqual(lensProvider.provideCodeLenses(tomlDoc).length, 1, 'CodeLens works on .toml file');
+
+    await vscode.commands.executeCommand('omnicomment.addComment', {
+      uri: tomlUri,
+      content: 'Verify crate name before publishing'
+    });
+    assert.strictEqual(tomlDoc.isDirty, false, 'Cargo.toml stays clean');
+    const tomlComments = service.getComments(tomlDoc);
+    assert.strictEqual(tomlComments.length, 1);
+    assert.strictEqual(tomlComments[0].anchor.text, 'name = "omnicomment-rs"');
+    assert.strictEqual(
+      getInlineCommentControllerForTesting().getThreadCount(tomlUri),
+      1,
+      'Inline comment thread created for .toml file'
+    );
+  });
 });

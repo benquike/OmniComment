@@ -11,7 +11,7 @@ Universal commenting, inline highlight, and thread annotation system for editors
 - **First-Class AI Agent Accessibility (4 Surfaces)**:
   - **VS Code Extension Host Commands**: `omnicomment.agent.*` (`listFiles`, `getComments`, `getFileVersion`, `postComment`, `replyComment`, `resolveComment`, `deleteComment`).
   - **Standalone CLI (`bin/omnicomment`)**: Zero-dependency CLI with automatic workspace SQLite discovery (`~/.config/omnicomment/workspaces.json`) and live VS Code UI sync (`omnicomment.sync.json`).
-  - **MCP Server (`bin/omnicomment-mcp`)**: Stdio JSON-RPC 2.0 server exposing 7 `omnicomment_*` tools for Claude Code, Cursor, Gemini CLI, and Jetski.
+  - **MCP Server (`bin/omnicomment-mcp`)**: Stdio JSON-RPC 2.0 server exposing 7 `omnicomment_*` tools for Claude Code, Claude Desktop, Cursor, and VS Code.
   - **Agent Skill ([`skills/omnicomment/SKILL.md`](skills/omnicomment/SKILL.md))**: Ready-to-load workflow instructions for autonomous coding agents.
 - **Ready-to-Use Preset Configurations**:
   - One-click configuration switching between `documentation-site`, `git-file-review`, `browser-annotator`, `team-collaboration`, and `ai-agent-reviewer`.
@@ -175,75 +175,67 @@ const result = await vscode.commands.executeCommand('omnicomment.agent.deleteCom
 
 ### 6. External Agent CLI (`bin/omnicomment`) & Live VS Code Sync
 
-External AI agents (Jetski / Gemini CLI, Claude Code, Cursor, Codex, CI scripts) running **outside** the VS Code process can read, post, reply to, resolve, and delete comments on any text, Markdown, or PDF file using `bin/omnicomment`:
+External AI agents (Claude Code, Cursor, Codex, CI scripts) running **outside** the VS Code process can read, post, reply to, resolve, and delete comments on any text, Markdown, or PDF file using the installed `omnicomment` CLI (`~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment` or `~/.vscode-server/extensions/benquike.omnicomment-0.3.5/bin/omnicomment`):
 
-- **Automatic Workspace DB Discovery**: OmniComment maintains `~/.config/omnicomment/workspaces.json` (and scans `~/.config/Code/User/workspaceStorage/*/workspace.json` as fallback) so you only pass the file path—no need to look up VS Code's workspace hash.
+- **Automatic Workspace DB Discovery**: OmniComment maintains `~/.config/omnicomment/workspaces.json` (and scans `~/.vscode-server/data/User/workspaceStorage` and `~/.config/Code/User/workspaceStorage` as fallback) so you only pass the file path—no need to look up VS Code's workspace hash.
 - **Live VS Code UI Sync**: Every external mutation writes `omnicomment.sync.json` alongside `omnicomment.db`. An active `fs.watch` listener inside the VS Code extension immediately reloads the SQLite store and refreshes open text editors, Markdown editors, PDF viewers, and the sidebar in real time.
 
 ```bash
+OMNICOMMENT=~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment
+
 # List all files with stored comments in a workspace:
-./bin/omnicomment list --workspace /path/to/repo
+$OMNICOMMENT list --workspace /path/to/repo
 
 # Read comments for a file (JSON, LLM prompt block, or ANSI TUI):
-./bin/omnicomment get /path/to/repo/notes.md
-./bin/omnicomment get /path/to/repo/notes.md --unresolved --format llm
-./bin/omnicomment version /path/to/repo/paper.pdf
+$OMNICOMMENT get /path/to/repo/notes.md
+$OMNICOMMENT get /path/to/repo/notes.md --unresolved --format llm
+$OMNICOMMENT version /path/to/repo/paper.pdf
 
 # Post a comment on a text/Markdown file (by anchor text or 1-based line):
-./bin/omnicomment post /path/to/repo/notes.md \
+$OMNICOMMENT post /path/to/repo/notes.md \
   --anchor "important invariant" \
   --content "Please document why this invariant holds." \
   --author "agent"
 
 # Post a comment on a PDF file (by 1-based page and optional x,y,w,h rect):
-./bin/omnicomment post /path/to/repo/paper.pdf \
+$OMNICOMMENT post /path/to/repo/paper.pdf \
   --page 2 \
   --rect "0.12,0.25,0.75,0.04" \
   --anchor "Theorem 2.1" \
   --content "Double-check the constant factor."
 
 # Reply to a thread (or a specific mid-thread comment/reply via --in-reply-to):
-./bin/omnicomment reply /path/to/repo/notes.md \
+$OMNICOMMENT reply /path/to/repo/notes.md \
   --id "<comment-id>" \
   --in-reply-to "<reply-or-comment-id>" \
   --content "Addressed in the latest commit."
 
 # Resolve or reopen a comment thread:
-./bin/omnicomment resolve /path/to/repo/notes.md --id "<comment-id>"
-./bin/omnicomment resolve /path/to/repo/notes.md --id "<comment-id>" --reopen
+$OMNICOMMENT resolve /path/to/repo/notes.md --id "<comment-id>"
+$OMNICOMMENT resolve /path/to/repo/notes.md --id "<comment-id>" --reopen
 
 # Delete a whole comment thread or a single reply:
-./bin/omnicomment delete /path/to/repo/notes.md --id "<comment-id>" --reply-id "<reply-id>"
-./bin/omnicomment delete /path/to/repo/notes.md --id "<comment-id>"
+$OMNICOMMENT delete /path/to/repo/notes.md --id "<comment-id>" --reply-id "<reply-id>"
+$OMNICOMMENT delete /path/to/repo/notes.md --id "<comment-id>"
 ```
 
 ### 7. MCP Server (`bin/omnicomment-mcp`) & Agent Skill ([`SKILL.md`](SKILL.md))
 
-OmniComment ships a zero-dependency **Model Context Protocol (MCP)** stdio server ([`bin/omnicomment-mcp`](bin/omnicomment-mcp)) and an **Agent Skill** ([`SKILL.md`](SKILL.md) / [`skills/omnicomment/SKILL.md`](skills/omnicomment/SKILL.md)).
+OmniComment ships a zero-dependency **Model Context Protocol (MCP)** stdio server (`~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment-mcp`) and an **Agent Skill** ([`SKILL.md`](SKILL.md) / [`skills/omnicomment/SKILL.md`](skills/omnicomment/SKILL.md)).
 
 #### Installing the Agent Skill (`SKILL.md`)
 
 ```bash
-# Jetski / Antigravity:
-mkdir -p ~/.gemini/jetski/skills/omnicomment
-cp /abs/path/to/Markco/SKILL.md ~/.gemini/jetski/skills/omnicomment/SKILL.md
-
-# Global Gemini Config:
-mkdir -p ~/.gemini/config/skills/omnicomment
-cp /abs/path/to/Markco/SKILL.md ~/.gemini/config/skills/omnicomment/SKILL.md
-
 # Claude Code:
 mkdir -p ~/.claude/skills/omnicomment
-cp /abs/path/to/Markco/SKILL.md ~/.claude/skills/omnicomment/SKILL.md
+cp ~/.vscode/extensions/benquike.omnicomment-0.3.5/SKILL.md ~/.claude/skills/omnicomment/SKILL.md
 ```
 
 #### Configuring the MCP Server
 
 | Client | Configuration File / Command |
 | :--- | :--- |
-| **Jetski / Antigravity** | `~/.gemini/config/mcp_config.json` |
-| **Gemini CLI** | `~/.gemini/settings.json` (or `.gemini/settings.json` in workspace) |
-| **Claude Code** | `claude mcp add --scope user omnicomment -- node /abs/path/to/Markco/bin/omnicomment-mcp` (or `.mcp.json` / `~/.claude.json`) |
+| **Claude Code** | `claude mcp add --scope user omnicomment -- node ~/.vscode/extensions/benquike.omnicomment-0.3.5/bin/omnicomment-mcp` (or `.mcp.json` / `~/.claude.json`) |
 | **Claude Desktop** | `~/.config/Claude/claude_desktop_config.json` (Linux) or `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS) |
 | **Cursor** | `~/.cursor/mcp.json` or `.cursor/mcp.json` |
 | **VS Code** | `.vscode/mcp.json` (under `"servers"`) |
