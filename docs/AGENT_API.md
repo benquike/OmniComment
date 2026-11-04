@@ -124,8 +124,12 @@ OmniComment exposes **4 complementary surfaces** so AI agents can read, post, re
 
 OmniComment includes a zero-dependency stdio JSON-RPC 2.0 MCP server ([`bin/omnicomment-mcp`](../bin/omnicomment-mcp) / [`src/mcp/omnicommentMcpServer.ts`](../src/mcp/omnicommentMcpServer.ts)).
 
-### Registering the MCP Server
+### How to Configure MCP Across Agent Clients
 
+You can point your MCP client to either the repository binary (`/abs/path/to/Markco/bin/omnicomment-mcp`) or the installed VS Code extension binary (`~/.vscode/extensions/benquike.omnicomment-0.3.4/bin/omnicomment-mcp`).
+
+#### 1. Jetski / Antigravity (`~/.gemini/config/mcp_config.json`)
+Add `omnicomment` to `~/.gemini/config/mcp_config.json`:
 ```json
 {
   "mcpServers": {
@@ -135,6 +139,60 @@ OmniComment includes a zero-dependency stdio JSON-RPC 2.0 MCP server ([`bin/omni
     }
   }
 }
+```
+
+#### 2. Gemini CLI (`~/.gemini/settings.json` or `.gemini/settings.json`)
+Add `omnicomment` under `mcpServers` in `~/.gemini/settings.json` (global) or `.gemini/settings.json` (workspace):
+```json
+{
+  "mcpServers": {
+    "omnicomment": {
+      "command": "node",
+      "args": ["/abs/path/to/Markco/bin/omnicomment-mcp"]
+    }
+  }
+}
+```
+
+#### 3. Claude Code (`claude mcp add` or `.mcp.json`)
+Register via CLI:
+```bash
+claude mcp add --scope user omnicomment -- node /abs/path/to/Markco/bin/omnicomment-mcp
+```
+Or add to `.mcp.json` in your repository root (or `~/.claude.json`):
+```json
+{
+  "mcpServers": {
+    "omnicomment": {
+      "command": "node",
+      "args": ["/abs/path/to/Markco/bin/omnicomment-mcp"]
+    }
+  }
+}
+```
+
+#### 4. Claude Desktop & Cursor
+Add the same `mcpServers` entry to:
+- **Cursor**: `~/.cursor/mcp.json` or `.cursor/mcp.json`
+- **Claude Desktop**: `~/.config/Claude/claude_desktop_config.json` (Linux) or `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS)
+
+#### 5. VS Code (`.vscode/mcp.json`)
+```json
+{
+  "servers": {
+    "omnicomment": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["/abs/path/to/Markco/bin/omnicomment-mcp"]
+    }
+  }
+}
+```
+
+#### Verifying the MCP Server from the Terminal
+You can smoke-test the stdio server directly from a shell:
+```bash
+printf '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}\n' | node ./bin/omnicomment-mcp
 ```
 
 ### Exposed MCP Tools (7 Tools)

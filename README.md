@@ -217,10 +217,38 @@ External AI agents (Jetski / Gemini CLI, Claude Code, Cursor, Codex, CI scripts)
 ./bin/omnicomment delete /path/to/repo/notes.md --id "<comment-id>"
 ```
 
-### 7. MCP Server (`bin/omnicomment-mcp`) & Agent Skill
+### 7. MCP Server (`bin/omnicomment-mcp`) & Agent Skill ([`SKILL.md`](SKILL.md))
 
-OmniComment ships a zero-dependency **Model Context Protocol (MCP)** stdio server (`bin/omnicomment-mcp`) and an **Agent Skill** ([`skills/omnicomment/SKILL.md`](skills/omnicomment/SKILL.md)):
+OmniComment ships a zero-dependency **Model Context Protocol (MCP)** stdio server ([`bin/omnicomment-mcp`](bin/omnicomment-mcp)) and an **Agent Skill** ([`SKILL.md`](SKILL.md) / [`skills/omnicomment/SKILL.md`](skills/omnicomment/SKILL.md)).
 
+#### Installing the Agent Skill (`SKILL.md`)
+
+```bash
+# Jetski / Antigravity:
+mkdir -p ~/.gemini/jetski/skills/omnicomment
+cp /abs/path/to/Markco/SKILL.md ~/.gemini/jetski/skills/omnicomment/SKILL.md
+
+# Global Gemini Config:
+mkdir -p ~/.gemini/config/skills/omnicomment
+cp /abs/path/to/Markco/SKILL.md ~/.gemini/config/skills/omnicomment/SKILL.md
+
+# Claude Code:
+mkdir -p ~/.claude/skills/omnicomment
+cp /abs/path/to/Markco/SKILL.md ~/.claude/skills/omnicomment/SKILL.md
+```
+
+#### Configuring the MCP Server
+
+| Client | Configuration File / Command |
+| :--- | :--- |
+| **Jetski / Antigravity** | `~/.gemini/config/mcp_config.json` |
+| **Gemini CLI** | `~/.gemini/settings.json` (or `.gemini/settings.json` in workspace) |
+| **Claude Code** | `claude mcp add --scope user omnicomment -- node /abs/path/to/Markco/bin/omnicomment-mcp` (or `.mcp.json` / `~/.claude.json`) |
+| **Claude Desktop** | `~/.config/Claude/claude_desktop_config.json` (Linux) or `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS) |
+| **Cursor** | `~/.cursor/mcp.json` or `.cursor/mcp.json` |
+| **VS Code** | `.vscode/mcp.json` (under `"servers"`) |
+
+**Standard `mcpServers` JSON (`~/.gemini/config/mcp_config.json`, `~/.gemini/settings.json`, `.mcp.json`, `~/.cursor/mcp.json`):**
 ```json
 {
   "mcpServers": {
@@ -231,15 +259,29 @@ OmniComment ships a zero-dependency **Model Context Protocol (MCP)** stdio serve
   }
 }
 ```
+*(If installed solely via the VSIX package, point `args` to `~/.vscode/extensions/benquike.omnicomment-0.3.4/bin/omnicomment-mcp`.)*
 
-Exposed MCP tools:
-- `omnicomment_list_files`
-- `omnicomment_get_comments`
-- `omnicomment_get_file_version`
-- `omnicomment_post_comment`
-- `omnicomment_reply_comment`
-- `omnicomment_resolve_comment`
-- `omnicomment_delete_comment`
+**VS Code `.vscode/mcp.json`:**
+```json
+{
+  "servers": {
+    "omnicomment": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["/abs/path/to/Markco/bin/omnicomment-mcp"]
+    }
+  }
+}
+```
+
+#### Exposed MCP Tools (7 Tools)
+- `omnicomment_list_files` — List all files in the workspace SQLite database with open/resolved counts and version status.
+- `omnicomment_get_comments` — Read comments and file version drift status for any code, Markdown, plain text, or PDF file.
+- `omnicomment_get_file_version` — Inspect `storedVersion` vs. `currentVersion` (`fileHash` SHA-256, `fileSize`, `fileMtime`, `gitCommit`, `gitBlob`).
+- `omnicomment_post_comment` — Post a comment on any text/code/Markdown file (by `anchorText` or 1-based `line`) or PDF (by `page` and optional normalized `rects`).
+- `omnicomment_reply_comment` — Reply to a thread (or a specific mid-thread message via `inReplyTo`).
+- `omnicomment_resolve_comment` — Resolve, reopen, or toggle a comment thread.
+- `omnicomment_delete_comment` — Delete an entire thread or a single reply (`replyId`).
 
 ### 8. Reading Comments Directly from SQLite (Python / Node.js / `sqlite3`)
 
