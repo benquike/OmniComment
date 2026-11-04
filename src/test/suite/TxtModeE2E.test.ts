@@ -21,7 +21,13 @@ import { OmniCommentInlineItem, describeReplyTarget } from '../../providers/Inli
 import { CommentSidebarProvider } from '../../providers/CommentSidebarProvider';
 import { syncPdfViewerIntegration, syncVscodePdfIntegration } from '../../pdf/PdfIntegration';
 import { computeFileVersion, openCommentStore } from '../../storage/CommentStore';
-import { FileCommentVersionStatus, resolveCommentBoxDimensions } from '../../core/types';
+import {
+  registerWorkspaceStorage,
+  resolveStorageDirForTarget
+} from '../../storage/WorkspaceDbRegistry';
+import { runOmniCommentCli } from '../../cli/omnicommentCli';
+import { handleMcpJsonRpcRequest } from '../../mcp/omnicommentMcpServer';
+import { Comment, FileCommentVersionStatus, Reply, resolveCommentBoxDimensions } from '../../core/types';
 
 const suite = Mocha.suite;
 const test = Mocha.test;
@@ -962,5 +968,176 @@ suite('Plain Text (.txt) Mode End-to-End Test Suite', () => {
     assert.strictEqual(c1After.createdFileHash, v1Info!.fileHash, 'First comment retains v1 createdFileHash');
     assert.strictEqual(c2After.createdFileHash, v2Info.fileHash, 'Second comment gets v2 createdFileHash');
     await vscode.commands.executeCommand('workbench.action.files.revert');
+  });
+
+  // Topology: workspace registry -> CLI (post/get/reply/resolve/delete) -> MCP tools/call -> VS Code PDF agent CRUD
+  // Expected: External CLI and MCP server auto-discover the workspace DB and perform full CRUD across .txt and .pdf.
+  test('Txt 21: External Agent CLI, MCP Server, Registry Discovery, and PDF Agent CRUD', async () => {
+    const agentWorkspace = path.join(tempDir, 'agent-ws');
+    const agentStoreDir = path.join(tempDir, 'agent-store');
+    const registryFile = path.join(tempDir, 'workspaces.json');
+    fs.mkdirSync(agentWorkspace, { recursive: true });
+    registerWorkspaceStorage([agentWorkspace], agentStoreDir, undefined, registryFile);
+
+    const txtFile = path.join(agentWorkspace, 'review.txt');
+    const pdfFile = path.join(agentWorkspace, 'paper.pdf');
+    fs.writeFileSync(txtFile, 'alpha line\nbeta target phrase\ngamma line\n', 'utf-8');
+    fs.writeFileSync(pdfFile, '%PDF-1.4\n1 0 obj <<>> endobj\n%%EOF\n', 'utf-8');
+
+    const resolvedDir = resolveStorageDirForTarget(txtFile, { registryPath: registryFile });
+    assert.strictEqual(resolvedDir, agentStoreDir, 'Registry resolves workspace storageDir for nested file');
+
+    const runCli = (args: string[]): { code: number; out: string; err: string } => {
+      let out = '';
+      let err = '';
+      const code = runOmniCommentCli([...args, '--db', agentStoreDir], {
+        stdout: s => {
+          out += s;
+        },
+        stderr: s => {
+          err += s;
+        }
+      });
+      return { code, out, err };
+    };
+
+    // 1. CLI post, reply (with --in-reply-to), resolve, get (--format llm), list, and delete on text file
+    const postRes = runCli([
+      'post',
+      txtFile,
+      '--anchor',
+      'beta target phrase',
+      '--content',
+      'CLI review comment',
+      '--author',
+      'cli-bot'
+    ]);
+    assert.strictEqual(postRes.code, 0, `CLI post failed: ${postRes.err}`);
+    const posted = JSON.parse(postRes.out) as Comment;
+    assert.strictEqual(posted.anchor.text, 'beta target phrase');
+    assert.strictEqual(posted.author, 'cli-bot');
+
+    const reply1Res = runCli([
+      'reply',
+      txtFile,
+      '--id',
+      posted.id,
+      '--content',
+      'First reply',
+      '--author',
+      'dev'
+    ]);
+    assert.strictEqual(reply1Res.code, 0);
+    const reply1 = JSON.parse(reply1Res.out) as Reply;
+
+    const reply2Res = runCli([
+      'reply',
+      txtFile,
+      '--id',
+      posted.id,
+      '--in-reply-to',
+      reply1.id,
+      '--content',
+      'Mid-thread reply',
+      '--author',
+      'cli-bot'
+    ]);
+    assert.strictEqual(reply2Res.code, 0);
+    const reply2 = JSON.parse(reply2Res.out) as Reply;
+    assert.strictEqual(reply2.inReplyTo, reply1.id);
+
+    const llmRes = runCli(['get', txtFile, '--format', 'llm']);
+    assert.strictEqual(llmRes.code, 0);
+    assert.ok(llmRes.out.includes('CLI review comment'));
+    assert.ok(llmRes.out.includes(`[replying to ${reply1.id}]`));
+
+    const resolveRes = runCli(['resolve', txtFile, '--id', posted.id]);
+    assert.strictEqual(resolveRes.code, 0);
+    assert.strictEqual((JSON.parse(resolveRes.out) as Comment).resolved, true);
+
+    const delReplyRes = runCli(['delete', txtFile, '--id', posted.id, '--reply-id', reply1.id]);
+    assert.strictEqual(delReplyRes.code, 0);
+    assert.strictEqual(JSON.parse(delReplyRes.out).deletedType, 'reply');
+
+    // 2. MCP Server tools/list and tools/call (post on PDF, get version, list files, delete thread)
+    const listToolsResp = handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/list'
+    });
+    const tools = (listToolsResp?.result as { tools: Array<{ name: string }> }).tools;
+    assert.ok(tools.some(t => t.name === 'omnicomment_post_comment'));
+    assert.ok(tools.some(t => t.name === 'omnicomment_delete_comment'));
+
+    const mcpPostPdf = handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: {
+        name: 'omnicomment_post_comment',
+        arguments: {
+          file: pdfFile,
+          page: 2,
+          anchorText: 'Figure 2',
+          content: 'MCP PDF annotation',
+          author: 'mcp-agent',
+          dbPath: agentStoreDir
+        }
+      }
+    });
+    const mcpPdfComment = JSON.parse(
+      (mcpPostPdf?.result as { content: Array<{ text: string }> }).content[0].text
+    ) as Comment;
+    assert.strictEqual(mcpPdfComment.anchor.pdf?.page, 2);
+    assert.strictEqual(mcpPdfComment.content, 'MCP PDF annotation');
+
+    const mcpList = handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: {
+        name: 'omnicomment_list_files',
+        arguments: { dbPath: agentStoreDir }
+      }
+    });
+    const listedFiles = JSON.parse(
+      (mcpList?.result as { content: Array<{ text: string }> }).content[0].text
+    ) as Array<{ fsPath: string }>;
+    assert.strictEqual(listedFiles.length, 2, 'Both text and PDF files listed in SQLite store');
+
+    const mcpDelete = handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 4,
+      method: 'tools/call',
+      params: {
+        name: 'omnicomment_delete_comment',
+        arguments: { file: pdfFile, commentId: mcpPdfComment.id, dbPath: agentStoreDir }
+      }
+    });
+    const delPayload = JSON.parse(
+      (mcpDelete?.result as { content: Array<{ text: string }> }).content[0].text
+    ) as { success: boolean; deletedType: string };
+    assert.strictEqual(delPayload.success, true);
+    assert.strictEqual(delPayload.deletedType, 'thread');
+
+    // 3. In-process VS Code omnicomment.agent.* commands on PDF files (post, reply, resolve, delete)
+    const vsPdfComment = await vscode.commands.executeCommand<Comment>(
+      'omnicomment.agent.postComment',
+      {
+        uri: pdfFile,
+        page: 1,
+        anchorText: 'Abstract',
+        content: 'VS Code agent PDF comment',
+        author: 'vscode-agent'
+      }
+    );
+    assert.ok(vsPdfComment, 'omnicomment.agent.postComment supports PDF files');
+    assert.strictEqual(vsPdfComment!.anchor.pdf?.page, 1);
+
+    const vsPdfDel = await vscode.commands.executeCommand<{ success: boolean }>(
+      'omnicomment.agent.deleteComment',
+      { uri: pdfFile, commentId: vsPdfComment!.id }
+    );
+    assert.strictEqual(vsPdfDel?.success, true);
   });
 });

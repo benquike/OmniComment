@@ -1,0 +1,5 @@
+#!/usr/bin/env node
+'use strict';
+const path = require('path');
+const { runOmniCommentCli } = require(path.join(__dirname, '..', 'out', 'cli', 'omnicommentCli.js'));
+process.exitCode = runOmniCommentCli(process.argv.slice(2));

@@ -15,6 +15,11 @@ import { omniCommentPreviewPlugin } from './markdown/omniCommentPreviewPlugin';
 import { findReplyTarget, formatReplySnippet } from './core/replyThreading';
 import { openCommentStore } from './storage/CommentStore';
 import {
+  registerWorkspaceStorage,
+  watchExternalStoreChanges
+} from './storage/WorkspaceDbRegistry';
+import { agentListCommentedFiles } from './core/AgentAPI';
+import {
   createPdfDocumentAdapter,
   isPdfUri,
   registerPdfCommentBridge,
@@ -469,10 +474,31 @@ export function activate(context: vscode.ExtensionContext) {
   // Invariant: Comments live in a per-workspace store in VS Code's private extension storage.
   // Why: Keeps commented files clean (no dirty state, no git diff); inFile stays available.
   // Example: ~/.config/Code/User/workspaceStorage/<id>/benquike.omnicomment/omnicomment.db.
-  const storageDir = (context.storageUri ?? vscode.Uri.joinPath(context.globalStorageUri, 'no-workspace')).fsPath;
+  const noWorkspaceStorageDir = vscode.Uri.joinPath(context.globalStorageUri, 'no-workspace').fsPath;
+  const storageDir = (context.storageUri ?? vscode.Uri.file(noWorkspaceStorageDir)).fsPath;
   const commentStore = openCommentStore(storageDir);
   context.subscriptions.push({ dispose: () => commentStore.close() });
   commentService = new CommentService(commentStore, getCommentStorageMode);
+  const syncWorkspaceRegistry = () => {
+    const folders = (vscode.workspace.workspaceFolders ?? []).map(f => f.uri.fsPath);
+    registerWorkspaceStorage(folders, storageDir, noWorkspaceStorageDir);
+  };
+  syncWorkspaceRegistry();
+  context.subscriptions.push(
+    vscode.workspace.onDidChangeWorkspaceFolders(() => syncWorkspaceRegistry()),
+    watchExternalStoreChanges(storageDir, async marker => {
+      try {
+        const changedUri = vscode.Uri.parse(marker.fileKey);
+        commentService.reloadFromExternalStore(changedUri);
+        const ctx = await resolveDocumentContext(changedUri);
+        if (ctx) {
+          await refreshForContext(ctx.document, ctx.editor);
+        }
+      } catch {
+        // Ignore malformed external URIs
+      }
+    })
+  );
   registerMarkdownEditorStorageBridge(context);
   registerPdfCommentBridge(context, commentService, async uri => {
     // Keep the sidebar in sync with comments edited inside the PDF viewer.
@@ -1191,14 +1217,35 @@ export function activate(context: vscode.ExtensionContext) {
     );
   };
 
+  const agentListFilesHandler = async () => {
+    return agentListCommentedFiles(undefined, { store: commentStore });
+  };
+
   const agentPostCommentHandler = async (args: {
     uri?: string | vscode.Uri;
-    anchorText: string;
+    anchorText?: string;
     content: string;
     author?: string;
+    page?: number;
+    rects?: Array<{ x: number; y: number; w: number; h: number }>;
   }) => {
     const ctx = await resolveDocumentContext(args?.uri);
-    if (!ctx || !args?.anchorText || !args?.content) {
+    if (!ctx || !args?.content) {
+      return null;
+    }
+    if (isPdfUri(ctx.document.uri)) {
+      const pdfComment = await commentService.addPdfComment(ctx.document.uri, args.content, {
+        anchorText: args.anchorText,
+        page: args.page,
+        rects: args.rects,
+        author: args.author
+      });
+      if (pdfComment) {
+        await refreshForContext(ctx.document, ctx.editor);
+      }
+      return pdfComment;
+    }
+    if (!args.anchorText) {
       return null;
     }
     const comment = await commentService.addCommentByAnchorText(
@@ -1278,17 +1325,23 @@ export function activate(context: vscode.ExtensionContext) {
   const agentDeleteCommentHandler = async (args: {
     uri?: string | vscode.Uri;
     commentId: string;
+    replyId?: string;
   }) => {
     const ctx = await resolveDocumentContext(args?.uri);
     if (!ctx || !args?.commentId) {
       return { success: false };
     }
-    const success = await commentService.deleteComment(ctx.document, args.commentId);
+    const success = args.replyId
+      ? await commentService.deleteReply(ctx.document, args.commentId, args.replyId)
+      : await commentService.deleteComment(ctx.document, args.commentId);
     if (success) {
       await saveDocumentIfCustomEditor(ctx);
       await refreshForContext(ctx.document, ctx.editor);
     }
-    return { success };
+    return {
+      success,
+      ...(success ? { deletedType: args.replyId ? 'reply' : 'thread' } : {})
+    };
   };
 
   const applyPresetHandler = async (presetName?: string) => {
@@ -1319,6 +1372,7 @@ export function activate(context: vscode.ExtensionContext) {
 
   // Register Agent APIs under omnicomment.agent.* and configuration commands
   context.subscriptions.push(
+    vscode.commands.registerCommand('omnicomment.agent.listFiles', agentListFilesHandler),
     vscode.commands.registerCommand('omnicomment.agent.getComments', agentGetCommentsHandler),
     vscode.commands.registerCommand('omnicomment.agent.getFileVersion', agentGetFileVersionHandler),
     vscode.commands.registerCommand('omnicomment.agent.postComment', agentPostCommentHandler),

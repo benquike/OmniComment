@@ -5,6 +5,7 @@ import {
   CommentAnchor,
   FileCommentVersionStatus,
   FileVersionInfo,
+  PdfRect,
   Reply
 } from '../core/types';
 import { findReplyTarget } from '../core/replyThreading';
@@ -141,6 +142,57 @@ export class CommentService {
 
   public getStoreDescription(): string {
     return this.store ? `${this.store.kind}: ${this.store.location}` : 'none';
+  }
+
+  // Invariant: Invalidates the in-memory cache for `uri` and notifies listeners after an external DB write.
+  // Why: CLI and MCP agents mutate omnicomment.db from outside VS Code; this keeps open views in sync.
+  // Example: reloadFromExternalStore(Uri.parse('file:///w/doc.md')) refreshes decorations and sidebar.
+  public reloadFromExternalStore(uri: vscode.Uri): void {
+    this.commentCache.delete(uri.toString());
+    this.changeEmitter.fire(uri);
+  }
+
+  // Invariant: Creates a PDF comment anchored to a page and normalized rectangles in the extension store.
+  // Why: PDFs are binary files without TextDocument content, so agent postComment needs a PDF path.
+  // Example: addPdfComment(Uri.file('/w/paper.pdf'), 'Check eq. 2', { page: 2 }) -> Comment.
+  public async addPdfComment(
+    uri: vscode.Uri,
+    content: string,
+    options?: {
+      anchorText?: string;
+      page?: number;
+      rects?: PdfRect[];
+      author?: string;
+    }
+  ): Promise<Comment | null> {
+    if (!content.trim()) {
+      return null;
+    }
+    const pageNum = typeof options?.page === 'number' && options.page >= 1 ? Math.floor(options.page) : 1;
+    const rects =
+      options?.rects && options.rects.length > 0
+        ? options.rects
+        : [{ x: 0.1, y: 0.1, w: 0.8, h: 0.03 }];
+    const hasAnchorText = Boolean(options?.anchorText?.trim());
+    const label = hasAnchorText ? options!.anchorText!.trim() : `[Region on page ${pageNum}]`;
+    const author = options?.author?.trim() || (await this.getAuthorForUri(uri));
+    const comment: Comment = {
+      id: crypto.randomUUID(),
+      anchor: {
+        text: label,
+        startLine: pageNum - 1,
+        startChar: 0,
+        endLine: pageNum - 1,
+        endChar: label.length,
+        pdf: { page: pageNum, kind: hasAnchorText ? 'text' : 'region', rects }
+      },
+      content: content.trim(),
+      author,
+      createdAt: new Date().toISOString()
+    };
+    const existing = [...this.getCommentsForUri(uri), comment];
+    const saved = await this.saveCommentsForUri(uri, existing);
+    return saved ? existing[existing.length - 1] : null;
   }
 
   /**

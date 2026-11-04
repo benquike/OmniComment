@@ -1,0 +1,5 @@
+#!/usr/bin/env node
+'use strict';
+const path = require('path');
+const { startMcpStdioServer } = require(path.join(__dirname, '..', 'out', 'mcp', 'omnicommentMcpServer.js'));
+startMcpStdioServer();

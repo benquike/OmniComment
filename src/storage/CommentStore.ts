@@ -16,10 +16,19 @@ export interface ICommentStore {
   readonly location: string;
   load(fileKey: string): Comment[];
   loadRecord(fileKey: string): StoredFileComments | undefined;
+  listRecords(): StoredFileComments[];
   save(fileKey: string, comments: Comment[], version?: FileVersionInfo): void;
   rename(oldKey: string, newKey: string): void;
   close(): void;
 }
+
+export interface StoreSyncMarker {
+  pid: number;
+  fileKey: string;
+  updatedAt: string;
+}
+
+export const STORE_SYNC_FILENAME = 'omnicomment.sync.json';
 
 // Minimal typing for the built-in node:sqlite module (Node 22.5+; VS Code 1.9x+ ships Node 22/24).
 interface SqliteStatement {
@@ -267,6 +276,41 @@ function rowToFileVersion(row: Record<string, unknown> | undefined): FileVersion
   };
 }
 
+function rowToStoredFileComments(
+  fileKey: string,
+  row: Record<string, unknown> | undefined
+): StoredFileComments | undefined {
+  if (!row) {
+    return undefined;
+  }
+  const fileVersion = rowToFileVersion(row);
+  const comments = backfillCommentsFromRowVersion(parseStoredComments(row.comments), fileVersion);
+  return {
+    fileKey,
+    comments,
+    ...(fileVersion ? { fileVersion } : {}),
+    ...(typeof row.updated_at === 'string' ? { updatedAt: row.updated_at } : {})
+  };
+}
+
+// Invariant: Every store mutation writes a lightweight sync marker file alongside the database.
+// Why: External CLI/MCP agents mutate SQLite in a separate OS process; the running VS Code window
+//      watches omnicomment.sync.json to invalidate its cache and live-refresh open editors/viewers.
+// Example: writeStoreSyncMarker('/dir/omnicomment.db', 'file:///w/doc.md') -> omnicomment.sync.json.
+export function writeStoreSyncMarker(storeLocation: string, fileKey: string): void {
+  try {
+    const syncPath = path.join(path.dirname(storeLocation), STORE_SYNC_FILENAME);
+    const marker: StoreSyncMarker = {
+      pid: process.pid,
+      fileKey,
+      updatedAt: new Date().toISOString()
+    };
+    fs.writeFileSync(syncPath, JSON.stringify(marker), 'utf8');
+  } catch {
+    // Non-fatal if directory is read-only or torn down during test cleanup
+  }
+}
+
 class SqliteCommentStore implements ICommentStore {
   readonly kind = 'sqlite' as const;
   private readonly db: SqliteDatabase;
@@ -275,6 +319,7 @@ class SqliteCommentStore implements ICommentStore {
     this.db = new DatabaseSync(location);
     this.db.exec(`
       PRAGMA journal_mode = WAL;
+      PRAGMA busy_timeout = 5000;
       CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS file_comments (
         file_key   TEXT PRIMARY KEY,
@@ -313,17 +358,25 @@ class SqliteCommentStore implements ICommentStore {
          FROM file_comments WHERE file_key = ?`
       )
       .get(fileKey);
-    if (!row) {
-      return undefined;
+    return rowToStoredFileComments(fileKey, row);
+  }
+
+  listRecords(): StoredFileComments[] {
+    const rows = this.db
+      .prepare(
+        `SELECT file_key, comments, file_hash, file_size, file_mtime, git_commit, git_blob, updated_at
+         FROM file_comments ORDER BY updated_at DESC`
+      )
+      .all();
+    const records: StoredFileComments[] = [];
+    for (const row of rows) {
+      const key = typeof row.file_key === 'string' ? row.file_key : '';
+      const record = key ? rowToStoredFileComments(key, row) : undefined;
+      if (record) {
+        records.push(record);
+      }
     }
-    const fileVersion = rowToFileVersion(row);
-    const comments = backfillCommentsFromRowVersion(parseStoredComments(row.comments), fileVersion);
-    return {
-      fileKey,
-      comments,
-      ...(fileVersion ? { fileVersion } : {}),
-      ...(typeof row.updated_at === 'string' ? { updatedAt: row.updated_at } : {})
-    };
+    return records;
   }
 
   load(fileKey: string): Comment[] {
@@ -333,6 +386,7 @@ class SqliteCommentStore implements ICommentStore {
   save(fileKey: string, comments: Comment[], version?: FileVersionInfo): void {
     if (comments.length === 0) {
       this.db.prepare('DELETE FROM file_comments WHERE file_key = ?').run(fileKey);
+      writeStoreSyncMarker(this.location, fileKey);
       return;
     }
     const effectiveVersion = version ?? computeFileVersion(fileKey);
@@ -361,10 +415,12 @@ class SqliteCommentStore implements ICommentStore {
         effectiveVersion?.gitBlob ?? null,
         new Date().toISOString()
       );
+    writeStoreSyncMarker(this.location, fileKey);
   }
 
   rename(oldKey: string, newKey: string): void {
     this.db.prepare('UPDATE OR REPLACE file_comments SET file_key = ? WHERE file_key = ?').run(newKey, oldKey);
+    writeStoreSyncMarker(this.location, newKey);
   }
 
   close(): void {
@@ -386,14 +442,19 @@ class JsonCommentStore implements ICommentStore {
   private data: Record<string, Comment[] | JsonStoredEntry>;
 
   constructor(readonly location: string) {
+    this.data = this.readFromDisk();
+  }
+
+  private readFromDisk(): Record<string, Comment[] | JsonStoredEntry> {
     try {
-      this.data = JSON.parse(fs.readFileSync(location, 'utf8'));
+      return JSON.parse(fs.readFileSync(this.location, 'utf8'));
     } catch {
-      this.data = {};
+      return {};
     }
   }
 
   loadRecord(fileKey: string): StoredFileComments | undefined {
+    this.data = this.readFromDisk();
     const raw = this.data[fileKey];
     if (!raw) {
       return undefined;
@@ -412,11 +473,24 @@ class JsonCommentStore implements ICommentStore {
     };
   }
 
+  listRecords(): StoredFileComments[] {
+    this.data = this.readFromDisk();
+    const records: StoredFileComments[] = [];
+    for (const key of Object.keys(this.data)) {
+      const record = this.loadRecord(key);
+      if (record) {
+        records.push(record);
+      }
+    }
+    return records;
+  }
+
   load(fileKey: string): Comment[] {
     return this.loadRecord(fileKey)?.comments ?? [];
   }
 
   save(fileKey: string, comments: Comment[], version?: FileVersionInfo): void {
+    this.data = this.readFromDisk();
     if (comments.length === 0) {
       delete this.data[fileKey];
     } else {
@@ -428,26 +502,28 @@ class JsonCommentStore implements ICommentStore {
         updatedAt: new Date().toISOString()
       };
     }
-    this.flush();
+    this.flush(fileKey);
   }
 
   rename(oldKey: string, newKey: string): void {
+    this.data = this.readFromDisk();
     if (!(oldKey in this.data)) {
       return;
     }
     this.data[newKey] = this.data[oldKey];
     delete this.data[oldKey];
-    this.flush();
+    this.flush(newKey);
   }
 
   close(): void {
     // Writes are flushed eagerly
   }
 
-  private flush(): void {
+  private flush(fileKey: string): void {
     const tmp = `${this.location}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(this.data));
     fs.renameSync(tmp, this.location);
+    writeStoreSyncMarker(this.location, fileKey);
   }
 }
 

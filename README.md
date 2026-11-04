@@ -146,16 +146,85 @@ const updated = await vscode.commands.executeCommand('omnicomment.agent.resolveC
 });
 ```
 
-### 5. Delete a Comment (`omnicomment.agent.deleteComment`)
+### 5. Delete a Comment or Reply (`omnicomment.agent.deleteComment`)
 
 ```typescript
 const result = await vscode.commands.executeCommand('omnicomment.agent.deleteComment', {
   uri?: string | vscode.Uri,
-  commentId: 'comment-uuid-here'
+  commentId: 'comment-uuid-here',
+  replyId?: 'optional-reply-uuid-to-delete-only-one-reply'
 });
 ```
 
-### 6. Reading Comments Externally from SQLite (CLI / Python / Node.js)
+### 6. External Agent CLI (`bin/omnicomment`) & Live VS Code Sync
+
+External AI agents (Jetski / Gemini CLI, Claude Code, Cursor, Codex, CI scripts) running **outside** the VS Code process can read, post, reply to, resolve, and delete comments on any text, Markdown, or PDF file using `bin/omnicomment`:
+
+- **Automatic Workspace DB Discovery**: OmniComment maintains `~/.config/omnicomment/workspaces.json` (and scans `~/.config/Code/User/workspaceStorage/*/workspace.json` as fallback) so you only pass the file path—no need to look up VS Code's workspace hash.
+- **Live VS Code UI Sync**: Every external mutation writes `omnicomment.sync.json` alongside `omnicomment.db`. An active `fs.watch` listener inside the VS Code extension immediately reloads the SQLite store and refreshes open text editors, Markdown editors, PDF viewers, and the sidebar in real time.
+
+```bash
+# List all files with stored comments in a workspace:
+./bin/omnicomment list --workspace /path/to/repo
+
+# Read comments for a file (JSON, LLM prompt block, or ANSI TUI):
+./bin/omnicomment get /path/to/repo/notes.md
+./bin/omnicomment get /path/to/repo/notes.md --unresolved --format llm
+./bin/omnicomment version /path/to/repo/paper.pdf
+
+# Post a comment on a text/Markdown file (by anchor text or 1-based line):
+./bin/omnicomment post /path/to/repo/notes.md \
+  --anchor "important invariant" \
+  --content "Please document why this invariant holds." \
+  --author "agent"
+
+# Post a comment on a PDF file (by 1-based page and optional x,y,w,h rect):
+./bin/omnicomment post /path/to/repo/paper.pdf \
+  --page 2 \
+  --rect "0.12,0.25,0.75,0.04" \
+  --anchor "Theorem 2.1" \
+  --content "Double-check the constant factor."
+
+# Reply to a thread (or a specific mid-thread comment/reply via --in-reply-to):
+./bin/omnicomment reply /path/to/repo/notes.md \
+  --id "<comment-id>" \
+  --in-reply-to "<reply-or-comment-id>" \
+  --content "Addressed in the latest commit."
+
+# Resolve or reopen a comment thread:
+./bin/omnicomment resolve /path/to/repo/notes.md --id "<comment-id>"
+./bin/omnicomment resolve /path/to/repo/notes.md --id "<comment-id>" --reopen
+
+# Delete a whole comment thread or a single reply:
+./bin/omnicomment delete /path/to/repo/notes.md --id "<comment-id>" --reply-id "<reply-id>"
+./bin/omnicomment delete /path/to/repo/notes.md --id "<comment-id>"
+```
+
+### 7. MCP Server (`bin/omnicomment-mcp`) & Agent Skill
+
+OmniComment ships a zero-dependency **Model Context Protocol (MCP)** stdio server (`bin/omnicomment-mcp`) and an **Agent Skill** ([`skills/omnicomment/SKILL.md`](skills/omnicomment/SKILL.md)):
+
+```json
+{
+  "mcpServers": {
+    "omnicomment": {
+      "command": "node",
+      "args": ["/abs/path/to/Markco/bin/omnicomment-mcp"]
+    }
+  }
+}
+```
+
+Exposed MCP tools:
+- `omnicomment_list_files`
+- `omnicomment_get_comments`
+- `omnicomment_get_file_version`
+- `omnicomment_post_comment`
+- `omnicomment_reply_comment`
+- `omnicomment_resolve_comment`
+- `omnicomment_delete_comment`
+
+### 8. Reading Comments Directly from SQLite (Python / Node.js / `sqlite3`)
 
 Outside VS Code, any tool or script can read comments directly from OmniComment's SQLite database (`omnicomment.db`, WAL mode, read-safe while VS Code is running):
 
