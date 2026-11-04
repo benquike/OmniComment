@@ -17,9 +17,17 @@ import {
   getSelectionCodeLensProviderForTesting
 } from '../../extension';
 import { CommentCodeActionProvider } from '../../providers/CommentCodeActionProvider';
-import { OmniCommentInlineItem, describeReplyTarget } from '../../providers/InlineCommentController';
+import {
+  OmniCommentDraftReplyItem,
+  OmniCommentInlineItem,
+  describeReplyTarget
+} from '../../providers/InlineCommentController';
 import { CommentSidebarProvider } from '../../providers/CommentSidebarProvider';
-import { syncPdfViewerIntegration, syncVscodePdfIntegration } from '../../pdf/PdfIntegration';
+import {
+  syncPdfViewerIntegration,
+  syncTomokiPdfIntegration,
+  syncVscodePdfIntegration
+} from '../../pdf/PdfIntegration';
 import { computeFileVersion, openCommentStore } from '../../storage/CommentStore';
 import { toCanonicalStoreKey } from '../../services/CommentService';
 import {
@@ -824,6 +832,43 @@ suite('Plain Text (.txt) Mode End-to-End Test Suite', () => {
     assert.strictEqual(vpdfHost.split('vscodePdf.omniEmit').length - 1, 1, 'emit command injected once');
     assert.doesNotThrow(() => new Function(vpdfHost), 'patched vscode-pdf host bundle still parses');
 
+    // Also patch tomoki1207.pdf ("Pdf Preview" / pdf.preview) idempotently and verify its files parse
+    const tomokiPdf = path.join(tempDir, 'fake-tomoki-pdf');
+    fs.mkdirSync(path.join(tomokiPdf, 'lib'), { recursive: true });
+    fs.mkdirSync(path.join(tomokiPdf, 'out', 'src'), { recursive: true });
+    fs.writeFileSync(
+      path.join(tomokiPdf, 'out', 'src', 'pdfPreview.js'),
+      '"use strict"; class PdfPreview { constructor(extensionRoot, resource, webviewEditor) { ' +
+        'this._register(webviewEditor.webview.onDidReceiveMessage((message) => {})); ' +
+        'const resolveAsUri = (...p) => p.join("/"); ' +
+        'const settings = {\n            cMapUrl: "cmaps"\n        }; ' +
+        'const head = `<link rel="stylesheet" href="${resolveAsUri(\'lib\', \'pdf.css\')}">\\n<script src="${resolveAsUri(\'lib\', \'main.js\')}"></script>`; ' +
+        '} }'
+    );
+    fs.writeFileSync(
+      path.join(tomokiPdf, 'out', 'src', 'extension.js'),
+      '"use strict"; function activate(context) { context.subscriptions.push(vscode.window.registerCustomEditorProvider("pdf.preview", {})); }'
+    );
+    fs.writeFileSync(
+      path.join(tomokiPdf, 'lib', 'main.js'),
+      '"use strict"; (function(){ window.addEventListener(\'message\', async function () { const x = 1; }); })();'
+    );
+    syncTomokiPdfIntegration(extRoot, tomokiPdf);
+    syncTomokiPdfIntegration(extRoot, tomokiPdf); // idempotent
+    const tomokiPreview = fs.readFileSync(path.join(tomokiPdf, 'out', 'src', 'pdfPreview.js'), 'utf-8');
+    const tomokiExt = fs.readFileSync(path.join(tomokiPdf, 'out', 'src', 'extension.js'), 'utf-8');
+    const tomokiMain = fs.readFileSync(path.join(tomokiPdf, 'lib', 'main.js'), 'utf-8');
+    assert.ok(fs.existsSync(path.join(tomokiPdf, 'lib', 'omniPdfAnnotations.js')), 'tomoki-pdf asset copied');
+    assert.strictEqual(tomokiPreview.split('__omniSet.delete(webviewEditor)').length - 1, 1, 'tomoki panel set hook injected once');
+    assert.strictEqual(tomokiPreview.split('omniCommand').length - 1, 1, 'tomoki message relay injected once');
+    assert.strictEqual(tomokiPreview.split('documentUri:').length - 1, 1, 'tomoki documentUri config injected once');
+    assert.strictEqual(tomokiPreview.split('omniPdfAnnotations.js').length - 1, 1, 'tomoki script tag injected once');
+    assert.strictEqual(tomokiExt.split('tomokiPdf.omniEmit').length - 1, 1, 'tomoki emit command injected once');
+    assert.strictEqual(tomokiMain.split('omniSetComments').length - 1, 1, 'tomoki main.js message guard injected once');
+    assert.doesNotThrow(() => new Function(tomokiPreview), 'patched tomoki pdfPreview.js still parses');
+    assert.doesNotThrow(() => new Function(tomokiExt), 'patched tomoki extension.js still parses');
+    assert.doesNotThrow(() => new Function(tomokiMain), 'patched tomoki main.js still parses');
+
     // PDF comments go to the store regardless of omnicomment.storage
     const pdfUri = vscode.Uri.file(path.join(tempDir, 'paper.pdf'));
     const service = getCommentServiceForTesting();
@@ -1399,5 +1444,77 @@ suite('Plain Text (.txt) Mode End-to-End Test Suite', () => {
       inlineController.getCommentThreadState(txtUri, commentId),
       vscode.CommentThreadCollapsibleState.Collapsed
     );
+  });
+
+  // Topology: comment in .txt -> click curved left arrow (inlineReplyToComment) -> OmniCommentDraftReplyItem (CommentMode.Editing) -> inlineSubmitDraftReply / inlineCancelDraftReply
+  // Expected: Clicking ↩ opens an inline draft reply box inside the thread (not a top-of-window modal); Submit saves with inReplyTo; Cancel/Esc closes the draft reply box.
+  test('Txt 26: Clicking Reply (curved left arrow) in .txt opens an inline draft reply box inside the thread', async () => {
+    const txtPath = path.join(tempDir, 'inline-reply-arrow.txt');
+    fs.writeFileSync(
+      txtPath,
+      'Header\nTarget line for curved arrow reply\nFooter\n',
+      'utf-8'
+    );
+    const txtUri = vscode.Uri.file(txtPath);
+    const txtDoc = await vscode.workspace.openTextDocument(txtUri);
+    const txtEditor = await vscode.window.showTextDocument(txtDoc);
+    const inlineController = getInlineCommentControllerForTesting();
+
+    txtEditor.selection = new vscode.Selection(new vscode.Position(1, 0), new vscode.Position(1, 11));
+    await vscode.commands.executeCommand('omnicomment.addComment', {
+      uri: txtUri,
+      content: 'Initial question on target line'
+    });
+
+    const comments = getCommentServiceForTesting().getComments(txtDoc);
+    assert.strictEqual(comments.length, 1);
+    const root = comments[0];
+    const rootItem = new OmniCommentInlineItem(
+      root.id,
+      undefined,
+      root.content,
+      root.author,
+      root.createdAt
+    );
+
+    // 1. Click curved left arrow (VS Code passes (commentItem, thread)) -> opens inline draft reply
+    await vscode.commands.executeCommand('omnicomment.inlineReplyToComment', rootItem, {
+      uri: txtUri,
+      comments: []
+    });
+    const pending = inlineController.getPendingDraftReply(root.id);
+    assert.ok(pending, 'Pending draft reply opened inline');
+    assert.strictEqual(pending!.targetId, root.id);
+
+    // 2. Clicking curved left arrow again on the same item toggles the inline draft reply closed
+    await vscode.commands.executeCommand('omnicomment.inlineReplyToComment', rootItem, {
+      uri: txtUri,
+      comments: []
+    });
+    assert.strictEqual(inlineController.getPendingDraftReply(root.id), undefined, 'Toggled closed');
+
+    // 3. Re-open inline draft reply and submit via omnicomment.inlineSubmitDraftReply
+    await vscode.commands.executeCommand('omnicomment.inlineReplyToComment', rootItem, {
+      uri: txtUri,
+      comments: []
+    });
+    const draftItem = new OmniCommentDraftReplyItem(
+      root.id,
+      root.id,
+      root.author,
+      'Initial question on target line'
+    );
+    draftItem.body = 'Inline reply submitted from curved left arrow!';
+    await vscode.commands.executeCommand('omnicomment.inlineSubmitDraftReply', draftItem);
+
+    assert.strictEqual(
+      inlineController.getPendingDraftReply(root.id),
+      undefined,
+      'Draft reply cleared after submit'
+    );
+    const updated = getCommentServiceForTesting().getComments(txtDoc)[0];
+    assert.strictEqual(updated.replies?.length, 1);
+    assert.strictEqual(updated.replies![0].content, 'Inline reply submitted from curved left arrow!');
+    assert.strictEqual(updated.replies![0].inReplyTo, root.id);
   });
 });

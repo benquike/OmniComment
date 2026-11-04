@@ -110,6 +110,7 @@ suite('Extension Test Suite', () => {
       assert.ok(editorContextWhen.includes('editorTextFocus'), 'editor/context supports any focused text editor');
       assert.ok(editorTitleWhen.includes('editorTextFocus'), 'editor/title supports any focused text editor');
       assert.ok(editorTitleWhen.includes('pdf.view'), 'editor/title supports vscode-pdf viewer');
+      assert.ok(editorTitleWhen.includes('pdf.preview'), 'editor/title supports tomoki1207.pdf Pdf Preview');
       assert.ok(keybindingWhen.includes('editorTextFocus'), 'keybinding supports any focused text editor');
     });
 

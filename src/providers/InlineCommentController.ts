@@ -64,12 +64,38 @@ export class OmniCommentInlineItem implements vscode.Comment {
   }
 }
 
+export interface PendingDraftReply {
+  commentId: string;
+  targetId: string;
+  targetAuthor: string;
+  targetSnippet: string;
+}
+
+export class OmniCommentDraftReplyItem implements vscode.Comment {
+  public body: string | vscode.MarkdownString = '';
+  public mode: vscode.CommentMode = vscode.CommentMode.Editing;
+  public author: vscode.CommentAuthorInformation;
+  public label?: string;
+  public contextValue = 'omniDraftReply';
+
+  constructor(
+    public readonly commentId: string,
+    public readonly targetId: string,
+    public readonly targetAuthor: string,
+    public readonly targetSnippet: string
+  ) {
+    this.author = { name: `↪ Replying to @${targetAuthor}` };
+    this.label = `“${targetSnippet}”`;
+  }
+}
+
 export class InlineCommentController implements vscode.Disposable {
   private readonly _controller: vscode.CommentController;
   private readonly _threadsByDoc = new Map<string, Map<string, vscode.CommentThread>>();
   private readonly _commentIdByThread = new WeakMap<vscode.CommentThread, string>();
   private readonly _draftRangeByThread = new WeakMap<vscode.CommentThread, vscode.Range>();
   private readonly _draftThreadByDoc = new Map<string, vscode.CommentThread>();
+  private readonly _draftReplyByCommentId = new Map<string, PendingDraftReply>();
   private readonly _collapsedByUser = new Map<string, vscode.CommentThreadCollapsibleState>();
   private readonly _lastDocComments = new Map<string, { doc: vscode.TextDocument; comments: Comment[] }>();
   private _allCollapsed = false;
@@ -173,32 +199,54 @@ export class InlineCommentController implements vscode.Disposable {
       );
 
       const lineLabel = InlineCommentController.formatLineLabel(comment);
-      const items: vscode.Comment[] = [
-        new OmniCommentInlineItem(
-          comment.id,
-          undefined,
-          comment.content,
-          comment.author,
-          comment.createdAt,
-          comment.anchor.text,
-          lineLabel,
-          comment.resolved
-        ),
-        ...(comment.replies || []).map(
-          (r: Reply) =>
-            new OmniCommentInlineItem(
+      const pendingReply = this._draftReplyByCommentId.get(comment.id);
+      const items: vscode.Comment[] = [];
+      const rootItem = new OmniCommentInlineItem(
+        comment.id,
+        undefined,
+        comment.content,
+        comment.author,
+        comment.createdAt,
+        comment.anchor.text,
+        lineLabel,
+        comment.resolved
+      );
+      items.push(rootItem);
+      if (pendingReply && pendingReply.targetId === comment.id) {
+        items.push(
+          new OmniCommentDraftReplyItem(
+            comment.id,
+            pendingReply.targetId,
+            pendingReply.targetAuthor,
+            pendingReply.targetSnippet
+          )
+        );
+      }
+      for (const r of comment.replies || []) {
+        items.push(
+          new OmniCommentInlineItem(
+            comment.id,
+            r.id,
+            r.content,
+            r.author,
+            r.createdAt,
+            undefined,
+            undefined,
+            undefined,
+            describeReplyTarget(comment, r)
+          )
+        );
+        if (pendingReply && pendingReply.targetId === r.id) {
+          items.push(
+            new OmniCommentDraftReplyItem(
               comment.id,
-              r.id,
-              r.content,
-              r.author,
-              r.createdAt,
-              undefined,
-              undefined,
-              undefined,
-              describeReplyTarget(comment, r)
+              pendingReply.targetId,
+              pendingReply.targetAuthor,
+              pendingReply.targetSnippet
             )
-        )
-      ];
+          );
+        }
+      }
 
       let thread = docThreads.get(comment.id);
       if (!thread) {
@@ -210,7 +258,7 @@ export class InlineCommentController implements vscode.Disposable {
         thread.comments = items;
       }
 
-      thread.canReply = true;
+      thread.canReply = !pendingReply;
       thread.contextValue = comment.resolved ? 'resolved' : 'unresolved';
       thread.state = comment.resolved
         ? vscode.CommentThreadState.Resolved
@@ -358,6 +406,9 @@ export class InlineCommentController implements vscode.Disposable {
         this.disposeDraftThread(thread);
         return true;
       }
+      if (this.cancelDraftReply(commentId)) {
+        return true;
+      }
       thread.collapsibleState = vscode.CommentThreadCollapsibleState.Collapsed;
       this._collapsedByUser.set(commentId, vscode.CommentThreadCollapsibleState.Collapsed);
       vscode.commands.executeCommand('setContext', 'omnicomment.hasActiveCommentBox', false);
@@ -371,6 +422,15 @@ export class InlineCommentController implements vscode.Disposable {
     if (this.hasDraftThread(fallbackDocUri)) {
       this.disposeDraftThread(fallbackDocUri);
       return true;
+    }
+
+    const cached = this._lastDocComments.get(fallbackDocUri.toString());
+    if (cached) {
+      for (const c of cached.comments) {
+        if (this.cancelDraftReply(c.id)) {
+          return true;
+        }
+      }
     }
 
     return this._collapseFocusedOrExpandedThreads(fallbackDocUri, focusedCommentId);
@@ -421,6 +481,61 @@ export class InlineCommentController implements vscode.Disposable {
 
   public getDraftThread(documentUri: vscode.Uri): vscode.CommentThread | undefined {
     return this._draftThreadByDoc.get(documentUri.toString());
+  }
+
+  // Invariant: Opens or toggles an inline editable draft reply box right beneath the targeted comment/reply item.
+  // Why: Clicking the curved left arrow (↩) opens an inline reply editor inside the thread instead of a top-of-window modal.
+  // Example: openDraftReplyItem(doc, 'c1', 'r1', 'bob', 'use a mutex') -> inserts OmniCommentDraftReplyItem after r1.
+  public openDraftReplyItem(
+    document: vscode.TextDocument,
+    commentId: string,
+    targetId: string,
+    targetAuthor: string,
+    targetSnippet: string
+  ): PendingDraftReply | undefined {
+    const existing = this._draftReplyByCommentId.get(commentId);
+    if (existing && existing.targetId === targetId) {
+      this._draftReplyByCommentId.delete(commentId);
+      const cached = this._lastDocComments.get(document.uri.toString());
+      if (cached) {
+        this.syncDocumentComments(cached.doc, cached.comments);
+      }
+      return undefined;
+    }
+
+    const pending: PendingDraftReply = {
+      commentId,
+      targetId,
+      targetAuthor,
+      targetSnippet
+    };
+    this._draftReplyByCommentId.set(commentId, pending);
+    this._collapsedByUser.set(commentId, vscode.CommentThreadCollapsibleState.Expanded);
+    vscode.commands.executeCommand('setContext', 'omnicomment.hasActiveCommentBox', true);
+    const cached = this._lastDocComments.get(document.uri.toString());
+    if (cached) {
+      this.syncDocumentComments(cached.doc, cached.comments);
+    }
+    return pending;
+  }
+
+  public getPendingDraftReply(commentId: string): PendingDraftReply | undefined {
+    return this._draftReplyByCommentId.get(commentId);
+  }
+
+  public cancelDraftReply(commentId: string): boolean {
+    if (!this._draftReplyByCommentId.has(commentId)) {
+      return false;
+    }
+    this._draftReplyByCommentId.delete(commentId);
+    const doc = this.findDocumentForComment(commentId);
+    if (doc) {
+      const cached = this._lastDocComments.get(doc.uri.toString());
+      if (cached) {
+        this.syncDocumentComments(cached.doc, cached.comments);
+      }
+    }
+    return true;
   }
 
   // Invariant: Maps a comment id back to the document it was last synced from.

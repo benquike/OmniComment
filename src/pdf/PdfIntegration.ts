@@ -36,6 +36,33 @@ const VSCODE_PDF_ACTIVATE_HOOK = 'e.subscriptions.push(m.register(e))';
 const VSCODE_PDF_ACTIVATE_INJECTION =
   'e.subscriptions.push(m.register(e),l.commands.registerCommand("vscodePdf.omniEmit",(t,a)=>{for(const h of(globalThis.__omniVscodePdfPanels||[]))try{h.webview.postMessage({type:t,content:a})}catch{}}))';
 
+const TOMOKI_PDF_MSG_HOOK = 'this._register(webviewEditor.webview.onDidReceiveMessage((message) => {';
+const TOMOKI_PDF_MSG_INJECTION =
+  'const __omniSet=(globalThis.__omniTomokiPdfPanels=globalThis.__omniTomokiPdfPanels||new Set);__omniSet.add(webviewEditor);' +
+  'this._register(webviewEditor.onDidDispose(()=>{__omniSet.delete(webviewEditor)}));' +
+  'this._register(webviewEditor.webview.onDidReceiveMessage(async (message) => {' +
+  'try{if(message&&message.type==="omniCommand"&&Array.isArray(message.content)){const[C,...A]=message.content;' +
+  'if(A[0]&&typeof A[0]==="object"&&!A[0].uri)A[0].uri=resource.toString();await vscode.commands.executeCommand(C,...A);return}}catch{}';
+const TOMOKI_PDF_CONFIG_HOOK = 'const settings = {';
+const TOMOKI_PDF_CONFIG_INJECTION = 'const settings = {\n            documentUri: this.resource.toString(),';
+const TOMOKI_PDF_STYLE_HOOK = "<link rel=\"stylesheet\" href=\"${resolveAsUri('lib', 'pdf.css')}\">";
+const TOMOKI_PDF_STYLE_INJECTION =
+  "<link rel=\"stylesheet\" href=\"${resolveAsUri('lib', 'pdf.css')}\">\n" +
+  "<link rel=\"stylesheet\" href=\"${resolveAsUri('lib', 'omniPdfAnnotations.css')}\">";
+const TOMOKI_PDF_SCRIPT_HOOK = "<script src=\"${resolveAsUri('lib', 'main.js')}\"></script>";
+const TOMOKI_PDF_SCRIPT_INJECTION =
+  "<script src=\"${resolveAsUri('lib', 'omniPdfAnnotations.js')}\"></script>\n" +
+  "<script src=\"${resolveAsUri('lib', 'main.js')}\"></script>";
+const TOMOKI_PDF_ACTIVATE_HOOK = 'context.subscriptions.push(vscode.window.registerCustomEditorProvider(';
+const TOMOKI_PDF_ACTIVATE_INJECTION =
+  'context.subscriptions.push(vscode.commands.registerCommand("tomokiPdf.omniEmit",(t,a)=>{' +
+  'for(const h of(globalThis.__omniTomokiPdfPanels||[]))try{h.webview.postMessage({type:t,content:a})}catch{}}),' +
+  'vscode.window.registerCustomEditorProvider(';
+const TOMOKI_MAIN_MSG_HOOK = "window.addEventListener('message', async function () {";
+const TOMOKI_MAIN_MSG_INJECTION =
+  "window.addEventListener('message', async function (event) {\n" +
+  "      if (event && event.data && (event.data.type === 'omniSetComments' || event.data.type === 'omniFocusComment')) return;";
+
 function copyPdfAssets(srcDir: string, dstDir: string): void {
   for (const file of PDF_ASSETS) {
     const src = fs.readFileSync(path.join(srcDir, file), 'utf8');
@@ -131,6 +158,55 @@ export function syncVscodePdfIntegration(extensionPath: string, vscodePdfExtPath
   }
 }
 
+// Invariant: Injects OmniComment's PDF script/styles and message relay into tomoki1207.pdf ("Pdf Preview" / pdf.preview).
+// Why: tomoki1207.pdf registers custom editor viewType "pdf.preview" ("Pdf Preview") and renders PDFs via lib/ + out/src/pdfPreview.js.
+// Example: lib/ gains omniPdfAnnotations.{js,css}; out/src/pdfPreview.js + extension.js gain tomokiPdf.omniEmit and omniCommand relay.
+export function syncTomokiPdfIntegration(extensionPath: string, tomokiPdfExtPath: string): void {
+  const srcDir = path.join(extensionPath, 'media', 'pdf-viewer');
+  const libDir = path.join(tomokiPdfExtPath, 'lib');
+  if (!fs.existsSync(srcDir) || !fs.existsSync(libDir)) {
+    return;
+  }
+  copyPdfAssets(srcDir, libDir);
+
+  const previewJs = path.join(tomokiPdfExtPath, 'out', 'src', 'pdfPreview.js');
+  if (fs.existsSync(previewJs)) {
+    let js = fs.readFileSync(previewJs, 'utf8');
+    const patches: Array<[string, string, string]> = [
+      ['__omniTomokiPdfPanels', TOMOKI_PDF_MSG_HOOK, TOMOKI_PDF_MSG_INJECTION],
+      ['documentUri:', TOMOKI_PDF_CONFIG_HOOK, TOMOKI_PDF_CONFIG_INJECTION],
+      ['omniPdfAnnotations.css', TOMOKI_PDF_STYLE_HOOK, TOMOKI_PDF_STYLE_INJECTION],
+      ['omniPdfAnnotations.js', TOMOKI_PDF_SCRIPT_HOOK, TOMOKI_PDF_SCRIPT_INJECTION]
+    ];
+    let changed = false;
+    for (const [marker, hook, injection] of patches) {
+      if (!js.includes(marker) && js.includes(hook)) {
+        js = js.replace(hook, injection);
+        changed = true;
+      }
+    }
+    if (changed) {
+      fs.writeFileSync(previewJs, js, 'utf8');
+    }
+  }
+
+  const extJs = path.join(tomokiPdfExtPath, 'out', 'src', 'extension.js');
+  if (fs.existsSync(extJs)) {
+    const js = fs.readFileSync(extJs, 'utf8');
+    if (!js.includes('tomokiPdf.omniEmit') && js.includes(TOMOKI_PDF_ACTIVATE_HOOK)) {
+      fs.writeFileSync(extJs, js.replace(TOMOKI_PDF_ACTIVATE_HOOK, TOMOKI_PDF_ACTIVATE_INJECTION), 'utf8');
+    }
+  }
+
+  const mainJs = path.join(libDir, 'main.js');
+  if (fs.existsSync(mainJs)) {
+    const js = fs.readFileSync(mainJs, 'utf8');
+    if (!js.includes('omniSetComments') && js.includes(TOMOKI_MAIN_MSG_HOOK)) {
+      fs.writeFileSync(mainJs, js.replace(TOMOKI_MAIN_MSG_HOOK, TOMOKI_MAIN_MSG_INJECTION), 'utf8');
+    }
+  }
+}
+
 // Invariant: True for documents whose comments can only live in the extension store.
 // Example: isPdfUri(Uri.file('/w/paper.pdf')) => true.
 export function isPdfUri(uri: vscode.Uri | undefined): boolean {
@@ -169,7 +245,8 @@ export function createPdfDocumentAdapter(uri: vscode.Uri): vscode.TextDocument {
 async function emitToPdfViewers(event: string, payload: unknown): Promise<void> {
   await Promise.all([
     vscode.commands.executeCommand('office.pdf.omniEmit', event, payload).then(undefined, () => undefined),
-    vscode.commands.executeCommand('vscodePdf.omniEmit', event, payload).then(undefined, () => undefined)
+    vscode.commands.executeCommand('vscodePdf.omniEmit', event, payload).then(undefined, () => undefined),
+    vscode.commands.executeCommand('tomokiPdf.omniEmit', event, payload).then(undefined, () => undefined)
   ]);
 }
 

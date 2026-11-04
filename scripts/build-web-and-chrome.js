@@ -574,7 +574,7 @@ function buildChromeExtension() {
   const manifest = {
     manifest_version: 3,
     name: 'OmniComment - Universal Web Annotator',
-    version: '0.3.7',
+    version: '0.3.8',
     description: 'Select any text on any webpage to add inline comments, replies, and sync with a Python SQLite server or local storage.',
     permissions: ['storage', 'activeTab', 'contextMenus'],
     host_permissions: ['<all_urls>'],

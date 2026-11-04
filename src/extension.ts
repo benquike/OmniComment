@@ -7,6 +7,7 @@ import { CommentDecorator } from './decorators/CommentDecorator';
 import { CommentSidebarProvider } from './providers/CommentSidebarProvider';
 import {
   InlineCommentController,
+  OmniCommentDraftReplyItem,
   OmniCommentInlineItem
 } from './providers/InlineCommentController';
 import { CommentCodeActionProvider } from './providers/CommentCodeActionProvider';
@@ -24,6 +25,7 @@ import {
   isPdfUri,
   registerPdfCommentBridge,
   syncPdfViewerIntegration,
+  syncTomokiPdfIntegration,
   syncVscodePdfIntegration
 } from './pdf/PdfIntegration';
 import { CommentStorageMode } from './services/CommentService';
@@ -181,9 +183,9 @@ function syncSingleMarkdownEditorInstallation(extPath: string, officeExtPath: st
     syncPdfViewerIntegration(extPath, officeExtPath);
 }
 
-// Invariant: Syncs OmniComment PDF assets and host bridge into mathematic.vscode-pdf independent of vscode-office.
-// Why: Users who open PDFs with the default "PDF View" (pdf.view) may not use or activate vscode-office.
-// Example: ~/.vscode/extensions/mathematic.vscode-pdf-0.2.6 receives omniPdfAnnotations.{js,css} and vscodePdf.omniEmit.
+// Invariant: Syncs OmniComment PDF assets and host bridge into mathematic.vscode-pdf and tomoki1207.pdf independent of vscode-office.
+// Why: Users who open PDFs with "PDF View" (pdf.view) or "Pdf Preview" (pdf.preview) may not use or activate vscode-office.
+// Example: ~/.vscode/extensions/mathematic.vscode-pdf-0.2.6 and tomoki1207.pdf-1.2.2 receive omniPdfAnnotations.{js,css} and omniEmit.
 function syncStandalonePdfViewerIntegration(extPath: string): void {
   try {
     const vscodePdfPaths = findPeerExtensionPaths(
@@ -194,8 +196,16 @@ function syncStandalonePdfViewerIntegration(extPath: string): void {
     for (const vscodePdfPath of vscodePdfPaths) {
       syncVscodePdfIntegration(extPath, vscodePdfPath);
     }
+    const tomokiPdfPaths = findPeerExtensionPaths(
+      extPath,
+      'tomoki1207.pdf',
+      'tomoki1207.pdf-'
+    );
+    for (const tomokiPdfPath of tomokiPdfPaths) {
+      syncTomokiPdfIntegration(extPath, tomokiPdfPath);
+    }
   } catch (err) {
-    console.warn('OmniComment: Could not auto-sync vscode-pdf assets:', err);
+    console.warn('OmniComment: Could not auto-sync standalone PDF viewer assets:', err);
   }
 }
 
@@ -1091,7 +1101,9 @@ export function activate(context: vscode.ExtensionContext) {
           e => e.document.uri.toString() === doc.uri.toString()
         );
         if (existingId) {
-          await commentService.addReply(doc, existingId, reply.text.trim());
+          const pending = inlineCommentController.getPendingDraftReply(existingId);
+          inlineCommentController.cancelDraftReply(existingId);
+          await commentService.addReply(doc, existingId, reply.text.trim(), pending?.targetId);
           await saveDocumentIfCustomEditor({ document: doc, editor });
           await refreshForContext(doc, editor);
         } else {
@@ -1183,6 +1195,20 @@ export function activate(context: vscode.ExtensionContext) {
           writeDebugLog(`replyToCommentItem failed: ${err instanceof Error ? err.stack : String(err)}`);
           vscode.window.showErrorMessage(`OmniComment: could not add reply (${String(err)})`);
           return undefined;
+        }
+      }
+    ),
+    vscode.commands.registerCommand(
+      'omnicomment.inlineSubmitDraftReply',
+      async (draftItem: OmniCommentDraftReplyItem) => {
+        await submitInlineDraftReply(draftItem);
+      }
+    ),
+    vscode.commands.registerCommand(
+      'omnicomment.inlineCancelDraftReply',
+      (draftItem: OmniCommentDraftReplyItem) => {
+        if (draftItem?.commentId) {
+          inlineCommentController.cancelDraftReply(draftItem.commentId);
         }
       }
     ),
@@ -2005,9 +2031,8 @@ function writeDebugLog(message: string): void {
 }
 
 // Invariant: Replies to one specific item (root or reply) of a native comment thread.
-// Why: The thread's own reply box always appends to the end; this action records which
-//      earlier message the reply answers (Reply.inReplyTo).
-// Example: click ↩ on bob's reply "use a mutex" -> prompt "Reply to @bob" -> reply.inReplyTo = bob's id.
+// Why: Clicking ↩ (curved left arrow) opens an inline reply editor inside the thread instead of a top-of-window modal.
+// Example: click ↩ on bob's reply "use a mutex" -> inserts inline OmniCommentDraftReplyItem with targetId = bob's id.
 export async function replyToCommentItem(
   item: OmniCommentInlineItem | undefined,
   presetContent?: string
@@ -2026,20 +2051,58 @@ export async function replyToCommentItem(
   if (!target) {
     return undefined;
   }
-  const content =
-    presetContent?.trim() ||
-    (isTestMode
-      ? undefined
-      : (
-          await vscode.window.showInputBox({
-            prompt: `Reply to @${target.author}: “${formatReplySnippet(target.content, 50)}”`,
-            placeHolder: 'Type your reply and press Enter...'
-          })
-        )?.trim());
+  const content = presetContent?.trim();
   if (!content) {
+    inlineCommentController.openDraftReplyItem(
+      document,
+      item.commentId,
+      targetId,
+      target.author,
+      formatReplySnippet(target.content, 50)
+    );
     return undefined;
   }
+  inlineCommentController.cancelDraftReply(item.commentId);
   const reply = await commentService.addReply(document, item.commentId, content, targetId);
+  const editor = vscode.window.visibleTextEditors.find(
+    e => e.document.uri.toString() === document.uri.toString()
+  );
+  await saveDocumentIfCustomEditor({ document, editor });
+  await refreshForContext(document, editor);
+  return reply ?? undefined;
+}
+
+// Invariant: Saves the text entered into an inline OmniCommentDraftReplyItem and clears the draft state.
+// Why: Handles clicking "Submit Reply" on the inline reply editor opened by the curved left arrow (↩).
+// Example: submitInlineDraftReply(draftItem) -> adds reply with inReplyTo = draftItem.targetId.
+export async function submitInlineDraftReply(
+  draftItem: OmniCommentDraftReplyItem | undefined
+): Promise<Reply | undefined> {
+  if (!draftItem || !draftItem.commentId) {
+    return undefined;
+  }
+  const rawBody =
+    typeof draftItem.body === 'string'
+      ? draftItem.body
+      : draftItem.body instanceof vscode.MarkdownString
+      ? draftItem.body.value
+      : '';
+  const text = rawBody.trim();
+  if (!text) {
+    return undefined;
+  }
+  const knownDoc = inlineCommentController.findDocumentForComment(draftItem.commentId);
+  if (!knownDoc) {
+    return undefined;
+  }
+  const document = await vscode.workspace.openTextDocument(knownDoc.uri);
+  inlineCommentController.cancelDraftReply(draftItem.commentId);
+  const reply = await commentService.addReply(
+    document,
+    draftItem.commentId,
+    text,
+    draftItem.targetId
+  );
   const editor = vscode.window.visibleTextEditors.find(
     e => e.document.uri.toString() === document.uri.toString()
   );

@@ -1,5 +1,5 @@
 /*
- * OmniComment for PDF viewers (cweijan.vscode-office & mathematic.vscode-pdf).
+ * OmniComment for PDF viewers (cweijan.vscode-office, mathematic.vscode-pdf, & tomoki1207.pdf).
  *
  * Injected into the pdf.js viewer HTML by the OmniComment extension. Adds:
  *   - text-selection comments (floating "💬 Comment" chip) and rectangular region comments
@@ -391,7 +391,7 @@
     setTimeout(focusDraft, 150);
   }
 
-  function threadHtml(c) {
+  function threadHtml(c, initialY) {
     const isCollapsed = collapsed.has(c.id);
     const replies = c.replies || [];
     const quote = c.anchor?.pdf?.kind === 'region'
@@ -399,9 +399,12 @@
       : '“' + escapeHtml(snippet(c.anchor?.text, 80)) + '” · p.' + (c.anchor?.pdf?.page ?? '?');
     const replyingHere = replyState && replyState.commentId === c.id;
     const target = replyingHere ? findThreadItem(c, replyState.targetId) : null;
+    const styleAttr = typeof initialY === 'number'
+      ? ' style="transform: translateY(' + Math.round(initialY) + 'px);"'
+      : '';
     return (
       '<div class="omni-pdf-card' + (c.id === focusedId ? ' is-focused' : '') + (c.resolved ? ' is-resolved' : '') +
-      (isCollapsed ? ' is-collapsed' : '') + '" data-comment-id="' + escapeHtml(c.id) + '">' +
+      (isCollapsed ? ' is-collapsed' : '') + '" data-comment-id="' + escapeHtml(c.id) + '"' + styleAttr + '>' +
       '<div class="omni-pdf-card__head" data-action="focus" data-comment-id="' + escapeHtml(c.id) + '">' +
       '<span class="omni-pdf-avatar">' + escapeHtml(initial(c.author)) + '</span>' +
       '<span class="omni-pdf-author">' + escapeHtml(c.author) + '</span>' +
@@ -447,10 +450,13 @@
     );
   }
 
-  function draftHtml() {
+  function draftHtml(initialY) {
     const quote = draft.kind === 'region' ? '▭ Region on page ' + draft.page : '“' + escapeHtml(snippet(draft.text, 80)) + '” · p.' + draft.page;
+    const styleAttr = typeof initialY === 'number'
+      ? ' style="transform: translateY(' + Math.round(initialY) + 'px);"'
+      : '';
     return (
-      '<div class="omni-pdf-card is-focused is-draft" data-comment-id="__draft">' +
+      '<div class="omni-pdf-card is-focused is-draft" data-comment-id="__draft"' + styleAttr + '>' +
       '<div class="omni-pdf-quote">' + quote + '</div>' +
       '<textarea id="omni-pdf-draft-input" rows="3" placeholder="Add a comment… (Ctrl+Enter to save, Esc to cancel)"></textarea>' +
       '<div class="omni-pdf-composer__actions"><button class="omni-pdf-btn" data-action="cancel-draft">Cancel</button>' +
@@ -460,6 +466,7 @@
 
   // Invariant: Cards sit next to their anchor; overlapping cards are pushed down in page order.
   // Why: Mirrors a document-review margin; the focused card wins its preferred position.
+  const cardLastY = new Map();
   function positionCards() {
     const panelRect = cardsEl.getBoundingClientRect();
     const cards = Array.from(cardsEl.querySelectorAll('.omni-pdf-card'));
@@ -479,14 +486,17 @@
       e.el.style.display = '';
       const h = e.el.offsetHeight || cardHeights.get(e.id) || 80;
       cardHeights.set(e.id, h);
-      const y = Math.max(e.top, cursor);
-      e.el.style.transform = 'translateY(' + Math.round(y) + 'px)';
+      const y = Math.round(Math.max(e.top, cursor));
+      cardLastY.set(e.id, y);
+      e.el.style.transform = 'translateY(' + y + 'px)';
       cursor = y + h + CARD_GAP;
     }
   }
 
   function render() {
     renderHighlights();
+    layoutViewer();
+    const panelRect = cardsEl.getBoundingClientRect();
     const visible = comments.slice().sort((a, b) => {
       const pa = a.anchor?.pdf, pb = b.anchor?.pdf;
       return (pa?.page || 0) - (pb?.page || 0) || (pa?.rects?.[0]?.y || 0) - (pb?.rects?.[0]?.y || 0);
@@ -495,12 +505,21 @@
     const replyInput = panel.querySelector('#omni-pdf-reply-input');
     const keepDraft = draftInput ? draftInput.value : '';
     const keepReply = replyInput ? replyInput.value : '';
-    cardsEl.innerHTML = visible.map(threadHtml).join('') + (draft ? draftHtml() : '');
+    const initialCardY = (id, pdfAnchor) => {
+      if (cardLastY.has(id)) return cardLastY.get(id);
+      if (pdfAnchor) {
+        const t = anchorTopInPanel(pdfAnchor, panelRect);
+        if (typeof t === 'number') return Math.round(Math.max(0, t));
+      }
+      return undefined;
+    };
+    cardsEl.innerHTML =
+      visible.map(c => threadHtml(c, initialCardY(c.id, c.anchor?.pdf))).join('') +
+      (draft ? draftHtml(initialCardY('__draft', draft)) : '');
     if (keepDraft && panel.querySelector('#omni-pdf-draft-input')) panel.querySelector('#omni-pdf-draft-input').value = keepDraft;
     if (keepReply && panel.querySelector('#omni-pdf-reply-input')) panel.querySelector('#omni-pdf-reply-input').value = keepReply;
     panel.querySelector('.omni-pdf-count').textContent = '(' + comments.filter(c => !c.resolved).length + ')';
     panel.querySelector('[data-action="toggle-region"]').classList.toggle('is-active', regionMode);
-    layoutViewer();
     positionCards();
   }
 
@@ -528,6 +547,11 @@
       author,
       createdAt: new Date().toISOString()
     };
+    const prevDraftY = cardLastY.get('__draft');
+    cardLastY.delete('__draft');
+    if (typeof prevDraftY === 'number') {
+      cardLastY.set(c.id, prevDraftY);
+    }
     comments.push(c);
     draft = null;
     focusedId = c.id;
@@ -600,6 +624,8 @@
         save();
         return;
       case 'delete':
+        cardLastY.delete(id);
+        cardHeights.delete(id);
         comments = comments.filter(x => x.id !== id);
         if (focusedId === id) focusedId = null;
         render();
@@ -706,26 +732,38 @@
   }
 
   // vscodeEvent.on() keeps one handler per event and vscode-office's viewer owns 'open', so read it passively.
-  window.addEventListener('message', ({ data }) => {
-    if (!data || typeof data !== 'object') return;
-    if (data.type === 'open' && data.content && typeof data.content.documentCacheId === 'string') {
-      const id = data.content.documentCacheId;
-      connectToHost(id.slice(id.indexOf(':') + 1));
-    } else if (!window.vscodeEvent) {
-      if (data.type === 'omniSetComments') onSetComments(data.content || data);
-      else if (data.type === 'omniFocusComment') onFocusComment(data.content || data);
-    }
-  });
+  window.addEventListener(
+    'message',
+    event => {
+      const data = event && event.data;
+      if (!data || typeof data !== 'object') return;
+      if (data.type === 'open' && data.content && typeof data.content.documentCacheId === 'string') {
+        const id = data.content.documentCacheId;
+        connectToHost(id.slice(id.indexOf(':') + 1));
+      } else if (!window.vscodeEvent) {
+        if (data.type === 'omniSetComments') {
+          event.stopImmediatePropagation();
+          onSetComments(data.content || data);
+        } else if (data.type === 'omniFocusComment') {
+          event.stopImmediatePropagation();
+          onFocusComment(data.content || data);
+        }
+      }
+    },
+    true
+  );
   if (window.vscodeEvent) {
     window.vscodeEvent.on('omniSetComments', onSetComments);
     window.vscodeEvent.on('omniFocusComment', onFocusComment);
   }
-  // mathematic.vscode-pdf embeds its configuration on <meta id="pdf-view-config" data-config="...">.
-  const pdfViewConfigEl = document.getElementById('pdf-view-config');
+  // mathematic.vscode-pdf embeds its configuration on <meta id="pdf-view-config" data-config="...">,
+  // and tomoki1207.pdf ("Pdf Preview") embeds its configuration on <meta id="pdf-preview-config" data-config="...">.
+  const pdfViewConfigEl =
+    document.getElementById('pdf-view-config') || document.getElementById('pdf-preview-config');
   if (pdfViewConfigEl && pdfViewConfigEl.dataset && pdfViewConfigEl.dataset.config) {
     try {
       const cfg = JSON.parse(pdfViewConfigEl.dataset.config);
-      connectToHost(cfg.documentUri || '');
+      connectToHost(cfg.documentUri || cfg.path || '');
     } catch {
       connectToHost('');
     }
