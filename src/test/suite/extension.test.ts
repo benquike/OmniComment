@@ -95,17 +95,26 @@ suite('Extension Test Suite', () => {
       const editorTitleMenuItem = packageJson.contributes.menus['editor/title'].find(
         (item: { command: string }) => item.command === 'omnicomment.addComment'
       );
-      const keybindingItem = packageJson.contributes.keybindings.find(
+      const keybindingItems = packageJson.contributes.keybindings.filter(
         (item: { command: string }) => item.command === 'omnicomment.addComment'
       );
 
       assert.ok(editorContextMenuItem);
       assert.ok(editorTitleMenuItem);
-      assert.ok(keybindingItem);
+      assert.ok(keybindingItems.length >= 2, 'Should register Ctrl+Enter and Ctrl+Shift+M keybindings');
+
+      const ctrlEnterBinding = keybindingItems.find(
+        (item: { key: string }) => item.key === 'ctrl+enter'
+      );
+      const ctrlShiftMBinding = keybindingItems.find(
+        (item: { key: string }) => item.key === 'ctrl+shift+m'
+      );
+      assert.ok(ctrlEnterBinding, 'Should register ctrl+enter keybinding for omnicomment.addComment');
+      assert.ok(ctrlShiftMBinding, 'Should register ctrl+shift+m keybinding for omnicomment.addComment');
 
       const editorContextWhen = editorContextMenuItem.when as string;
       const editorTitleWhen = editorTitleMenuItem.when as string;
-      const keybindingWhen = keybindingItem.when as string;
+      const keybindingWhen = ctrlShiftMBinding.when as string;
 
       assert.ok(editorContextWhen.includes('editorTextFocus'), 'editor/context supports any focused text editor');
       assert.ok(editorTitleWhen.includes('editorTextFocus'), 'editor/title supports any focused text editor');

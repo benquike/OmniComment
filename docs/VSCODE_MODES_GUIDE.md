@@ -240,8 +240,8 @@ Developers often open the same document in split panes (e.g. Markdown source on 
 
 | Shortcut (macOS)   | Shortcut (Windows/Linux) | Action                                              | Command ID                    |
 | :----------------- | :----------------------- | :-------------------------------------------------- | :---------------------------- |
+| `Cmd + Enter`      | `Ctrl + Enter`           | Add Comment to selection (or submit inside comment box) | `omnicomment.addComment`  |
 | `Cmd + Shift + M`  | `Ctrl + Shift + M`       | Add Comment to selection / word / line / PDF region | `omnicomment.addComment`      |
-| `Cmd + Enter`      | `Ctrl + Enter`           | Submit comment or reply in inline widget / sidebar  | —                             |
 | `Escape`           | `Escape`                 | Cancel active comment or region selection           | —                             |
 
 ---

@@ -332,8 +332,8 @@ sqlite3 ~/.config/Code/User/globalStorage/benquike.omnicomment/no-workspace/omni
 
 | Shortcut                           | Action                                             |
 | ---------------------------------- | -------------------------------------------------- |
+| `Ctrl+Enter` / `Cmd+Enter`     | Add comment to selection (or submit inside comment box) |
 | `Ctrl+Shift+M` / `Cmd+Shift+M` | Add comment to selection or word at cursor         |
-| `Ctrl+Enter` / `Cmd+Enter`     | Submit comment or reply in sidebar / inline widget |
 | `Escape`                         | Cancel editing or dismiss active comment form      |
 
 ---

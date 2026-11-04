@@ -681,6 +681,16 @@ export function activate(context: vscode.ExtensionContext) {
         const selectedText = ctx.editor.document.getText(ctx.editor.selection);
         sidebarProvider.showAddCommentForm(true, selectedText, false);
       } else {
+        // Invariant: When a PDF custom editor is active, trigger the PDF overlay's draft composer or region selector.
+        // Why: PDF webviews manage their own text-selection and region highlights inside the pdf.js DOM.
+        // Example: Pressing Ctrl+Enter or Ctrl+Shift+M on paper.pdf invokes omnicomment.pdfTriggerAddComment.
+        if (isPdfUri(ctx.document.uri)) {
+          await vscode.commands
+            .executeCommand('omnicomment.pdfTriggerAddComment', ctx.document.uri.toString())
+            .then(undefined, () => {});
+          return;
+        }
+
         // Custom editor / viewer mode (e.g., "Markdown Editor")
         const clipAnchor = await captureSelectionFromCustomEditor(ctx.document);
         sidebarProvider.showAddCommentForm(Boolean(clipAnchor), clipAnchor, true);
@@ -2247,6 +2257,16 @@ async function addCommentCommand(arg?: unknown) {
       vscode.window.showInformationMessage('Comment added');
     }
   } else {
+    // Invariant: When a PDF custom editor is active, trigger the PDF overlay's draft composer or region selector.
+    // Why: PDF webviews manage their own text-selection and region highlights inside the pdf.js DOM.
+    // Example: Pressing Ctrl+Enter or Ctrl+Shift+M on paper.pdf invokes omnicomment.pdfTriggerAddComment.
+    if (isPdfUri(ctx.document.uri)) {
+      await vscode.commands
+        .executeCommand('omnicomment.pdfTriggerAddComment', ctx.document.uri.toString())
+        .then(undefined, () => {});
+      return;
+    }
+
     // Custom editor / viewer mode (e.g., "Markdown Editor")
     let anchorCandidate = options.selectedText;
     if (!anchorCandidate) {

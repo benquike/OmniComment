@@ -328,6 +328,9 @@ export function registerPdfCommentBridge(
     vscode.commands.registerCommand('omnicomment.pdfFocusComment', async (uri: string, commentId: string) => {
       await emitToPdfViewers('omniFocusComment', { uri, commentId });
     }),
+    vscode.commands.registerCommand('omnicomment.pdfTriggerAddComment', async (uri: string) => {
+      await emitToPdfViewers('omniTriggerAddComment', { uri });
+    }),
     // Changes made elsewhere (sidebar, agent API) are pushed into open PDF viewers.
     commentService.onDidChangeComments(async uri => {
       if (isPdfUri(uri)) {

@@ -322,7 +322,7 @@ export class CommentDecorator {
       JSON.stringify([{ uri: docUriStr, selectedText }])
     );
     const hoverMd = new vscode.MarkdownString(
-      `💬 **OmniComment**: Add comment on "${preview}"\n\n[$(comment) **Click to Add Comment**](command:omnicomment.addComment?${argsJson}) *(Ctrl+Shift+M)*`,
+      `💬 **OmniComment**: Add comment on "${preview}"\n\n[$(comment) **Click to Add Comment**](command:omnicomment.addComment?${argsJson}) *(Ctrl+Enter / Ctrl+Shift+M)*`,
       true
     );
     hoverMd.isTrusted = true;

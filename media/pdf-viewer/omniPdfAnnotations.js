@@ -667,6 +667,43 @@
     }
   });
 
+  function triggerPdfCommentFromSelectionOrRegion() {
+    const anchor = regionMode ? null : selectionToAnchor();
+    chip.hidden = true;
+    if (anchor) {
+      startDraft(anchor);
+    } else {
+      regionMode = !regionMode;
+      updateRegionUi();
+    }
+  }
+
+  function isPdfPanelInputEvent(e) {
+    return Boolean(e.target && e.target.closest && e.target.closest('#omni-pdf-panel input, #omni-pdf-panel textarea'));
+  }
+
+  function isPdfAddCommentShortcut(e) {
+    const isMod = e.ctrlKey || e.metaKey;
+    if (!isMod || e.altKey) return false;
+    const isCtrlEnter = e.key === 'Enter' && !e.shiftKey;
+    const isCtrlShiftM = e.shiftKey && e.code === 'KeyM';
+    return isCtrlEnter || isCtrlShiftM;
+  }
+
+  // Invariant: Pressing Ctrl+Enter or Ctrl+Shift+M on a PDF page starts a text-selection comment or toggles region mode.
+  // Why: Gives PDF viewers the same keyboard comment workflow as TextEditors and WYSIWYG Markdown without hijacking panel textareas.
+  // Example: Select text on page 1 -> press Ctrl+Enter -> startDraft(anchor) opens and focuses #omni-pdf-draft-input.
+  document.addEventListener('keydown', e => {
+    if (isPdfPanelInputEvent(e)) {
+      return;
+    }
+    if (isPdfAddCommentShortcut(e)) {
+      e.preventDefault();
+      e.stopPropagation();
+      triggerPdfCommentFromSelectionOrRegion();
+    }
+  });
+
   function scrollToComment(id) {
     const c = comments.find(x => x.id === id);
     const app = window.PDFViewerApplication;
@@ -702,6 +739,10 @@
     collapsed.delete(payload.commentId);
     scrollToComment(payload.commentId);
     render();
+  }
+  function onTriggerAddComment(payload) {
+    if (payload && payload.uri && documentUri && payload.uri !== documentUri) return;
+    triggerPdfCommentFromSelectionOrRegion();
   }
 
   // Invariant: Retries pdfHello until OmniComment answers; shows a warning only if the host never responds.
@@ -747,6 +788,9 @@
         } else if (data.type === 'omniFocusComment') {
           event.stopImmediatePropagation();
           onFocusComment(data.content || data);
+        } else if (data.type === 'omniTriggerAddComment') {
+          event.stopImmediatePropagation();
+          onTriggerAddComment(data.content || data);
         }
       }
     },
@@ -755,6 +799,7 @@
   if (window.vscodeEvent) {
     window.vscodeEvent.on('omniSetComments', onSetComments);
     window.vscodeEvent.on('omniFocusComment', onFocusComment);
+    window.vscodeEvent.on('omniTriggerAddComment', onTriggerAddComment);
   }
   // mathematic.vscode-pdf embeds its configuration on <meta id="pdf-view-config" data-config="...">,
   // and tomoki1207.pdf ("Pdf Preview") embeds its configuration on <meta id="pdf-preview-config" data-config="...">.

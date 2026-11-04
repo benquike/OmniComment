@@ -13,7 +13,7 @@ const modShortcut = (key) => (isMac ? `⌘${key}` : `Ctrl+${key}`);
 const shiftModShortcut = (key) => (isMac ? `⌘⇧${key}` : `Ctrl+Shift+${key}`);
 
 const CONTEXT_MENU_SHORTCUTS = {
-    addComment: shiftModShortcut('M'),
+    addComment: `${modShortcut('Enter')} / ${shiftModShortcut('M')}`,
     copy: modShortcut('C'),
     paste: modShortcut('V'),
     pasteAsPlainText: shiftModShortcut('V'),
@@ -500,6 +500,19 @@ const isInsideCodeMirrorTarget = (target) => {
     return !!node?.closest?.(".vditor-code-block--cm .cm-editor");
 };
 
+const isAddCommentShortcutEvent = (e) => {
+    const inCommentUi = Boolean(
+        e.target?.closest?.('.omni-inline-zone, .omni-popover') ||
+        document.activeElement?.closest?.('.omni-inline-zone, .omni-popover')
+    );
+    if (inCommentUi || !isCompose(e) || e.altKey) {
+        return false;
+    }
+    const isCtrlShiftM = e.shiftKey && e.code === 'KeyM';
+    const isCtrlEnter = !e.shiftKey && e.key === 'Enter';
+    return isCtrlShiftM || isCtrlEnter;
+};
+
 export const bindShortcut = (handler, editor, workspaceBaseUrl = '') => {
     const getMarkdownValue = createMarkdownValueReader(() => editor, workspaceBaseUrl);
     let _exec = document.execCommand.bind(document)
@@ -520,7 +533,10 @@ export const bindShortcut = (handler, editor, workspaceBaseUrl = '') => {
         }
 
         if (e.code == 'F12') return handler.emit('developerTool')
-        if (isCompose(e) && e.shiftKey && !e.altKey && e.code === 'KeyM') {
+        // Invariant: Ctrl+Enter / Cmd+Enter and Ctrl+Shift+M / Cmd+Shift+M outside comment inputs open a new comment.
+        // Why: Inside an open comment card, Ctrl+Enter submits the draft instead of opening another comment box.
+        // Example: Select text in Vditor -> press Ctrl+Enter -> triggerAddComment opens the inline comment composer.
+        if (isAddCommentShortcutEvent(e)) {
             e.stopPropagation();
             e.preventDefault();
             await triggerAddComment(editor.getSourceSelection?.()?.text || '');
