@@ -5,7 +5,7 @@ Universal commenting, inline highlight, and thread annotation system for editors
 ## Key Highlights
 
 - **Universal Multi-Surface & All-File Support**:
-  - **All VS Code Editor Modes & File Types**: Standard text/code editors on **any language** (`.py`, `.ts`, `.js`, `.cc`, `.h`, `.go`, `.rs`, `.java`, `.json`, `.yaml`, `.toml`, `.html`, `.css`, `.sh`, `.sql`, `.md`, `.txt`, `.log`, `.skill`, etc.) with zero configuration, Git side-by-side & inline diffs (`git:` URI canonicalization), Jupyter Notebook cells (`.ipynb`), custom WYSIWYG Markdown editors (`cweijan.vscode-office` / Vditor), Markdown preview, and **PDF viewers** (`mathematic.vscode-pdf` and `cweijan.vscode-office`) with both text-selection highlights and rectangular region annotations.
+  - **All VS Code Editor Modes & File Types**: Standard text/code editors on **any language** (`.py`, `.ts`, `.js`, `.cc`, `.h`, `.go`, `.rs`, `.java`, `.json`, `.yaml`, `.toml`, `.html`, `.css`, `.sh`, `.sql`, `.md`, `.txt`, `.log`, `.skill`, etc.) with zero configuration, Git side-by-side & inline diffs (`git:` URI canonicalization), Jupyter Notebook cells (`.ipynb`), custom WYSIWYG Markdown editors (`cweijan.vscode-office` / Vditor), Markdown preview, and **PDF viewers** (`mathematic.vscode-pdf`, `tomoki1207.pdf`, and `cweijan.vscode-office`) with both text-selection highlights and rectangular region annotations.
   - **Web Embeddable**: Zero-dependency web component (`<omni-comment>`) embeddable into any documentation site, blog, or CMS.
   - **Browser Extension**: Chrome Manifest V3 extension for annotating arbitrary web pages.
 - **First-Class AI Agent Accessibility (4 Surfaces)**:
@@ -31,7 +31,7 @@ OmniComment works out of the box across **all editor modes and all file types** 
 | **Jupyter Notebook Editor** (`vscode-notebook-cell:`) | `.ipynb` (Code & Markdown cells) | Select text inside any cell → `Ctrl+Shift+M` / CodeLens / gutter **`+`** | Inline comment widget inside the cell and Sidebar |
 | **WYSIWYG Markdown Editor** (`cweijan.markdownViewer`, `office.markdown.preview`) | `.md`, `.markdown` | Select text → floating **Comment** chip or `Ctrl+Shift+M` | In-situ inline comment zones beneath Markdown blocks + Sidebar |
 | **VS Code Built-in Markdown Preview** | `.md`, `.markdown` | Live-synced with source/WYSIWYG comments | Highlighted spans with hover tooltips and comment badges |
-| **PDF Viewer (`mathematic.vscode-pdf` & `cweijan.vscode-office`)** (`pdf.view`, `cweijan.officeViewer`) | `.pdf` | Select PDF text → click **`💬 Comment`**, or click **`📐 Region comment`** in the top-right toolbar and drag a rectangle | Page-relative `[0, 1]` highlight overlays, right-margin thread cards with mid-thread reply/resolve/delete, and Sidebar (`omnicomment.db`) |
+| **PDF Viewer (`mathematic.vscode-pdf`, `tomoki1207.pdf` & `cweijan.vscode-office`)** (`pdf.view`, `pdf.preview`, `cweijan.officeViewer`) | `.pdf` | Select PDF text → click **`💬 Comment`**, or click **`📐 Region comment`** in the top-right toolbar and drag a rectangle | Page-relative `[0, 1]` highlight overlays, right-margin thread cards with mid-thread reply/resolve/delete, and Sidebar (`omnicomment.db`) |
 
 ---
 
@@ -395,13 +395,13 @@ Each PDF comment uses the same `Comment` structure as text comments, with an add
       }
     },
     "content": "Which lock? A mutex or an RW lock?",
-    "author": "phui",
+    "author": "alex",
     "createdAt": "2026-11-02T12:00:00.000Z",
     "replies": [
       {
         "id": "r-91f2a3",
         "content": "A mutex is enough here",
-        "author": "phui",
+        "author": "sam",
         "createdAt": "2026-11-02T12:02:00.000Z",
         "inReplyTo": "b7c0d2a0-4e3a-4c6e-9c1a-8f5b9e2d1001"
       }
@@ -424,7 +424,7 @@ Each PDF comment uses the same `Comment` structure as text comments, with an add
       }
     },
     "content": "This figure area needs a caption",
-    "author": "phui",
+    "author": "alex",
     "createdAt": "2026-11-02T12:01:00.000Z"
   }
 ]

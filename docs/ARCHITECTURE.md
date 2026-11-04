@@ -235,34 +235,3 @@ sequenceDiagram
     Storage->>UI: Update Thread to Resolved
     UI->>UI: Collapse Thread (Zero-DOM)
 ```
-
-<!-- omnicomment
-{
-  "version": 2,
-  "comments": [
-    {
-      "id": "f274f1a3-5cf9-4481-b23f-b38cadc92d8e",
-      "anchor": {
-        "text": "Component Architecture",
-        "startLine": 165,
-        "startChar": 4,
-        "endLine": 165,
-        "endChar": 26
-      },
-      "content": "this diagram could not be rendered either, please fix it",
-      "author": "Hui Peng",
-      "createdAt": "2026-10-29T07:17:11.019Z",
-      "resolved": true,
-      "updatedAt": "2026-10-29T07:22:00.000Z",
-      "replies": [
-        {
-          "id": "reply-fix-component-diagram",
-          "content": "Fixed! Removed unescaped `<omni-comment>` HTML tag from the node label, resolving the Mermaid syntax error.",
-          "author": "Jetski",
-          "createdAt": "2026-10-29T07:22:00.000Z"
-        }
-      ]
-    }
-  ]
-}
--->

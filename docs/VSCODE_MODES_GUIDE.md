@@ -134,10 +134,11 @@ OmniComment provides full interactive PDF annotation inside VS Code without modi
 
 ### Supported PDF Extensions
 
-OmniComment automatically instruments both of the most widely used VS Code PDF viewers via [`src/services/OfficeViewerInjector.ts`](../src/services/OfficeViewerInjector.ts) and [`media/pdfAnnotations.js`](../media/pdfAnnotations.js):
+OmniComment automatically instruments the most widely used VS Code PDF viewers via [`src/pdf/PdfIntegration.ts`](../src/pdf/PdfIntegration.ts) and [`media/pdfOverlay.js`](../media/pdfOverlay.js):
 
-1. **`mathematic.vscode-pdf`** (`viewType: "pdf.view"`)
-2. **`cweijan.vscode-office`** (`viewType: "cweijan.officeViewer"`)
+1. **`tomoki1207.pdf`** (`viewType: "pdf.preview"`)
+2. **`mathematic.vscode-pdf`** (`viewType: "pdf.view"`)
+3. **`cweijan.vscode-office`** (`viewType: "cweijan.officeViewer"`)
 
 ### Text Highlights & Rectangular Region Annotations
 
@@ -255,34 +256,3 @@ Developers often open the same document in split panes (e.g. Markdown source on 
 | `OmniComment: Export Comments to File`           | `omnicomment.exportCommentsToFile`          | Exports SQLite comments into an in-file `<!-- omnicomment -->` block |
 | `OmniComment: Import Comments from File to Database` | `omnicomment.importCommentsFromFile`    | Imports an in-file `<!-- omnicomment -->` block into `omnicomment.db` and cleans the file |
 | `OmniComment: Apply Preset Configuration...`     | `omnicomment.applyPreset`                   | Interactive selector for built-in configuration presets           |
-
-<!-- omnicomment
-{
-  "version": 2,
-  "comments": [
-    {
-      "id": "56c6fe62-fc4a-4361-a800-f55a79715ed5",
-      "anchor": {
-        "text": "Bidirectional Bridge Architecture",
-        "startLine": 115,
-        "startChar": 4,
-        "endLine": 115,
-        "endChar": 37
-      },
-      "content": "This mermaid diagram could not be rendered in browser, showing \"Syntax error in text mermaid version 10.9.8\", please fix it",
-      "author": "Hui Peng",
-      "createdAt": "2026-10-29T07:03:22.535Z",
-      "resolved": true,
-      "updatedAt": "2026-11-03T19:08:00.000Z",
-      "replies": [
-        {
-          "id": "reply-fix-mermaid-modes-guide",
-          "content": "Fixed! Removed literal `\\n` escapes inside flowchart node labels and unescaped quotes in sequenceDiagram messages so Mermaid 10.9.8 renders both diagrams cleanly.",
-          "author": "Jetski",
-          "createdAt": "2026-11-03T19:08:00.000Z"
-        }
-      ]
-    }
-  ]
-}
--->

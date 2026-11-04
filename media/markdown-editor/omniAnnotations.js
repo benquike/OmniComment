@@ -659,7 +659,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
   let commentRanges = []; // Array of { comment, range, blockEl }
   let focusedCommentId = null;
   let latestSerializedBlock = '';
-  let cachedAuthor = 'Hui Peng';
+  let cachedAuthor = 'Developer';
   // Database storage mode: comments come from / go to the extension, never the markdown text.
   // null = legacy in-file mode (comments parsed from the <!-- omnicomment --> block).
   let externalStore = null; // { uri: string, comments: Comment[] }

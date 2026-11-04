@@ -126,7 +126,7 @@ Add comments directly to any code, Markdown, or PDF file from shell scripts, ter
 ./bin/omnicomment reply spec/OmniComment.md \
   --id "e8589bbb-6cda-4e58-8620-376bf6885927" \
   --in-reply-to "e8589bbb-6cda-4e58-8620-376bf6885927" \
-  --author "Hui Peng" \
+  --author "Alex Rivera" \
   --content "Fixed in commit 8a1b27f."
 ```
 
@@ -391,7 +391,7 @@ func (m Model) View() string {
 
 func main() {
 	p := tea.NewProgram(Model{comments: []Comment{
-		{ID: "c1", Author: "Hui Peng", Content: "Verify TUI rendering with TrueColor", Resolved: false},
+		{ID: "c1", Author: "Alex Rivera", Content: "Verify TUI rendering with TrueColor", Resolved: false},
 		{ID: "c2", Author: "Agent", Content: "Automated checks passed", Resolved: true},
 	}})
 	if _, err := p.Run(); err != nil {

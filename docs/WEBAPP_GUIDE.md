@@ -199,8 +199,8 @@ export default function DocPage({ params }: { params: { slug: string } }) {
         documentId={`doc-${params.slug}`}
         currentUser={{
           id: 'usr_123',
-          name: 'Hui Peng',
-          avatar: 'https://github.com/phui.png'
+          name: 'Alex Rivera',
+          avatar: 'https://github.com/alex-rivera.png'
         }}
       />
     </article>
@@ -626,7 +626,7 @@ const socket = new WebSocket(`ws://localhost:8080?room=${encodeURIComponent(docI
 const omni = initOmniComment({
   target: '#article-container',
   documentId: docId,
-  author: 'Hui Peng',
+  author: 'Alex Rivera',
   storage: {
     type: 'custom',
     saveComment: (docId, comment) => {
