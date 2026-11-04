@@ -66,15 +66,18 @@ suite('Extension Test Suite', () => {
   });
 
   suite('Language Compatibility', () => {
-    test('Should treat skill, plaintext, and log languages as compatible', () => {
+    test('Should treat all standard editor languages (markdown, plaintext, log, code) as compatible', () => {
       assert.strictEqual(isMarkdownCompatibleLanguage('markdown'), true);
       assert.strictEqual(isMarkdownCompatibleLanguage('skill'), true);
       assert.strictEqual(isMarkdownCompatibleLanguage('plaintext'), true);
       assert.strictEqual(isMarkdownCompatibleLanguage('log'), true);
-      assert.strictEqual(isMarkdownCompatibleLanguage('typescript'), false);
+      assert.strictEqual(isMarkdownCompatibleLanguage('typescript'), true);
+      assert.strictEqual(isMarkdownCompatibleLanguage('python'), true);
+      assert.strictEqual(isMarkdownCompatibleLanguage('cpp'), true);
+      assert.strictEqual(isMarkdownCompatibleLanguage('scminput'), false);
     });
 
-    test('Package contribution contexts should include skill, plaintext, and log languages', () => {
+    test('Package contribution contexts should support all text editors and custom viewers', () => {
       const extension =
         vscode.extensions.getExtension('benquike.omnicomment') ||
         vscode.extensions.getExtension('OrenMaoz.omnicomment');
@@ -84,9 +87,7 @@ suite('Extension Test Suite', () => {
       const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf-8'));
       assert.ok(packageJson);
 
-      assert.ok(packageJson.activationEvents.includes('onLanguage:skill'));
-      assert.ok(packageJson.activationEvents.includes('onLanguage:plaintext'));
-      assert.ok(packageJson.activationEvents.includes('onLanguage:log'));
+      assert.ok(packageJson.activationEvents.includes('onStartupFinished'));
 
       const editorContextMenuItem = packageJson.contributes.menus['editor/context'].find(
         (item: { command: string }) => item.command === 'omnicomment.addComment'
@@ -106,34 +107,30 @@ suite('Extension Test Suite', () => {
       const editorTitleWhen = editorTitleMenuItem.when as string;
       const keybindingWhen = keybindingItem.when as string;
 
-      assert.strictEqual(
-        editorContextWhen,
-        'editorLangId =~ /^(markdown|skill|plaintext|text|txt|log)$/ || resourceExtname =~ /\\.(md|markdown|mdown|mkdn|mkd|skill|txt|text|log)$/i'
-      );
-      assert.strictEqual(
-        editorTitleWhen,
-        'editorLangId =~ /^(markdown|skill|plaintext|text|txt|log)$/ || resourceExtname =~ /\\.(md|markdown|mdown|mkdn|mkd|skill|txt|text|log)$/i || activeCustomEditorId == cweijan.markdownViewer || activeCustomEditorId == zaaack.markdown-editor'
-      );
-      assert.strictEqual(
-        keybindingWhen,
-        'editorLangId =~ /^(markdown|skill|plaintext|text|txt|log)$/ || resourceExtname =~ /\\.(md|markdown|mdown|mkdn|mkd|skill|txt|text|log)$/i || activeCustomEditorId == cweijan.markdownViewer || activeCustomEditorId == zaaack.markdown-editor'
-      );
+      assert.ok(editorContextWhen.includes('editorTextFocus'), 'editor/context supports any focused text editor');
+      assert.ok(editorTitleWhen.includes('editorTextFocus'), 'editor/title supports any focused text editor');
+      assert.ok(editorTitleWhen.includes('pdf.view'), 'editor/title supports vscode-pdf viewer');
+      assert.ok(keybindingWhen.includes('editorTextFocus'), 'keybinding supports any focused text editor');
     });
 
-    test('Should recognize markdown-compatible URIs and custom editor tab inputs', () => {
+    test('Should recognize all workspace/diff/notebook URIs and custom editor tab inputs', () => {
       const mdUri = vscode.Uri.file('/workspace/docs/README.md');
       const skillUri = vscode.Uri.file('/workspace/skills/SKILL.skill');
       const txtUri = vscode.Uri.file('/workspace/docs/notes.txt');
       const logUri = vscode.Uri.file('/workspace/logs/server.log');
       const tsUri = vscode.Uri.file('/workspace/src/index.ts');
+      const pyUri = vscode.Uri.file('/workspace/src/main.py');
+      const gitDiffUri = vscode.Uri.parse('git:/workspace/src/index.ts?ref=HEAD');
+      const notebookCellUri = vscode.Uri.parse('vscode-notebook-cell:/workspace/nb.ipynb#ch0000001');
 
       assert.strictEqual(isMarkdownCompatibleUri(mdUri), true);
       assert.strictEqual(isMarkdownCompatibleUri(skillUri), true);
       assert.strictEqual(isMarkdownCompatibleUri(txtUri), true);
       assert.strictEqual(isMarkdownCompatibleUri(logUri), true);
-      assert.strictEqual(isMarkdownCompatibleUri(tsUri), false);
-      assert.strictEqual(isMarkdownCompatibleUri(tsUri), false);
-      assert.strictEqual(isMarkdownCompatibleUri(tsUri), false);
+      assert.strictEqual(isMarkdownCompatibleUri(tsUri), true);
+      assert.strictEqual(isMarkdownCompatibleUri(pyUri), true);
+      assert.strictEqual(isMarkdownCompatibleUri(gitDiffUri), true);
+      assert.strictEqual(isMarkdownCompatibleUri(notebookCellUri), true);
 
       // Simulate TabInputCustom (e.g., "Markdown Editor")
       const customTabInput = { uri: mdUri, viewType: 'zaaack.markdown-editor' };

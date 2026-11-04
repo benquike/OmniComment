@@ -782,9 +782,17 @@ export function activate(context: vscode.ExtensionContext) {
   // Invariant: Presents a visible lightbulb quick action when text is selected in standard text editors.
   // Why: Users in TextEditor mode see a prominent interactive prompt equivalent to the WYSIWYG comment chip.
   // Example: Selecting "heading" displays lightbulb "💬 Add OmniComment on \"heading\"".
+  const universalSelector: vscode.DocumentSelector = [
+    { scheme: 'file' },
+    { scheme: 'untitled' },
+    { scheme: 'vscode-vfs' },
+    { scheme: 'vscode-remote' },
+    { scheme: 'git' },
+    { scheme: 'vscode-notebook-cell' }
+  ];
   context.subscriptions.push(
     vscode.languages.registerCodeActionsProvider(
-      [{ scheme: 'file' }, { scheme: 'untitled' }, { scheme: 'vscode-vfs' }],
+      universalSelector,
       new CommentCodeActionProvider(),
       {
         providedCodeActionKinds: CommentCodeActionProvider.providedCodeActionKinds
@@ -829,7 +837,7 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     selectionCodeLensProvider,
     vscode.languages.registerCodeLensProvider(
-      [{ scheme: 'file' }, { scheme: 'untitled' }, { scheme: 'vscode-vfs' }],
+      universalSelector,
       selectionCodeLensProvider
     )
   );

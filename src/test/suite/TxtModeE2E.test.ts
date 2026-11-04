@@ -21,6 +21,7 @@ import { OmniCommentInlineItem, describeReplyTarget } from '../../providers/Inli
 import { CommentSidebarProvider } from '../../providers/CommentSidebarProvider';
 import { syncPdfViewerIntegration, syncVscodePdfIntegration } from '../../pdf/PdfIntegration';
 import { computeFileVersion, openCommentStore } from '../../storage/CommentStore';
+import { toCanonicalStoreKey } from '../../services/CommentService';
 import {
   registerWorkspaceStorage,
   resolveStorageDirForTarget
@@ -1139,5 +1140,50 @@ suite('Plain Text (.txt) Mode End-to-End Test Suite', () => {
       { uri: pdfFile, commentId: vsPdfComment!.id }
     );
     assert.strictEqual(vsPdfDel?.success, true);
+  });
+
+  // Topology: .py / .ts / .json files in TextEditor -> CodeLens + addComment + inline threads + git diff URI mapping
+  // Expected: Any file type (.py, .ts, .json) supports selection CodeLens, inline threads, and clean SQLite storage.
+  test('Txt 22: Universal commenting across source code (.py, .ts, .json) and Git diff URIs', async () => {
+    const pyPath = path.join(tempDir, 'service.py');
+    fs.writeFileSync(
+      pyPath,
+      'def compute_latency(samples):\n    return sum(samples) / len(samples)\n',
+      'utf-8'
+    );
+    const pyUri = vscode.Uri.file(pyPath);
+    const pyDoc = await vscode.workspace.openTextDocument(pyUri);
+    const pyEditor = await vscode.window.showTextDocument(pyDoc);
+
+    // Selection CodeLens must appear on Python code
+    pyEditor.selection = new vscode.Selection(new vscode.Position(1, 11), new vscode.Position(1, 38));
+    const lensProvider = getSelectionCodeLensProviderForTesting();
+    lensProvider.setTargetForTesting(pyEditor);
+    const lenses = lensProvider.provideCodeLenses(pyDoc);
+    assert.strictEqual(lenses.length, 1, 'Selection CodeLens works on .py files');
+
+    // Add comment on Python code -> persists in SQLite without dirtying service.py
+    await vscode.commands.executeCommand('omnicomment.addComment', {
+      uri: pyUri,
+      content: 'Guard against empty samples list (ZeroDivisionError)'
+    });
+    assert.strictEqual(pyDoc.isDirty, false, 'service.py stays clean');
+    const service = getCommentServiceForTesting();
+    const pyComments = service.getComments(pyDoc);
+    assert.strictEqual(pyComments.length, 1);
+    assert.strictEqual(pyComments[0].anchor.text, 'sum(samples) / len(samples)');
+    assert.strictEqual(
+      getInlineCommentControllerForTesting().getThreadCount(pyUri),
+      1,
+      'Inline comment thread created for .py file'
+    );
+
+    // Git diff URI maps to the exact same canonical store key as the working file
+    const gitUri = vscode.Uri.parse(`git:${pyPath}?ref=HEAD`);
+    assert.strictEqual(toCanonicalStoreKey(gitUri), pyUri.toString());
+    assert.strictEqual(
+      service.getCommentsForUri(gitUri)[0]?.content,
+      'Guard against empty samples list (ZeroDivisionError)'
+    );
   });
 });

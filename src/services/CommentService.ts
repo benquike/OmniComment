@@ -27,10 +27,21 @@ const execAsync = promisify(exec);
  */
 export type CommentStorageMode = 'database' | 'inFile';
 
-// Invariant: Binary documents (PDF) keep comments in the extension store in every storage mode.
-// Example: isStoreOnlyUri(Uri.file('/w/paper.pdf')) => true; notes.txt => false.
+// Invariant: Binary documents (PDF) and read-only Git diff buffers keep comments in the extension store.
+// Why: Binary files and virtual git:/... diff panes cannot carry an in-file <!-- omnicomment --> block.
+// Example: isStoreOnlyUri(Uri.file('/w/paper.pdf')) => true; isStoreOnlyUri(Uri.parse('git:/w/a.ts')) => true.
 export function isStoreOnlyUri(uri: vscode.Uri): boolean {
-  return /\.pdf$/i.test(uri.path);
+  return /\.pdf$/i.test(uri.path) || uri.scheme === 'git';
+}
+
+// Invariant: Normalizes git:/... diff URIs to their canonical file:// URI key in the store.
+// Why: Comments viewed or added inside a Git Diff editor must share the same SQLite row as the working file.
+// Example: toCanonicalStoreKey(Uri.parse('git:/w/a.ts?ref=HEAD')) => 'file:///w/a.ts'.
+export function toCanonicalStoreKey(uri: vscode.Uri): string {
+  if (uri.scheme === 'git' && uri.fsPath) {
+    return vscode.Uri.file(uri.fsPath).toString();
+  }
+  return uri.toString();
 }
 
 // Invariant: Drift occurs only when both stored and current SHA-256 hashes exist and differ.
@@ -78,7 +89,7 @@ export class CommentService {
   // Why: Binary files cannot carry an in-file comment block, whatever omnicomment.storage says.
   // Example: getCommentsForUri(Uri.file('/w/paper.pdf')) => comments saved from the PDF viewer.
   public getCommentsForUri(uri: vscode.Uri): Comment[] {
-    const key = uri.toString();
+    const key = toCanonicalStoreKey(uri);
     if (!this.store) {
       return [];
     }
@@ -92,7 +103,7 @@ export class CommentService {
     if (!this.store) {
       return false;
     }
-    const key = uri.toString();
+    const key = toCanonicalStoreKey(uri);
     const version = computeFileVersion(key);
     const stamped = stampCommentsWithVersion(comments, version);
     try {
@@ -114,7 +125,7 @@ export class CommentService {
     includeResolved = true
   ): FileCommentVersionStatus {
     const uriObj = isTextDocumentTarget(target) ? target.uri : target;
-    const uriStr = uriObj.toString();
+    const uriStr = toCanonicalStoreKey(uriObj);
     const storedRecord = this.store?.loadRecord(uriStr);
     const currentVersion = isTextDocumentTarget(target)
       ? computeFileVersion(uriStr, target.getText())
@@ -241,10 +252,10 @@ export class CommentService {
    */
   parseComments(document: vscode.TextDocument): Comment[] {
     if (isStoreOnlyUri(document.uri)) {
-      this.commentCache.delete(document.uri.toString());
+      this.commentCache.delete(toCanonicalStoreKey(document.uri));
       return this.getCommentsForUri(document.uri);
     }
-    const uri = document.uri.toString();
+    const uri = toCanonicalStoreKey(document.uri);
     let comments: Comment[];
     if (this.isDatabaseMode()) {
       const record = this.store!.loadRecord(uri);
@@ -267,7 +278,7 @@ export class CommentService {
     if (isStoreOnlyUri(document.uri)) {
       return this.getCommentsForUri(document.uri);
     }
-    const uri = document.uri.toString();
+    const uri = toCanonicalStoreKey(document.uri);
     if (!this.commentCache.has(uri)) {
       return this.parseComments(document);
     }
@@ -287,7 +298,7 @@ export class CommentService {
     // Invariant: Database mode never edits the document, so it never becomes dirty.
     // Why: Comments in the file made every comment action modify (and save) the user's file.
     // Example: add a reply in notes.txt -> row updated in omnicomment.db, notes.txt untouched.
-    const key = document.uri.toString();
+    const key = toCanonicalStoreKey(document.uri);
     const version = computeFileVersion(key, document.getText());
     const stamped = stampCommentsWithVersion(comments, version);
     try {
@@ -840,7 +851,7 @@ export class CommentService {
    * Clear cache for a document
    */
   clearCache(document: vscode.TextDocument): void {
-    this.commentCache.delete(document.uri.toString());
+    this.commentCache.delete(toCanonicalStoreKey(document.uri));
   }
 
   clearAllCaches(): void {
