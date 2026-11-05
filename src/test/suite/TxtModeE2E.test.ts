@@ -1419,7 +1419,7 @@ suite('Plain Text (.txt) Mode End-to-End Test Suite', () => {
     });
     assert.strictEqual(inlineController.hasDraftThread(txtUri), false, 'Cancel button disposed draft box');
 
-    // 4. Re-open draft box, toggle collapse via click on selected text, then press Esc (no args)
+    // 4. Re-open draft box, toggle collapse via click on selected text, then press Esc when empty (dismisses)
     await vscode.commands.executeCommand('omnicomment.addComment', { uri: txtUri });
     assert.strictEqual(
       inlineController.toggleDraftThreadCollapse(txtUri),
@@ -1432,7 +1432,28 @@ suite('Plain Text (.txt) Mode End-to-End Test Suite', () => {
       'Click on selected text again expands draft box'
     );
     await vscode.commands.executeCommand('omnicomment.inlineCancelComment');
-    assert.strictEqual(inlineController.hasDraftThread(txtUri), false, 'Esc dismissed draft box');
+    assert.strictEqual(inlineController.hasDraftThread(txtUri), false, 'Esc dismissed empty draft box');
+
+    // 4b. Re-open draft box, type unposted text, and press Esc -> hides (collapses) draft box without losing text
+    await vscode.commands.executeCommand('omnicomment.addComment', { uri: txtUri });
+    inlineController.setDraftInputText(txtUri, 'unposted draft text');
+    await vscode.commands.executeCommand('omnicomment.inlineCancelComment');
+    assert.strictEqual(
+      inlineController.hasDraftThread(txtUri),
+      true,
+      'Esc keeps draft thread when user has typed unposted text'
+    );
+    assert.strictEqual(
+      inlineController.getDraftThread(txtUri)?.collapsibleState,
+      vscode.CommentThreadCollapsibleState.Collapsed,
+      'Esc hides (collapses) draft box when unposted text is present'
+    );
+    assert.strictEqual(
+      inlineController.getDraftInputText(txtUri),
+      'unposted draft text',
+      'Unposted draft text is preserved after Esc'
+    );
+    inlineController.disposeDraftThread(txtUri);
 
     // 5. Save a real comment and verify clicking on commented text toggles show/hide and Esc collapses it
     await vscode.commands.executeCommand('omnicomment.addComment', {

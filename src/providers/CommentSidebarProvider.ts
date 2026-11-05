@@ -402,7 +402,9 @@ export class CommentSidebarProvider implements vscode.WebviewViewProvider {
       const input = document.getElementById('new-comment-input');
       
       form.classList.remove('hidden');
-      anchorInput.value = anchorText || '';
+      if (anchorText || !anchorInput.value) {
+        anchorInput.value = anchorText || '';
+      }
       input.disabled = false;
       anchorInput.disabled = false;
       
@@ -420,17 +422,20 @@ export class CommentSidebarProvider implements vscode.WebviewViewProvider {
       }
     }
 
-    function hideAddCommentForm() {
+    function hideAddCommentForm(preserveTyped) {
       const form = document.getElementById('add-comment-form');
       const anchorInput = document.getElementById('anchor-text-input');
       const input = document.getElementById('new-comment-input');
       form.classList.add('hidden');
-      if (anchorInput) {
-        anchorInput.value = '';
-        anchorInput.disabled = false;
+      const hasTyped = Boolean(preserveTyped && input && input.value.trim().length > 0);
+      if (!hasTyped) {
+        if (anchorInput) {
+          anchorInput.value = '';
+          anchorInput.disabled = false;
+        }
+        input.value = '';
+        input.disabled = false;
       }
-      input.value = '';
-      input.disabled = false;
     }
 
     function submitNewComment() {
@@ -803,7 +808,7 @@ export class CommentSidebarProvider implements vscode.WebviewViewProvider {
         } else if (replyingToCommentId) {
           cancelReply();
         } else {
-          hideAddCommentForm();
+          hideAddCommentForm(true);
         }
       }
       

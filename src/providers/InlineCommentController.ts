@@ -69,6 +69,7 @@ export interface PendingDraftReply {
   targetId: string;
   targetAuthor: string;
   targetSnippet: string;
+  draftText?: string;
 }
 
 export class OmniCommentDraftReplyItem implements vscode.Comment {
@@ -82,10 +83,14 @@ export class OmniCommentDraftReplyItem implements vscode.Comment {
     public readonly commentId: string,
     public readonly targetId: string,
     public readonly targetAuthor: string,
-    public readonly targetSnippet: string
+    public readonly targetSnippet: string,
+    draftText?: string
   ) {
     this.author = { name: `↪ Replying to @${targetAuthor}` };
     this.label = `“${targetSnippet}”`;
+    if (draftText) {
+      this.body = draftText;
+    }
   }
 }
 
@@ -95,9 +100,11 @@ export class InlineCommentController implements vscode.Disposable {
   private readonly _commentIdByThread = new WeakMap<vscode.CommentThread, string>();
   private readonly _draftRangeByThread = new WeakMap<vscode.CommentThread, vscode.Range>();
   private readonly _draftThreadByDoc = new Map<string, vscode.CommentThread>();
+  private readonly _draftInputTextByDoc = new Map<string, string>();
   private readonly _draftReplyByCommentId = new Map<string, PendingDraftReply>();
   private readonly _collapsedByUser = new Map<string, vscode.CommentThreadCollapsibleState>();
   private readonly _lastDocComments = new Map<string, { doc: vscode.TextDocument; comments: Comment[] }>();
+  private readonly _disposables: vscode.Disposable[] = [];
   private _allCollapsed = false;
 
   constructor() {
@@ -109,6 +116,18 @@ export class InlineCommentController implements vscode.Disposable {
       prompt: 'Write a comment or response...',
       placeHolder: 'Type your comment or response here ( visible directly in the editor )'
     };
+
+    // Invariant: Tracks user typing inside VS Code's comment input editors (scheme === 'comment').
+    // Why: Allows Escape to distinguish an empty draft (dismiss) from a draft with unposted text (hide/collapse).
+    // Example: User types "fix typo" in draft box -> _draftInputTextByDoc records "fix typo" for the active file.
+    this._disposables.push(
+      vscode.workspace.onDidChangeTextDocument(event => {
+        if (event.document.uri.scheme !== 'comment') {
+          return;
+        }
+        this._recordCommentInputChange(event.document.getText());
+      })
+    );
 
     this._controller.commentingRangeProvider = {
       provideCommentingRanges: (document: vscode.TextDocument) => {
@@ -218,7 +237,8 @@ export class InlineCommentController implements vscode.Disposable {
             comment.id,
             pendingReply.targetId,
             pendingReply.targetAuthor,
-            pendingReply.targetSnippet
+            pendingReply.targetSnippet,
+            pendingReply.draftText
           )
         );
       }
@@ -242,7 +262,8 @@ export class InlineCommentController implements vscode.Disposable {
               comment.id,
               pendingReply.targetId,
               pendingReply.targetAuthor,
-              pendingReply.targetSnippet
+              pendingReply.targetSnippet,
+              pendingReply.draftText
             )
           );
         }
@@ -308,6 +329,7 @@ export class InlineCommentController implements vscode.Disposable {
       existingDraft.dispose();
       this._draftThreadByDoc.delete(docKey);
     }
+    this._draftInputTextByDoc.delete(docKey);
     const range = new vscode.Range(selection.start, selection.end);
     const startLine = range.start.line + 1;
     const endLine = range.end.line + 1;
@@ -325,9 +347,9 @@ export class InlineCommentController implements vscode.Disposable {
     return draft;
   }
 
-  // Invariant: Toggles the inline draft CommentThread box for the given selection (opens if closed, disposes if open on same range).
-  // Why: Allows clicking on the selected text or Add Comment action to toggle show/hide of the draft comment box.
-  // Example: toggleDraftThread(doc, sel, 'alpha') -> opens draft; calling again on 'alpha' -> disposes draft.
+  // Invariant: Toggles the inline draft CommentThread box for the given selection (hides if typed text exists, disposes if empty).
+  // Why: Allows clicking on the selected text or Add Comment action to toggle show/hide without losing unposted draft text.
+  // Example: toggleDraftThread(doc, sel, 'alpha') -> opens draft; calling again when empty -> disposes; when typed -> collapses.
   public toggleDraftThread(
     document: vscode.TextDocument,
     selection: vscode.Selection | vscode.Range,
@@ -338,11 +360,17 @@ export class InlineCommentController implements vscode.Disposable {
     const range = new vscode.Range(selection.start, selection.end);
     if (existingDraft) {
       const existingRange = this._draftRangeByThread.get(existingDraft) ?? existingDraft.range;
-      if (
-        existingRange &&
-        existingRange.isEqual(range) &&
-        existingDraft.collapsibleState === vscode.CommentThreadCollapsibleState.Expanded
-      ) {
+      if (existingRange && existingRange.isEqual(range)) {
+        if (existingDraft.collapsibleState === vscode.CommentThreadCollapsibleState.Collapsed) {
+          existingDraft.collapsibleState = vscode.CommentThreadCollapsibleState.Expanded;
+          vscode.commands.executeCommand('setContext', 'omnicomment.hasActiveCommentBox', true);
+          return existingDraft;
+        }
+        if (this.hasDraftThreadTypedText(document.uri)) {
+          existingDraft.collapsibleState = vscode.CommentThreadCollapsibleState.Collapsed;
+          vscode.commands.executeCommand('setContext', 'omnicomment.hasActiveCommentBox', false);
+          return existingDraft;
+        }
         this.disposeDraftThread(document.uri);
         return undefined;
       }
@@ -381,6 +409,7 @@ export class InlineCommentController implements vscode.Disposable {
         draft.dispose();
         this._draftThreadByDoc.delete(docKey);
       }
+      this._draftInputTextByDoc.delete(docKey);
       vscode.commands.executeCommand('setContext', 'omnicomment.hasActiveCommentBox', false);
       return;
     }
@@ -388,13 +417,45 @@ export class InlineCommentController implements vscode.Disposable {
     if (this._draftThreadByDoc.get(docKey) === threadOrUri) {
       this._draftThreadByDoc.delete(docKey);
     }
+    this._draftInputTextByDoc.delete(docKey);
     threadOrUri.dispose();
     vscode.commands.executeCommand('setContext', 'omnicomment.hasActiveCommentBox', false);
   }
 
-  // Invariant: Cancels a draft thread (disposes it) or collapses an existing expanded comment thread.
-  // Why: Powers both the inline "Cancel" button in the comment box and the Escape keybinding to dismiss the box.
-  // Example: cancelOrDismissThread(draftThread) -> disposes draft; cancelOrDismissThread(undefined, docUri) -> hides active box.
+  public setDraftInputText(documentUri: vscode.Uri, text: string): void {
+    this._draftInputTextByDoc.set(documentUri.toString(), text);
+  }
+
+  public getDraftInputText(documentUri: vscode.Uri): string {
+    return this._draftInputTextByDoc.get(documentUri.toString()) ?? '';
+  }
+
+  public hasDraftThreadTypedText(documentUri: vscode.Uri): boolean {
+    const tracked = this._draftInputTextByDoc.get(documentUri.toString()) ?? '';
+    if (tracked.trim().length > 0) {
+      return true;
+    }
+    const activeEditor = vscode.window.activeTextEditor;
+    if (activeEditor && activeEditor.document.uri.scheme === 'comment') {
+      return activeEditor.document.getText().trim().length > 0;
+    }
+    return false;
+  }
+
+  private _recordCommentInputChange(text: string): void {
+    for (const [docKey, draft] of this._draftThreadByDoc.entries()) {
+      if (draft.collapsibleState === vscode.CommentThreadCollapsibleState.Expanded) {
+        this._draftInputTextByDoc.set(docKey, text);
+      }
+    }
+    for (const pending of this._draftReplyByCommentId.values()) {
+      pending.draftText = text;
+    }
+  }
+
+  // Invariant: Dismisses an empty draft thread or hides (collapses) a thread that has posted comments or unposted typed text.
+  // Why: Pressing Esc dismisses when there is nothing, or hides when the thread has text (including unposted draft text).
+  // Example: cancelOrDismissThread(undefined, docUri) -> disposes empty draft, or collapses draft/thread when text is present.
   public cancelOrDismissThread(
     thread?: vscode.CommentThread,
     fallbackDocUri?: vscode.Uri,
@@ -406,9 +467,7 @@ export class InlineCommentController implements vscode.Disposable {
         this.disposeDraftThread(thread);
         return true;
       }
-      if (this.cancelDraftReply(commentId)) {
-        return true;
-      }
+      this.cancelDraftReply(commentId);
       thread.collapsibleState = vscode.CommentThreadCollapsibleState.Collapsed;
       this._collapsedByUser.set(commentId, vscode.CommentThreadCollapsibleState.Collapsed);
       vscode.commands.executeCommand('setContext', 'omnicomment.hasActiveCommentBox', false);
@@ -420,15 +479,23 @@ export class InlineCommentController implements vscode.Disposable {
     }
 
     if (this.hasDraftThread(fallbackDocUri)) {
+      const draft = this._draftThreadByDoc.get(fallbackDocUri.toString());
+      if (draft && this.hasDraftThreadTypedText(fallbackDocUri)) {
+        draft.collapsibleState = vscode.CommentThreadCollapsibleState.Collapsed;
+        vscode.commands.executeCommand('setContext', 'omnicomment.hasActiveCommentBox', false);
+        return true;
+      }
       this.disposeDraftThread(fallbackDocUri);
       return true;
     }
 
     const cached = this._lastDocComments.get(fallbackDocUri.toString());
     if (cached) {
+      const hasLiveCommentInput = this.hasDraftThreadTypedText(fallbackDocUri);
       for (const c of cached.comments) {
-        if (this.cancelDraftReply(c.id)) {
-          return true;
+        const pending = this._draftReplyByCommentId.get(c.id);
+        if (pending && !(pending.draftText?.trim() || hasLiveCommentInput)) {
+          this.cancelDraftReply(c.id);
         }
       }
     }
@@ -629,6 +696,10 @@ export class InlineCommentController implements vscode.Disposable {
   }
 
   public dispose(): void {
+    for (const d of this._disposables) {
+      d.dispose();
+    }
+    this._disposables.length = 0;
     for (const draft of this._draftThreadByDoc.values()) {
       draft.dispose();
     }

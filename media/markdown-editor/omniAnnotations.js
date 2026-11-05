@@ -708,6 +708,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
   // Collapse state inside the Markdown view
   const collapsedComments = new Set(); // commentIds whose inline box is collapsed to a 1-line header bar
   const collapsedReplies = new Set(); // commentIds whose responses list is collapsed
+  const draftReplyTexts = new Map(); // commentId -> unposted reply text preserved when hidden via Esc
   let activeEditCommentId = null;
   let activeReplyCommentId = null;
   // Id of the specific item (root comment or reply) the open composer answers; null = whole thread.
@@ -1164,10 +1165,23 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
       selInfo.blockEl ||
       findBlockForAnchorText(candidate, contentRoot);
 
-    newCommentDraft = {
-      anchorText: candidate,
-      blockEl: targetBlock
-    };
+    if (
+      newCommentDraft &&
+      newCommentDraft.collapsed &&
+      (!candidate || candidate === newCommentDraft.anchorText)
+    ) {
+      newCommentDraft.collapsed = false;
+      if (targetBlock) {
+        newCommentDraft.blockEl = targetBlock;
+      }
+    } else {
+      newCommentDraft = {
+        anchorText: candidate,
+        blockEl: targetBlock,
+        draftText: '',
+        collapsed: false
+      };
+    }
 
     renderInlineZones();
     setTimeout(() => {
@@ -1668,8 +1682,8 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
                   class="omni-inline-textarea omni-inline-reply-input"
                   rows="2"
                   data-comment-id="${escapeHtml(comment.id)}"
-                  placeholder="Reply... (${commentBoxConfig.enableMarkdown ? 'Markdown supported, ' : ''}Ctrl+Enter to reply, Esc to cancel)"
-                ></textarea>
+                  placeholder="Reply... (${commentBoxConfig.enableMarkdown ? 'Markdown supported, ' : ''}Ctrl+Enter to reply, Esc to hide)"
+                >${escapeHtml(draftReplyTexts.get(comment.id) || '')}</textarea>
                 <div class="omni-inline-reply-actions">
                   <button type="button" class="omni-inline-btn is-secondary" data-action="cancel-reply" data-comment-id="${escapeHtml(
                     comment.id
@@ -1740,7 +1754,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
             class="omni-inline-textarea"
             rows="2"
             placeholder="Add a comment... (${commentBoxConfig.enableMarkdown ? 'Markdown supported, ' : ''}Ctrl+Enter to save)"
-          ></textarea>
+          >${escapeHtml(draft.draftText || '')}</textarea>
           <div class="omni-inline-form-actions">
             <button type="button" class="omni-inline-btn is-secondary" data-action="cancel-new-comment">Cancel</button>
             <button type="button" class="omni-inline-btn is-primary" data-action="submit-new-comment">Comment</button>
@@ -1865,6 +1879,9 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
             renderInlineZones();
             break;
           case 'cancel-reply':
+            if (commentId) {
+              draftReplyTexts.delete(commentId);
+            }
             activeReplyCommentId = null;
             activeReplyTargetId = null;
             renderInlineZones();
@@ -1877,6 +1894,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
               const content = input ? input.value.trim() : '';
               if (content) {
                 const inReplyTo = activeReplyTargetId || undefined;
+                draftReplyTexts.delete(commentId);
                 activeReplyCommentId = null;
                 activeReplyTargetId = null;
                 collapsedReplies.delete(commentId);
@@ -1976,6 +1994,9 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
       });
 
       input.addEventListener('input', () => {
+        if (commentId) {
+          draftReplyTexts.set(commentId, input.value);
+        }
         container?.classList.add('is-active');
         syncZonePositions();
       });
@@ -1989,20 +2010,28 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
           container?.querySelector('[data-action="submit-reply"]')?.click();
         } else if (e.key === 'Escape') {
           e.preventDefault();
-          container?.querySelector('[data-action="cancel-reply"]')?.click();
+          e.stopPropagation();
+          handleEscapeOnReplyInput(commentId, input);
         }
       });
     });
 
     const newCommentInput = zonesLayer.querySelector('#omni-inline-new-comment-input');
     if (newCommentInput) {
+      newCommentInput.addEventListener('input', () => {
+        if (newCommentDraft) {
+          newCommentDraft.draftText = newCommentInput.value;
+        }
+        syncZonePositions();
+      });
       newCommentInput.addEventListener('keydown', e => {
         if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
           e.preventDefault();
           zonesLayer.querySelector('[data-action="submit-new-comment"]')?.click();
         } else if (e.key === 'Escape') {
           e.preventDefault();
-          zonesLayer.querySelector('[data-action="cancel-new-comment"]')?.click();
+          e.stopPropagation();
+          handleEscapeOnNewCommentDraft(newCommentInput);
         }
       });
     }
@@ -2018,11 +2047,52 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
             zonesLayer.querySelector('[data-action="save-edit"]')?.click();
           } else if (e.key === 'Escape') {
             e.preventDefault();
-            zonesLayer.querySelector('[data-action="cancel-edit"]')?.click();
+            e.stopPropagation();
+            const cid = activeEditCommentId;
+            activeEditCommentId = null;
+            if (cid) {
+              collapsedComments.add(cid);
+            }
+            renderInlineZones();
           }
         });
       }
     }
+  }
+
+  // Invariant: Pressing Esc on a new comment draft dismisses it if empty, or hides it while preserving typed text if non-empty.
+  // Why: Prevents losing unposted comment text when the user presses Esc to hide the comment box.
+  // Example: User types "check bounds" and presses Esc -> newCommentDraft.collapsed = true, draftText = "check bounds".
+  function handleEscapeOnNewCommentDraft(inputEl) {
+    if (!newCommentDraft) return;
+    const rawText = inputEl ? inputEl.value : (newCommentDraft.draftText || '');
+    if (rawText.trim().length > 0) {
+      newCommentDraft.draftText = rawText;
+      newCommentDraft.collapsed = true;
+    } else {
+      newCommentDraft = null;
+    }
+    renderInlineZones();
+  }
+
+  // Invariant: Pressing Esc inside a thread reply composer hides (collapses) the thread and preserves any unposted reply text.
+  // Why: Existing threads already have text, and any typed reply draft should remain intact when the thread is reopened.
+  // Example: User types "agreed" in reply box and presses Esc -> draftReplyTexts keeps "agreed", collapsedComments adds commentId.
+  function handleEscapeOnReplyInput(commentId, inputEl) {
+    if (!commentId) return;
+    const rawText = inputEl ? inputEl.value : (draftReplyTexts.get(commentId) || '');
+    if (rawText.trim().length > 0) {
+      draftReplyTexts.set(commentId, rawText);
+      activeReplyCommentId = commentId;
+    } else {
+      draftReplyTexts.delete(commentId);
+      if (activeReplyCommentId === commentId) {
+        activeReplyCommentId = null;
+        activeReplyTargetId = null;
+      }
+    }
+    collapsedComments.add(commentId);
+    renderInlineZones();
   }
 
   function renderInlineZones() {
@@ -2055,7 +2125,18 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
       blockZoneMap.get(targetBlock).comments.push(item);
     }
 
-    if (newCommentDraft) {
+    const existingNewInput = zonesLayer.querySelector('#omni-inline-new-comment-input');
+    if (existingNewInput && newCommentDraft) {
+      newCommentDraft.draftText = existingNewInput.value;
+    }
+    zonesLayer.querySelectorAll('.omni-inline-reply-input').forEach(inp => {
+      const cid = inp.getAttribute('data-comment-id');
+      if (cid) {
+        draftReplyTexts.set(cid, inp.value);
+      }
+    });
+
+    if (newCommentDraft && !newCommentDraft.collapsed) {
       const draftBlock =
         (newCommentDraft.blockEl && newCommentDraft.blockEl.isConnected
           ? newCommentDraft.blockEl
@@ -2383,8 +2464,43 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
     const matches = findMatchingItemsAtPoint(e.clientX, e.clientY);
     if (matches.length > 0) {
       const cid = matches[0].comment.id;
-      focusedCommentId = cid;
-      collapsedComments.delete(cid);
+      if (focusedCommentId === cid && !collapsedComments.has(cid)) {
+        collapsedComments.add(cid);
+      } else {
+        focusedCommentId = cid;
+        collapsedComments.delete(cid);
+      }
+      renderInlineZones();
+    }
+  });
+
+  // Invariant: Pressing Esc anywhere in the Markdown document dismisses an empty draft or hides an active draft/thread.
+  // Why: Ensures Esc works consistently even when focus is on a comment card header or outside the textarea.
+  // Example: Pressing Esc while a comment thread is expanded collapses it; pressing Esc with typed draft hides it.
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    if (activeConfigPopoverZoneId) {
+      e.preventDefault();
+      activeConfigPopoverZoneId = null;
+      renderInlineZones();
+      return;
+    }
+    if (newCommentDraft && !newCommentDraft.collapsed) {
+      e.preventDefault();
+      const inputEl = zonesLayer.querySelector('#omni-inline-new-comment-input');
+      handleEscapeOnNewCommentDraft(inputEl);
+      return;
+    }
+    if (focusedCommentId && !collapsedComments.has(focusedCommentId)) {
+      e.preventDefault();
+      collapsedComments.add(focusedCommentId);
+      renderInlineZones();
+      return;
+    }
+    const anyExpanded = activeComments.some(c => !collapsedComments.has(c.id));
+    if (anyExpanded) {
+      e.preventDefault();
+      activeComments.forEach(c => collapsedComments.add(c.id));
       renderInlineZones();
     }
   });
@@ -2583,6 +2699,9 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
       totalZoneCount: activeZones.length,
       threadCount: threads.length,
       visibleThreadCount: threads.filter(t => !t.isHidden).length,
+      hasNewDraft: Boolean(newCommentDraft && !newCommentDraft.collapsed),
+      hasHiddenDraft: Boolean(newCommentDraft && newCommentDraft.collapsed),
+      draftText: newCommentDraft?.draftText || '',
       highlightCount:
         (window.CSS && CSS.highlights && window.Highlight)
           ? (CSS.highlights.get('omni-comment')?.size || 0) +

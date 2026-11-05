@@ -78,11 +78,12 @@
   let author = 'user';
   let comments = [];
   let focusedId = null;
-  let draft = null; // { page, kind, rects, text }
+  let draft = null; // { page, kind, rects, text, draftText?, hidden? }
   let regionMode = false;
-  let replyState = null; // { commentId, targetId }
+  let replyState = null; // { commentId, targetId, draftText? }
   let hostConnected = false;
   const collapsed = new Set();
+  const draftReplies = new Map(); // commentId -> { text, targetId }
   const cardHeights = new Map();
 
   // ---------- helpers ----------
@@ -339,6 +340,19 @@
     const px = (e.clientX - pr.left) / pr.width;
     const py = (e.clientY - pr.top) / pr.height;
     const pageNumber = Number(page.getAttribute('data-page-number'));
+    if (
+      draft &&
+      draft.page === pageNumber &&
+      (draft.rects || []).some(r => px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h)
+    ) {
+      draft.hidden = !draft.hidden;
+      focusedId = draft.hidden ? null : '__draft';
+      render();
+      if (!draft.hidden) {
+        setTimeout(() => panel.querySelector('#omni-pdf-draft-input')?.focus(), 20);
+      }
+      return;
+    }
     const hit = comments.find(
       c =>
         !c.resolved &&
@@ -346,8 +360,12 @@
         (c.anchor.pdf.rects || []).some(r => px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h)
     );
     if (hit) {
-      focusedId = hit.id;
-      collapsed.delete(hit.id);
+      if (focusedId === hit.id && !collapsed.has(hit.id)) {
+        collapsed.add(hit.id);
+      } else {
+        focusedId = hit.id;
+        collapsed.delete(hit.id);
+      }
       render();
     }
   });
@@ -378,7 +396,8 @@
   }
 
   function startDraft(anchor) {
-    draft = anchor;
+    const existingText = draft && draft.draftText ? draft.draftText : '';
+    draft = { ...anchor, draftText: existingText, hidden: false };
     replyState = null;
     focusedId = '__draft';
     const sel = document.getSelection();
@@ -503,8 +522,21 @@
     });
     const draftInput = panel.querySelector('#omni-pdf-draft-input');
     const replyInput = panel.querySelector('#omni-pdf-reply-input');
-    const keepDraft = draftInput ? draftInput.value : '';
-    const keepReply = replyInput ? replyInput.value : '';
+    if (draftInput && draft) {
+      draft.draftText = draftInput.value;
+    }
+    if (replyInput && replyState) {
+      replyState.draftText = replyInput.value;
+      draftReplies.set(replyState.commentId, {
+        text: replyInput.value,
+        targetId: replyState.targetId
+      });
+    }
+    const keepDraft = draft && draft.draftText ? draft.draftText : '';
+    const keepReply =
+      replyState
+        ? (replyState.draftText ?? draftReplies.get(replyState.commentId)?.text ?? '')
+        : '';
     const initialCardY = (id, pdfAnchor) => {
       if (cardLastY.has(id)) return cardLastY.get(id);
       if (pdfAnchor) {
@@ -515,7 +547,7 @@
     };
     cardsEl.innerHTML =
       visible.map(c => threadHtml(c, initialCardY(c.id, c.anchor?.pdf))).join('') +
-      (draft ? draftHtml(initialCardY('__draft', draft)) : '');
+      (draft && !draft.hidden ? draftHtml(initialCardY('__draft', draft)) : '');
     if (keepDraft && panel.querySelector('#omni-pdf-draft-input')) panel.querySelector('#omni-pdf-draft-input').value = keepDraft;
     if (keepReply && panel.querySelector('#omni-pdf-reply-input')) panel.querySelector('#omni-pdf-reply-input').value = keepReply;
     panel.querySelector('.omni-pdf-count').textContent = '(' + comments.filter(c => !c.resolved).length + ')';
@@ -567,6 +599,7 @@
     const reply = { id: generateId(), content, author, createdAt: new Date().toISOString() };
     if (replyState && findThreadItem(c, replyState.targetId)) reply.inReplyTo = replyState.targetId;
     (c.replies = c.replies || []).push(reply);
+    draftReplies.delete(commentId);
     replyState = null;
     render();
     save();
@@ -599,18 +632,27 @@
         collapsed.has(id) ? collapsed.delete(id) : collapsed.add(id);
         render();
         return;
-      case 'reply':
+      case 'reply': {
         collapsed.delete(id);
-        replyState = { commentId: id, targetId: btn.getAttribute('data-reply-to') || null };
+        const savedReply = draftReplies.get(id);
+        replyState = {
+          commentId: id,
+          targetId: btn.getAttribute('data-reply-to') || savedReply?.targetId || null,
+          draftText: savedReply?.text || ''
+        };
         focusedId = id;
         render();
         setTimeout(() => panel.querySelector('#omni-pdf-reply-input')?.focus(), 20);
         return;
+      }
       case 'clear-target':
         if (replyState) replyState.targetId = null;
         render();
         return;
       case 'cancel-reply':
+        if (replyState && replyState.commentId) {
+          draftReplies.delete(replyState.commentId);
+        }
         replyState = null;
         render();
         return;
@@ -650,6 +692,44 @@
     }
   });
 
+  // Invariant: Pressing Esc on a PDF draft dismisses it if empty, or hides the draft card while keeping typed text if non-empty.
+  // Why: Prevents losing unposted draft text when the user presses Esc to hide the PDF comment composer.
+  // Example: User types "verify figure 2" in #omni-pdf-draft-input and presses Esc -> draft.hidden = true, draft.draftText = "verify figure 2".
+  function handleEscapeOnPdfDraft(inputEl) {
+    if (!draft) return;
+    const rawText = inputEl ? inputEl.value : (draft.draftText || '');
+    if (rawText.trim().length > 0) {
+      draft.draftText = rawText;
+      draft.hidden = true;
+      focusedId = null;
+    } else {
+      draft = null;
+      focusedId = null;
+    }
+    render();
+  }
+
+  // Invariant: Pressing Esc inside a PDF reply composer collapses the thread card and preserves any unposted reply text.
+  // Why: Existing PDF comment threads already have text, and any typed reply draft is preserved when the card is expanded again.
+  // Example: User types "fixed" in #omni-pdf-reply-input and presses Esc -> draftReplies keeps "fixed", collapsed adds commentId.
+  function handleEscapeOnPdfReply(inputEl) {
+    const cid = replyState && replyState.commentId;
+    const rawText = inputEl ? inputEl.value : (replyState?.draftText || '');
+    if (cid && rawText.trim().length > 0) {
+      replyState.draftText = rawText;
+      draftReplies.set(cid, { text: rawText, targetId: replyState.targetId });
+    } else {
+      if (cid) {
+        draftReplies.delete(cid);
+      }
+      replyState = null;
+    }
+    if (cid) {
+      collapsed.add(cid);
+    }
+    render();
+  }
+
   panel.addEventListener('keydown', e => {
     const isDraft = e.target.id === 'omni-pdf-draft-input';
     const isReply = e.target.id === 'omni-pdf-reply-input';
@@ -661,9 +741,8 @@
       else submitReply(replyState && replyState.commentId);
     } else if (e.key === 'Escape') {
       e.preventDefault();
-      if (isDraft) draft = null;
-      else replyState = null;
-      render();
+      if (isDraft) handleEscapeOnPdfDraft(e.target);
+      else handleEscapeOnPdfReply(e.target);
     }
   });
 
@@ -672,9 +751,14 @@
     chip.hidden = true;
     if (anchor) {
       startDraft(anchor);
+    } else if (draft && draft.hidden) {
+      draft.hidden = false;
+      focusedId = '__draft';
+      render();
+      setTimeout(() => panel.querySelector('#omni-pdf-draft-input')?.focus(), 20);
     } else {
       regionMode = !regionMode;
-      updateRegionUi();
+      render();
     }
   }
 
@@ -690,7 +774,7 @@
     return isCtrlEnter || isCtrlShiftM;
   }
 
-  // Invariant: Pressing Ctrl+Enter or Ctrl+Shift+M on a PDF page starts a text-selection comment or toggles region mode.
+  // Invariant: Pressing Ctrl+Enter or Ctrl+Shift+M on a PDF page starts a text-selection comment or toggles region mode; Esc dismisses or hides.
   // Why: Gives PDF viewers the same keyboard comment workflow as TextEditors and WYSIWYG Markdown without hijacking panel textareas.
   // Example: Select text on page 1 -> press Ctrl+Enter -> startDraft(anchor) opens and focuses #omni-pdf-draft-input.
   document.addEventListener('keydown', e => {
@@ -701,6 +785,25 @@
       e.preventDefault();
       e.stopPropagation();
       triggerPdfCommentFromSelectionOrRegion();
+      return;
+    }
+    if (e.key === 'Escape') {
+      if (regionMode) {
+        e.preventDefault();
+        regionMode = false;
+        render();
+      } else if (draft && !draft.hidden) {
+        e.preventDefault();
+        handleEscapeOnPdfDraft(panel.querySelector('#omni-pdf-draft-input'));
+      } else if (focusedId && !collapsed.has(focusedId)) {
+        e.preventDefault();
+        collapsed.add(focusedId);
+        render();
+      } else if (comments.some(c => !collapsed.has(c.id))) {
+        e.preventDefault();
+        comments.forEach(c => collapsed.add(c.id));
+        render();
+      }
     }
   });
 
@@ -842,11 +945,13 @@
     commentCount: comments.length,
     highlightCount: document.querySelectorAll('.omni-pdf-hl:not(.is-draft)').length,
     cardCount: cardsEl.querySelectorAll('.omni-pdf-card:not(.is-draft)').length,
-    hasDraft: Boolean(draft),
+    hasDraft: Boolean(draft && !draft.hidden),
+    hasHiddenDraft: Boolean(draft && draft.hidden),
+    draftText: draft?.draftText || '',
     hostConnected,
     regionMode,
     chipVisible: !chip.hidden,
-    comments: comments.map(c => ({ id: c.id, text: c.anchor?.text, kind: c.anchor?.pdf?.kind, page: c.anchor?.pdf?.page, replies: (c.replies || []).length, resolved: !!c.resolved }))
+    comments: comments.map(c => ({ id: c.id, text: c.anchor?.text, kind: c.anchor?.pdf?.kind, page: c.anchor?.pdf?.page, replies: (c.replies || []).length, resolved: !!c.resolved, collapsed: collapsed.has(c.id) }))
   });
   }
 })();
