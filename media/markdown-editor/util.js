@@ -497,7 +497,7 @@ function matchShortcut(hotkey, event) {
 
 const isInsideCodeMirrorTarget = (target) => {
     const node = target?.nodeType === 1 ? target : target?.parentElement;
-    return !!node?.closest?.(".vditor-code-block--cm .cm-editor");
+    return !!node?.closest?.(".vditor-code-block--cm .cm-editor, .omni-inline-zone, .omni-popover");
 };
 
 const isAddCommentShortcutEvent = (e) => {

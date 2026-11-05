@@ -23,6 +23,16 @@ const SUPPORTED_URI_SCHEMES = new Set([
 
 const INTERNAL_NON_EDITOR_LANGUAGES = new Set(['scminput']);
 
+const NON_DOCUMENT_URI_SCHEMES = new Set([
+  'comment',
+  'output',
+  'debug',
+  'vscode',
+  'webview-panel',
+  'walkThrough',
+  'walkThroughSnippet'
+]);
+
 // Invariant: Supports commenting in every standard VS Code editor language (code, config, prose, logs).
 // Why: With SQLite database storage as the default, comments never dirty or alter source code files.
 // Example: isSupportedCommentLanguage('python') => true, isSupportedCommentLanguage('typescript') => true.
@@ -44,11 +54,14 @@ export function isSupportedCommentUri(uri?: vscode.Uri): boolean {
   return SUPPORTED_URI_SCHEMES.has(uri.scheme) && Boolean(uri.path);
 }
 
-// Invariant: Returns true if the document is supported either by languageId or by URI scheme.
-// Why: Unifies document eligibility checks across decorators, providers, status bar, and commands.
-// Example: isSupportedCommentDocument(textDocument) => true for main.py, index.ts, notes.txt, or report.md.
+// Invariant: Returns true if the document is a real editor document and not an embedded comment/output input.
+// Why: VS Code comment input boxes use scheme 'comment' with languageId 'markdown' and must not be treated as host documents.
+// Example: isSupportedCommentDocument(textDocument) => true for report.md; false for comment://input.
 export function isSupportedCommentDocument(document?: vscode.TextDocument): boolean {
   if (!document) {
+    return false;
+  }
+  if (document.uri && NON_DOCUMENT_URI_SCHEMES.has(document.uri.scheme)) {
     return false;
   }
   return isSupportedCommentLanguage(document.languageId) || isSupportedCommentUri(document.uri);

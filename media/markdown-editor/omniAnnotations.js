@@ -950,12 +950,17 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
   }
 
   // 2. Inline Zones Overlay Layer (scroll-locked & clipped to the Markdown viewport, outside contenteditable)
+  // Invariant: Tag zonesLayer with vditor-cm-chrome so Vditor's P7() focus guard treats comment inputs as embedded editors.
+  // Why: Without vditor-cm-chrome, Vditor's focusHost/blur handlers call e[currentMode].element.focus() and steal focus from textareas.
+  // Example: Clicking #omni-inline-new-comment-input keeps focus inside the textarea instead of jumping back to Vditor.
   let zonesLayer = document.getElementById('omni-inline-zones-layer');
   if (!zonesLayer) {
     zonesLayer = document.createElement('div');
     zonesLayer.id = 'omni-inline-zones-layer';
-    zonesLayer.className = 'omni-inline-zones-layer';
+    zonesLayer.className = 'omni-inline-zones-layer vditor-cm-chrome';
     document.body.appendChild(zonesLayer);
+  } else {
+    zonesLayer.classList.add('vditor-cm-chrome');
   }
 
   // 2b. Dedicated Gutter Chip Layer (DOM-level bulletproof reliability across all block types & headings)
@@ -980,7 +985,10 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
     openAddCommentComposer(info.text, info.blockEl);
     selectionChip.hidden = true;
   };
-  selectionChip.addEventListener('mousedown', onChipTrigger);
+  selectionChip.addEventListener('mousedown', e => {
+    e.preventDefault();
+    e.stopPropagation();
+  });
   selectionChip.addEventListener('click', onChipTrigger);
   document.body.appendChild(selectionChip);
 
@@ -1153,6 +1161,33 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
     return getFallbackBlock(contentRoot);
   }
 
+  // Invariant: Returns true when an existing new-comment draft matches the requested anchor (or no new anchor was supplied).
+  // Why: Prevents duplicate command dispatches from wiping out an open or hidden draft and losing focus/typed text.
+  // Example: shouldReuseNewCommentDraft(draft, '') => true when draft is already open at "bold text".
+  function shouldReuseNewCommentDraft(draft, candidate) {
+    if (!draft) return false;
+    return !candidate || candidate === draft.anchorText;
+  }
+
+  function focusNewCommentDraftInput(targetBlock) {
+    setTimeout(() => {
+      const textarea = zonesLayer.querySelector('#omni-inline-new-comment-input');
+      const anchorInput = zonesLayer.querySelector(
+        '#omni-inline-new-comment-anchor:not([type="hidden"])'
+      );
+      if (textarea && (newCommentDraft?.anchorText || !anchorInput)) {
+        textarea.focus({ preventScroll: true });
+      } else if (anchorInput) {
+        anchorInput.focus({ preventScroll: true });
+      } else if (textarea) {
+        textarea.focus({ preventScroll: true });
+      }
+      if (targetBlock) {
+        targetBlock.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 30);
+  }
+
   function openAddCommentComposer(selectedText = '', preferredBlockEl = null) {
     const contentRoot = getContentRoot();
     const selInfo = getEditorSelectionInfo();
@@ -1160,23 +1195,27 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
       .replace(/[\u200B-\u200D\uFEFF]/g, '')
       .replace(/\u00A0/g, ' ')
       .trim();
+    const explicitBlock = preferredBlockEl || selInfo.blockEl;
     const targetBlock =
-      preferredBlockEl ||
-      selInfo.blockEl ||
+      explicitBlock ||
+      (candidate ? findBlockForAnchorText(candidate, contentRoot) : null) ||
+      newCommentDraft?.blockEl ||
       findBlockForAnchorText(candidate, contentRoot);
 
-    if (
-      newCommentDraft &&
-      newCommentDraft.collapsed &&
-      (!candidate || candidate === newCommentDraft.anchorText)
-    ) {
+    if (shouldReuseNewCommentDraft(newCommentDraft, candidate)) {
       newCommentDraft.collapsed = false;
-      if (targetBlock) {
+      if (candidate) {
+        newCommentDraft.anchorText = candidate;
+      }
+      if (explicitBlock) {
+        newCommentDraft.blockEl = explicitBlock;
+      } else if (!newCommentDraft.blockEl && targetBlock) {
         newCommentDraft.blockEl = targetBlock;
       }
     } else {
       newCommentDraft = {
         anchorText: candidate,
+        draftAnchorText: '',
         blockEl: targetBlock,
         draftText: '',
         collapsed: false
@@ -1184,18 +1223,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
     }
 
     renderInlineZones();
-    setTimeout(() => {
-      const textarea = zonesLayer.querySelector('#omni-inline-new-comment-input');
-      const anchorInput = zonesLayer.querySelector('#omni-inline-new-comment-anchor');
-      if (candidate && textarea) {
-        textarea.focus();
-      } else if (anchorInput) {
-        anchorInput.focus();
-      }
-      if (targetBlock) {
-        targetBlock.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
-    }, 30);
+    focusNewCommentDraftInput(newCommentDraft.blockEl || targetBlock);
   }
 
   window.__omniOpenAddComment = openAddCommentComposer;
@@ -1742,7 +1770,9 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
             !draft.anchorText
               ? `
             <div class="omni-inline-field">
-              <input id="omni-inline-new-comment-anchor" class="omni-inline-anchor-input" type="text" placeholder="Target text in Markdown..." value="" />
+              <input id="omni-inline-new-comment-anchor" class="omni-inline-anchor-input" type="text" placeholder="Target text in Markdown..." value="${escapeHtml(
+                draft.draftAnchorText || ''
+              )}" />
             </div>
           `
               : `<input id="omni-inline-new-comment-anchor" type="hidden" value="${escapeHtml(
@@ -1980,6 +2010,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
     });
 
     zonesLayer.querySelectorAll('.omni-inline-reply-input').forEach(input => {
+      isolateCommentInputEvents(input);
       const commentId = input.getAttribute('data-comment-id');
       const container = commentId
         ? zonesLayer.querySelector(`[data-reply-container="${CSS.escape(commentId)}"]`)
@@ -2002,6 +2033,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
       });
 
       input.addEventListener('keydown', e => {
+        e.stopPropagation();
         if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
           e.preventDefault();
           container?.querySelector('[data-action="submit-reply"]')?.click();
@@ -2010,14 +2042,31 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
           container?.querySelector('[data-action="submit-reply"]')?.click();
         } else if (e.key === 'Escape') {
           e.preventDefault();
-          e.stopPropagation();
           handleEscapeOnReplyInput(commentId, input);
         }
       });
     });
 
+    const newAnchorInput = zonesLayer.querySelector('#omni-inline-new-comment-anchor');
+    if (newAnchorInput && newAnchorInput.type === 'text') {
+      isolateCommentInputEvents(newAnchorInput);
+      newAnchorInput.addEventListener('input', () => {
+        if (newCommentDraft) {
+          newCommentDraft.draftAnchorText = newAnchorInput.value;
+        }
+      });
+      newAnchorInput.addEventListener('keydown', e => {
+        e.stopPropagation();
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          handleEscapeOnNewCommentDraft(zonesLayer.querySelector('#omni-inline-new-comment-input'));
+        }
+      });
+    }
+
     const newCommentInput = zonesLayer.querySelector('#omni-inline-new-comment-input');
     if (newCommentInput) {
+      isolateCommentInputEvents(newCommentInput);
       newCommentInput.addEventListener('input', () => {
         if (newCommentDraft) {
           newCommentDraft.draftText = newCommentInput.value;
@@ -2025,12 +2074,12 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
         syncZonePositions();
       });
       newCommentInput.addEventListener('keydown', e => {
+        e.stopPropagation();
         if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
           e.preventDefault();
           zonesLayer.querySelector('[data-action="submit-new-comment"]')?.click();
         } else if (e.key === 'Escape') {
           e.preventDefault();
-          e.stopPropagation();
           handleEscapeOnNewCommentDraft(newCommentInput);
         }
       });
@@ -2041,13 +2090,14 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
         `#omni-edit-input-${CSS.escape(activeEditCommentId)}`
       );
       if (editInput) {
+        isolateCommentInputEvents(editInput);
         editInput.addEventListener('keydown', e => {
+          e.stopPropagation();
           if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
             e.preventDefault();
             zonesLayer.querySelector('[data-action="save-edit"]')?.click();
           } else if (e.key === 'Escape') {
             e.preventDefault();
-            e.stopPropagation();
             const cid = activeEditCommentId;
             activeEditCommentId = null;
             if (cid) {
@@ -2060,7 +2110,44 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
     }
   }
 
-  // Invariant: Pressing Esc on a new comment draft dismisses it if empty, or hides it while preserving typed text if non-empty.
+  // Invariant: Stops keyboard, clipboard, and pointer events inside comment inputs from bubbling to Vditor or window.
+  // Why: Vditor's contenteditable and window shortcut listeners intercept keystrokes and paste events if they bubble up.
+  // Example: Typing or pressing Ctrl+V in #omni-inline-new-comment-input stays inside the textarea without triggering Vditor.
+  function isolateCommentInputEvents(inputEl) {
+    if (!inputEl) return;
+    const stopBubble = e => {
+      e.stopPropagation();
+    };
+    for (const evt of [
+      'mousedown',
+      'mouseup',
+      'click',
+      'dblclick',
+      'keyup',
+      'keypress',
+      'beforeinput',
+      'input',
+      'paste',
+      'cut',
+      'copy',
+      'compositionstart',
+      'compositionupdate',
+      'compositionend'
+    ]) {
+      inputEl.addEventListener(evt, stopBubble);
+    }
+  }
+
+  // Invariant: Returns true when the active DOM element is an editable input or textarea inside zonesLayer.
+  // Why: Prevents background Vditor DOM mutations from re-rendering zonesLayer while the user is typing a comment.
+  // Example: isCommentInputFocused() => true when #omni-inline-new-comment-input has focus.
+  function isCommentInputFocused() {
+    const active = document.activeElement;
+    if (!active || !zonesLayer.contains(active)) return false;
+    return active.tagName === 'TEXTAREA' || active.tagName === 'INPUT';
+  }
+
+  // Invariant: Pressing Esc on a new comment draft dismisses it if empty, or hides it while keeping typed text if non-empty.
   // Why: Prevents losing unposted comment text when the user presses Esc to hide the comment box.
   // Example: User types "check bounds" and presses Esc -> newCommentDraft.collapsed = true, draftText = "check bounds".
   function handleEscapeOnNewCommentDraft(inputEl) {
@@ -2125,9 +2212,24 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
       blockZoneMap.get(targetBlock).comments.push(item);
     }
 
+    const focusedInputEl = isCommentInputFocused() ? document.activeElement : null;
+    const focusedInputId = focusedInputEl ? focusedInputEl.id : '';
+    const focusedSelectionStart =
+      focusedInputEl && typeof focusedInputEl.selectionStart === 'number'
+        ? focusedInputEl.selectionStart
+        : null;
+    const focusedSelectionEnd =
+      focusedInputEl && typeof focusedInputEl.selectionEnd === 'number'
+        ? focusedInputEl.selectionEnd
+        : null;
+
     const existingNewInput = zonesLayer.querySelector('#omni-inline-new-comment-input');
     if (existingNewInput && newCommentDraft) {
       newCommentDraft.draftText = existingNewInput.value;
+    }
+    const existingAnchorInput = zonesLayer.querySelector('#omni-inline-new-comment-anchor');
+    if (existingAnchorInput && existingAnchorInput.type === 'text' && newCommentDraft) {
+      newCommentDraft.draftAnchorText = existingAnchorInput.value;
     }
     zonesLayer.querySelectorAll('.omni-inline-reply-input').forEach(inp => {
       const cid = inp.getAttribute('data-comment-id');
@@ -2200,6 +2302,23 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
     }
 
     bindZoneEvents();
+    if (focusedInputId) {
+      const restoredEl = zonesLayer.querySelector(`#${CSS.escape(focusedInputId)}`);
+      if (restoredEl && typeof restoredEl.focus === 'function') {
+        restoredEl.focus({ preventScroll: true });
+        if (
+          typeof focusedSelectionStart === 'number' &&
+          typeof focusedSelectionEnd === 'number' &&
+          typeof restoredEl.setSelectionRange === 'function'
+        ) {
+          try {
+            restoredEl.setSelectionRange(focusedSelectionStart, focusedSelectionEnd);
+          } catch {
+            // Ignore selection restoration errors on unsupported input types
+          }
+        }
+      }
+    }
     syncZonePositions();
     requestAnimationFrame(syncZonePositions);
   }
@@ -2609,6 +2728,10 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
       if (shouldRefresh) {
         if (modeDebounceTimer) clearTimeout(modeDebounceTimer);
         modeDebounceTimer = setTimeout(() => {
+          if (isCommentInputFocused()) {
+            syncZonePositions();
+            return;
+          }
           refreshHighlights();
           syncZonePositions();
         }, 80);

@@ -1601,12 +1601,17 @@ span[data-omni-inline-highlight="focused"],
 }
 
 /* Inline Zone Overlay Layer (scroll-synced to blocks inside the Markdown view) */
-.omni-inline-zones-layer {
-    position: fixed;
-    inset: 0;
-    pointer-events: none;
-    z-index: 9000;
-    overflow: hidden;
+.omni-inline-zones-layer,
+.omni-inline-zones-layer.vditor-cm-chrome {
+    position: fixed !important;
+    inset: 0 !important;
+    pointer-events: none !important;
+    z-index: 9000 !important;
+    overflow: hidden !important;
+    background: transparent !important;
+    border: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
 }
 
 .omni-inline-zone {
@@ -2137,6 +2142,14 @@ span[data-omni-inline-highlight="focused"],
     resize: vertical;
     outline: none;
     min-height: 48px;
+}
+
+.omni-inline-reply-input,
+.omni-inline-textarea,
+.omni-inline-anchor-input {
+    pointer-events: auto !important;
+    user-select: text !important;
+    -webkit-user-select: text !important;
 }
 
 .omni-inline-reply-input:focus,

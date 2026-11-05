@@ -27,7 +27,8 @@ body.omni-pdf-panel-hidden #viewerContainer {
 }
 #omni-pdf-panel.is-hidden .omni-pdf-panel__cards,
 #omni-pdf-panel.is-hidden .omni-pdf-panel__title,
-#omni-pdf-panel.is-hidden [data-action='toggle-region'] {
+#omni-pdf-panel.is-hidden [data-action='toggle-region'],
+#omni-pdf-panel.is-hidden [data-action='toggle-collapse-all'] {
   display: none;
 }
 .omni-pdf-panel__header {
@@ -44,7 +45,13 @@ body.omni-pdf-panel-hidden #viewerContainer {
 .omni-pdf-panel__cards {
   position: relative;
   flex: 1;
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+}
+.omni-pdf-panel__spacer {
+  width: 1px;
+  pointer-events: none;
 }
 .omni-pdf-card {
   position: absolute;
@@ -155,6 +162,11 @@ body.omni-pdf-panel-hidden #viewerContainer {
   padding-left: 8px;
   border-left: 2px solid rgba(127, 127, 127, 0.35);
 }
+.omni-pdf-replies-list {
+  max-height: 220px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
 .omni-pdf-reply-trigger {
   margin-top: 6px;
   width: 100%;
@@ -231,6 +243,37 @@ body.omni-pdf-panel-hidden #viewerContainer {
 }
 .omni-pdf-hl.is-draft {
   outline: 1px dashed #f59e0b;
+}
+
+.omni-pdf-connectors {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 55;
+  overflow: visible;
+}
+.omni-pdf-connector-line {
+  fill: none;
+  stroke: rgba(245, 158, 11, 0.42);
+  stroke-width: 1.5px;
+  stroke-dasharray: 4 3;
+  transition: stroke 0.12s ease, stroke-width 0.12s ease;
+}
+.omni-pdf-connector-line.is-focused {
+  stroke: #f59e0b;
+  stroke-width: 2.2px;
+  stroke-dasharray: none;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35));
+}
+.omni-pdf-connector-dot {
+  fill: rgba(245, 158, 11, 0.65);
+}
+.omni-pdf-connector-dot.is-focused {
+  fill: #f59e0b;
+  stroke: var(--vscode-editorWidget-background, #252526);
+  stroke-width: 1px;
 }
 
 .omni-pdf-chip {

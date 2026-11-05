@@ -328,11 +328,7 @@ export async function getActiveMarkdownContext(preferredUri?: vscode.Uri): Promi
 
   // 1. Check activeTextEditor first
   const activeEditor = vscode.window.activeTextEditor;
-  if (
-    activeEditor &&
-    (isMarkdownCompatibleLanguage(activeEditor.document.languageId) ||
-      isMarkdownCompatibleUri(activeEditor.document.uri))
-  ) {
+  if (activeEditor && isSupportedCommentDocument(activeEditor.document)) {
     lastActiveMarkdownUri = activeEditor.document.uri;
     return { document: activeEditor.document, editor: activeEditor };
   }
@@ -350,7 +346,7 @@ export async function getActiveMarkdownContext(preferredUri?: vscode.Uri): Promi
     );
     if (
       isMarkdownCompatibleUri(tabUri) ||
-      (existingDoc && isMarkdownCompatibleLanguage(existingDoc.languageId))
+      (existingDoc && isSupportedCommentDocument(existingDoc))
     ) {
       try {
         const document = existingDoc ?? (await vscode.workspace.openTextDocument(tabUri));
@@ -369,10 +365,8 @@ export async function getActiveMarkdownContext(preferredUri?: vscode.Uri): Promi
   }
 
   // 3. Check visible text editors
-  const visibleMdEditor = vscode.window.visibleTextEditors.find(
-    e =>
-      isMarkdownCompatibleLanguage(e.document.languageId) ||
-      isMarkdownCompatibleUri(e.document.uri)
+  const visibleMdEditor = vscode.window.visibleTextEditors.find(e =>
+    isSupportedCommentDocument(e.document)
   );
   if (visibleMdEditor) {
     lastActiveMarkdownUri = visibleMdEditor.document.uri;
@@ -1543,7 +1537,7 @@ export function activate(context: vscode.ExtensionContext) {
   // Listen for active editor changes
   context.subscriptions.push(
     vscode.window.onDidChangeActiveTextEditor(async editor => {
-      if (editor && (isMarkdownCompatibleLanguage(editor.document.languageId) || isMarkdownCompatibleUri(editor.document.uri))) {
+      if (editor && isSupportedCommentDocument(editor.document)) {
         lastActiveMarkdownUri = editor.document.uri;
         await refreshAll(editor);
       } else {
@@ -1577,10 +1571,7 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.workspace.onDidOpenTextDocument(async doc => {
       ensureGlyphMarginForDocument(doc);
-      if (
-        isMarkdownCompatibleLanguage(doc.languageId) ||
-        isMarkdownCompatibleUri(doc.uri)
-      ) {
+      if (isSupportedCommentDocument(doc)) {
         const ctx = await getActiveMarkdownContext();
         if (ctx && ctx.document.uri.toString() === doc.uri.toString()) {
           await refreshForContext(ctx.document, ctx.editor);
@@ -1592,10 +1583,7 @@ export function activate(context: vscode.ExtensionContext) {
   // Listen for document changes
   context.subscriptions.push(
     vscode.workspace.onDidChangeTextDocument(async event => {
-      if (
-        isMarkdownCompatibleLanguage(event.document.languageId) ||
-        isMarkdownCompatibleUri(event.document.uri)
-      ) {
+      if (isSupportedCommentDocument(event.document)) {
         commentService.clearCache(event.document);
         const editor = vscode.window.activeTextEditor;
         if (editor && editor.document === event.document) {
@@ -1613,7 +1601,7 @@ export function activate(context: vscode.ExtensionContext) {
   // Listen for document saves to reconcile anchors
   context.subscriptions.push(
     vscode.workspace.onDidSaveTextDocument(async document => {
-      if (isMarkdownCompatibleLanguage(document.languageId) || isMarkdownCompatibleUri(document.uri)) {
+      if (isSupportedCommentDocument(document)) {
         await commentService.reconcileAnchors(document);
         const ctx = await getActiveMarkdownContext();
         if (ctx && ctx.document.uri.toString() === document.uri.toString()) {
@@ -2268,13 +2256,17 @@ async function addCommentCommand(arg?: unknown) {
     }
 
     // Custom editor / viewer mode (e.g., "Markdown Editor")
+    // Invariant: Do not run focusActiveEditorGroup / clipboardCopyAction when opening the inline webview composer.
+    // Why: Stealing focus to the outer editor group and re-triggering openAddCommentInEditor 210ms later blurs the textarea.
+    // Example: Pressing Ctrl+Enter in Markdown Editor opens and keeps focus inside #omni-inline-new-comment-input.
     let anchorCandidate = options.selectedText;
-    if (!anchorCandidate) {
+    if (!anchorCandidate && options.openSidebar) {
       anchorCandidate = await captureSelectionFromCustomEditor(ctx.document);
     }
-    sidebarProvider.showAddCommentForm(Boolean(anchorCandidate), anchorCandidate, true);
+    if (options.openSidebar || anchorCandidate) {
+      sidebarProvider.showAddCommentForm(Boolean(anchorCandidate), anchorCandidate, true);
+    }
     if (!options.openSidebar) {
-      // Open the inline comment composer directly inside "Markdown Editor"
       await vscode.commands
         .executeCommand(
           'office.markdown.openAddCommentInEditor',
