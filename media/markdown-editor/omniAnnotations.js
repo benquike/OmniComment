@@ -1660,17 +1660,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
             <button type="button" class="omni-inline-header-btn omni-hover-action" data-action="thumbs-up" data-comment-id="${escapeHtml(
               comment.id
             )}" title="Thumbs up">
-              <i class="codicon codicon-thumbsup"></i>${thumbsCount > 0 ? `<span style="font-size:10px;margin-left:2px">${thumbsCount}</span>` : ''}
-            </button>
-            <button type="button" class="omni-inline-header-btn" data-action="open-reply" data-comment-id="${escapeHtml(
-              comment.id
-            )}" title="Reply">
-              <i class="codicon codicon-reply"></i>
-            </button>
-            <button type="button" class="omni-inline-header-btn" data-action="toggle-resolve" data-comment-id="${escapeHtml(
-              comment.id
-            )}" title="${comment.resolved ? 'Reopen comment' : 'Resolve comment'}">
-              <i class="codicon codicon-${comment.resolved ? 'issue-reopened' : 'check'}"></i>
+              <i class="codicon codicon-thumbsup"></i>${thumbsCount > 0 ? `<span class="omni-inline-thumbs-count">${thumbsCount}</span>` : ''}
             </button>
             <button type="button" class="omni-inline-header-btn omni-hover-action" data-action="start-edit" data-comment-id="${escapeHtml(
               comment.id
@@ -1681,6 +1671,16 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
               comment.id
             )}" title="Delete comment thread">
               <i class="codicon codicon-trash"></i>
+            </button>
+            <button type="button" class="omni-inline-header-btn" data-action="open-reply" data-comment-id="${escapeHtml(
+              comment.id
+            )}" title="Reply">
+              <i class="codicon codicon-reply"></i>
+            </button>
+            <button type="button" class="omni-inline-header-btn" data-action="toggle-resolve" data-comment-id="${escapeHtml(
+              comment.id
+            )}" title="${comment.resolved ? 'Reopen comment' : 'Resolve comment'}">
+              <i class="codicon codicon-${comment.resolved ? 'issue-reopened' : 'check'}"></i>
             </button>
             <button type="button" class="omni-inline-header-btn omni-collapse-chevron" data-action="toggle-collapse-comment" data-comment-id="${escapeHtml(
               comment.id
@@ -2679,8 +2679,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
       const isGutterClick =
         !e.isTrusted ||
         (e.clientX === 0 && e.clientY === 0) ||
-        e.clientX <= blockRect.left + 16 ||
-        e.clientX >= blockRect.right - 40;
+        e.clientX <= blockRect.left + 8;
       if (isGutterClick) {
         toggleCommentsForTarget(targetEl, commentRanges);
         return;

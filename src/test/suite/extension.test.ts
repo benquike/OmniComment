@@ -452,10 +452,16 @@ suite('Extension Test Suite', () => {
       const utilJs = fs.readFileSync(path.join(mdDir, 'util.js'), 'utf-8');
       const omniJs = fs.readFileSync(path.join(mdDir, 'omniAnnotations.js'), 'utf-8');
 
-      assert.ok(indexHtml.includes('index.js?v=0.3.14'), 'index.html should cache-bust index.js');
+      const indexCss = fs.readFileSync(path.join(mdDir, 'index.css'), 'utf-8');
+
+      assert.ok(indexHtml.includes('index.js?v=0.3.15'), 'index.html should cache-bust index.js');
       assert.ok(
-        indexJs.includes('omniAnnotations.js?v=0.3.14') && indexJs.includes('getVditor:'),
+        indexJs.includes('omniAnnotations.js?v=0.3.15') && indexJs.includes('getVditor:'),
         'index.js should cache-bust omniAnnotations.js and pass getVditor'
+      );
+      assert.ok(
+        !indexCss.includes('transition: opacity 0.12s ease, width 0.12s ease'),
+        'index.css must not animate .omni-hover-action width from 0 to 20px on hover'
       );
       assert.ok(
         !utilJs.includes('isMac ? true : undefined'),

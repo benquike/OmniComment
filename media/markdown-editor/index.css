@@ -1663,7 +1663,7 @@ span[data-omni-inline-highlight="focused"],
     border-radius: 6px;
     background: var(--vscode-editorWidget-background, var(--panel-background-color, #1f2328));
     box-shadow: 0 3px 12px rgba(0, 0, 0, 0.18);
-    overflow: hidden;
+    overflow: visible;
     transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
@@ -1676,10 +1676,11 @@ span[data-omni-inline-highlight="focused"],
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
+    gap: 8px;
     padding: 3px 8px;
     min-height: 26px;
     box-sizing: border-box;
+    border-radius: 5px 5px 0 0;
     background: color-mix(in srgb, var(--front-color, #ffffff) 5%, var(--vscode-editorWidget-background, var(--panel-background-color, #1f2328)));
     border-bottom: 1px solid var(--border-color, rgba(128, 128, 128, 0.18));
     user-select: none;
@@ -1731,18 +1732,23 @@ span[data-omni-inline-highlight="focused"],
     font-size: 12px;
     color: var(--front-color, #e6edf3);
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 120px;
 }
 
 .omni-inline-sep {
     opacity: 0.4;
     font-size: 10px;
     margin: 0 1px;
+    flex-shrink: 0;
 }
 
 .omni-inline-time {
     font-size: 11px;
     opacity: 0.6;
     white-space: nowrap;
+    flex-shrink: 0;
 }
 
 .omni-inline-status-badge {
@@ -1751,6 +1757,7 @@ span[data-omni-inline-highlight="focused"],
     border-radius: 3px;
     font-weight: 600;
     white-space: nowrap;
+    flex-shrink: 0;
 }
 
 .omni-inline-status-badge.is-resolved {
@@ -1812,7 +1819,7 @@ span[data-omni-inline-highlight="focused"],
 .omni-inline-thread__header-actions {
     display: flex;
     align-items: center;
-    gap: 3px;
+    gap: 2px;
     flex-shrink: 0;
 }
 
@@ -1821,38 +1828,41 @@ span[data-omni-inline-highlight="focused"],
     border: none;
     background: transparent;
     color: inherit;
-    opacity: 0.75;
-    width: 20px;
+    opacity: 0.78;
+    min-width: 20px;
+    width: auto;
     height: 20px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    flex-shrink: 0;
     border-radius: 3px;
     font-size: 11px;
     cursor: pointer;
-    padding: 0;
+    padding: 0 2px;
+    box-sizing: border-box;
     transition: opacity 0.12s ease, background 0.12s ease;
 }
 
+.omni-inline-thumbs-count {
+    font-size: 10px;
+    margin-left: 2px;
+    line-height: 1;
+}
+
+/* Keep fixed layout width at all times so hovering near Hide/Reply/Resolve never shifts buttons or resizes the card */
 .omni-hover-action {
-    opacity: 0 !important;
-    width: 0 !important;
-    overflow: hidden !important;
-    padding: 0 !important;
-    margin: 0 !important;
-    pointer-events: none !important;
-    transition: opacity 0.12s ease, width 0.12s ease !important;
+    opacity: 0.55;
+    pointer-events: auto;
+    transition: opacity 0.12s ease, background 0.12s ease;
 }
 
 .omni-inline-thread:hover .omni-hover-action {
-    opacity: 0.75 !important;
-    width: 20px !important;
-    pointer-events: auto !important;
-    padding: 0 !important;
+    opacity: 0.82;
 }
 
 .omni-inline-thread:hover .omni-hover-action:hover {
-    opacity: 1 !important;
+    opacity: 1;
 }
 
 .omni-inline-header-btn .codicon {
