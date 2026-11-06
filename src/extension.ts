@@ -109,6 +109,90 @@ function syncMarkdownEditorIntegration(extPath: string): void {
   }
 }
 
+function hasFullOfficeHostCommands(content: string): boolean {
+  const required = [
+    'office.markdown.focusOmniComment',
+    'office.markdown.focusMarkcoComment',
+    'office.markdown.openAddCommentInEditor',
+    'office.markdown.queryOmniInlineState',
+    'office.markdown.queryMarkcoInlineState',
+    'office.markdown.updateOmniCommentConfig',
+    'office.markdown.setOmniComments',
+    'office.pdf.omniEmit'
+  ];
+  return required.every(cmd => content.includes(cmd));
+}
+
+// Invariant: Normalizes the OmniComment command relay block inside cweijan.vscode-office/out/extension.js.
+// Why: Older partial patches registered only legacy Markco commands or lacked setOmniComments/omniEmit.
+// Example: Replaces any partial block between function zS(...) and function rj(t) with the complete relay block.
+function ensureOfficeHostCommandRegistration(officeOutExt: string): void {
+  if (!fs.existsSync(officeOutExt)) {
+    return;
+  }
+  const content = fs.readFileSync(officeOutExt, 'utf8');
+  if (hasFullOfficeHostCommands(content)) {
+    return;
+  }
+  const hook = 'function zS(t,e){for(let r of yP.values())r.emit(t,e)}';
+  const nextFn = 'function rj(t)';
+  const fullInjection =
+    'function zS(t,e){for(let r of yP.values())r.emit(t,e)}' +
+    'var xP=mt(require("vscode"));try{' +
+    'xP.commands.registerCommand("office.markdown.focusOmniComment",(t,e)=>{zS("focusOmniComment",{commentId:t,anchorText:e})});' +
+    'xP.commands.registerCommand("office.markdown.focusMarkcoComment",(t,e)=>{zS("focusOmniComment",{commentId:t,anchorText:e})});' +
+    'xP.commands.registerCommand("office.markdown.openAddCommentInEditor",t=>{zS("openAddCommentInEditor",{selectedText:t})});' +
+    'xP.commands.registerCommand("office.markdown.queryOmniInlineState",t=>{zS("queryOmniInlineState",t||{})});' +
+    'xP.commands.registerCommand("office.markdown.queryMarkcoInlineState",t=>{zS("queryOmniInlineState",t||{})});' +
+    'xP.commands.registerCommand("office.markdown.updateOmniCommentConfig",t=>{zS("updateOmniCommentConfig",t||{})});' +
+    'xP.commands.registerCommand("office.markdown.setOmniComments",t=>{zS("setOmniComments",t||{})});' +
+    'xP.commands.registerCommand("office.pdf.omniEmit",(t,e)=>{zS(t,e||{})})' +
+    '}catch{}';
+  const hookIdx = content.indexOf(hook);
+  const nextIdx = content.indexOf(nextFn, hookIdx);
+  if (hookIdx !== -1 && nextIdx !== -1) {
+    const updated = content.slice(0, hookIdx) + fullInjection + content.slice(nextIdx);
+    fs.writeFileSync(officeOutExt, updated, 'utf8');
+  }
+}
+
+// Invariant: Ensures cweijan.vscode-office/package.json declares *.md and *.markdown with default priority.
+// Why: Allows cweijan.markdownViewer to open both .md and .markdown files with full OmniComment support.
+// Example: Adds {"filenamePattern": "*.markdown"} to cweijan.markdownViewer selector if missing.
+function ensureOfficePackageJsonSelector(officeExtPath: string): void {
+  const pkgPath = path.join(officeExtPath, 'package.json');
+  if (!fs.existsSync(pkgPath)) {
+    return;
+  }
+  try {
+    const raw = fs.readFileSync(pkgPath, 'utf8');
+    const pkg = JSON.parse(raw);
+    const editors = pkg?.contributes?.customEditors;
+    if (!Array.isArray(editors)) {
+      return;
+    }
+    const mdEditor = editors.find((e: any) => e?.viewType === 'cweijan.markdownViewer');
+    if (!mdEditor || !Array.isArray(mdEditor.selector)) {
+      return;
+    }
+    let changed = false;
+    if (mdEditor.priority !== 'default') {
+      mdEditor.priority = 'default';
+      changed = true;
+    }
+    const hasMarkdown = mdEditor.selector.some((s: any) => s?.filenamePattern === '*.markdown');
+    if (!hasMarkdown) {
+      mdEditor.selector.push({ filenamePattern: '*.markdown' });
+      changed = true;
+    }
+    if (changed) {
+      fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, '\t'), 'utf8');
+    }
+  } catch {
+    // Ignore read-only or malformed package.json
+  }
+}
+
 function syncSingleMarkdownEditorInstallation(extPath: string, officeExtPath: string): void {
 
     const srcDir = path.join(extPath, 'media', 'markdown-editor');
@@ -146,39 +230,9 @@ function syncSingleMarkdownEditorInstallation(extPath: string, officeExtPath: st
       }
     }
 
-    // Ensure out/extension.js in cweijan.vscode-office registers omni and legacy commands
     const officeOutExt = path.join(officeExtPath, 'out', 'extension.js');
-    if (fs.existsSync(officeOutExt)) {
-      let content = fs.readFileSync(officeOutExt, 'utf8');
-      if (!content.includes('office.markdown.updateOmniCommentConfig')) {
-        if (content.includes('office.markdown.openAddCommentInEditor')) {
-          content = content.replace(
-            'office.markdown.openAddCommentInEditor",t=>{zS("openAddCommentInEditor",{selectedText:t})});',
-            'office.markdown.openAddCommentInEditor",t=>{zS("openAddCommentInEditor",{selectedText:t})});xP.commands.registerCommand("office.markdown.updateOmniCommentConfig",t=>{zS("updateOmniCommentConfig",t||{})});'
-          );
-          fs.writeFileSync(officeOutExt, content, 'utf8');
-        } else {
-          const hook = 'function zS(t,e){for(let r of yP.values())r.emit(t,e)}';
-          const injection =
-            'function zS(t,e){for(let r of yP.values())r.emit(t,e)}var xP=mt(require("vscode"));try{xP.commands.registerCommand("office.markdown.focusOmniComment",(t,e)=>{zS("focusOmniComment",{commentId:t,anchorText:e})});xP.commands.registerCommand("office.markdown.focusMarkcoComment",(t,e)=>{zS("focusOmniComment",{commentId:t,anchorText:e})});xP.commands.registerCommand("office.markdown.openAddCommentInEditor",t=>{zS("openAddCommentInEditor",{selectedText:t})});xP.commands.registerCommand("office.markdown.queryOmniInlineState",t=>{zS("queryOmniInlineState",t||{})});xP.commands.registerCommand("office.markdown.queryMarkcoInlineState",t=>{zS("queryOmniInlineState",t||{})});xP.commands.registerCommand("office.markdown.updateOmniCommentConfig",t=>{zS("updateOmniCommentConfig",t||{})})}catch{}';
-          if (content.includes(hook)) {
-            content = content.replace(hook, injection);
-            fs.writeFileSync(officeOutExt, content, 'utf8');
-          }
-        }
-      }
-      // Invariant: vscode-office relays office.markdown.setOmniComments to its Markdown webviews.
-      // Why: In database mode the webview gets comments from the extension, not from the document.
-      // Example: executeCommand('office.markdown.setOmniComments', { uri, comments }) -> webview event.
-      const configRegistration = 'zS("updateOmniCommentConfig",t||{})})';
-      if (!content.includes('office.markdown.setOmniComments') && content.includes(configRegistration)) {
-        content = content.replace(
-          configRegistration,
-          `${configRegistration};xP.commands.registerCommand("office.markdown.setOmniComments",t=>{zS("setOmniComments",t||{})})`
-        );
-        fs.writeFileSync(officeOutExt, content, 'utf8');
-      }
-    }
+    ensureOfficeHostCommandRegistration(officeOutExt);
+    ensureOfficePackageJsonSelector(officeExtPath);
     // Runs after the Markdown host patch: the PDF relay is registered next to its commands.
     syncPdfViewerIntegration(extPath, officeExtPath);
 }
@@ -486,6 +540,81 @@ export function ensureGlyphMarginForDocument(document?: vscode.TextDocument): vo
   }
 }
 
+const redirectingBuiltinMdUris = new Set<string>();
+
+function isBuiltinMarkdownCustomTab(tab: vscode.Tab): boolean {
+  const input = tab?.input as { viewType?: unknown; uri?: unknown } | undefined;
+  return Boolean(input && input.viewType === 'vscode.markdown.editor' && input.uri instanceof vscode.Uri);
+}
+
+// Invariant: Ensures *.md and *.markdown open in cweijan.markdownViewer instead of VS Code 1.144's built-in vscode.markdown.editor.
+// Why: VS Code 1.144 agentsWindow sets "*.md": "vscode.markdown.editor", which disables OmniComment inline annotations.
+// Example: ensureMarkdownEditorAssociation(extPath) sets workbench.editorAssociations["*.md"] = "cweijan.markdownViewer".
+function ensureMarkdownEditorAssociation(extPath: string): void {
+  if (isTestMode) {
+    return;
+  }
+  const officePaths = findPeerExtensionPaths(extPath, 'cweijan.vscode-office', 'cweijan.vscode-office-');
+  if (officePaths.length === 0) {
+    return;
+  }
+  try {
+    const wbConfig = vscode.workspace.getConfiguration('workbench');
+    const current = wbConfig.get<Record<string, string>>('editorAssociations') ?? {};
+    const mdAssoc = current['*.md'];
+    const markdownAssoc = current['*.markdown'];
+    const needsMd = !mdAssoc || mdAssoc === 'vscode.markdown.editor';
+    const needsMarkdown = !markdownAssoc || markdownAssoc === 'vscode.markdown.editor';
+    if (!needsMd && !needsMarkdown) {
+      return;
+    }
+    const next = { ...current };
+    if (needsMd) {
+      next['*.md'] = 'cweijan.markdownViewer';
+    }
+    if (needsMarkdown) {
+      next['*.markdown'] = 'cweijan.markdownViewer';
+    }
+    wbConfig.update('editorAssociations', next, vscode.ConfigurationTarget.Global).then(undefined, () => {});
+  } catch {
+    // Non-critical if settings update is unavailable
+  }
+}
+
+// Invariant: Automatically reopens any tab hijacked by vscode.markdown.editor in cweijan.markdownViewer when vscode-office is installed.
+// Why: Tabs opened before OmniComment activated or via explicit vscode.markdown.editor default lack OmniComment's webview overlay.
+// Example: Tab with viewType === 'vscode.markdown.editor' is reopened via vscode.openWith(uri, 'cweijan.markdownViewer').
+async function redirectBuiltinMarkdownEditorTabs(extPath: string): Promise<void> {
+  if (isTestMode || !vscode.window.tabGroups) {
+    return;
+  }
+  const officePaths = findPeerExtensionPaths(extPath, 'cweijan.vscode-office', 'cweijan.vscode-office-');
+  if (officePaths.length === 0) {
+    return;
+  }
+  for (const group of vscode.window.tabGroups.all) {
+    for (const tab of group.tabs) {
+      if (!isBuiltinMarkdownCustomTab(tab)) {
+        continue;
+      }
+      const uri = (tab.input as { uri: vscode.Uri }).uri;
+      const key = uri.toString();
+      if (redirectingBuiltinMdUris.has(key)) {
+        continue;
+      }
+      redirectingBuiltinMdUris.add(key);
+      try {
+        await vscode.commands.executeCommand('vscode.openWith', uri, 'cweijan.markdownViewer', group.viewColumn);
+        await vscode.window.tabGroups.close(tab, true).then(undefined, () => {});
+      } catch {
+        // Ignore if custom editor is unavailable
+      } finally {
+        setTimeout(() => redirectingBuiltinMdUris.delete(key), 1500);
+      }
+    }
+  }
+}
+
 export function activate(context: vscode.ExtensionContext) {
   isTestMode = context.extensionMode === vscode.ExtensionMode.Test;
   console.log('OmniComment extension is now active');
@@ -494,6 +623,8 @@ export function activate(context: vscode.ExtensionContext) {
 
   syncMarkdownEditorIntegration(context.extensionPath);
   syncStandalonePdfViewerIntegration(context.extensionPath);
+  ensureMarkdownEditorAssociation(context.extensionPath);
+  redirectBuiltinMarkdownEditorTabs(context.extensionPath).catch(() => {});
 
   // Initialize services
   // Invariant: Comments live in a per-workspace store in VS Code's private extension storage.
@@ -1553,12 +1684,14 @@ export function activate(context: vscode.ExtensionContext) {
   if (vscode.window.tabGroups) {
     context.subscriptions.push(
       vscode.window.tabGroups.onDidChangeTabs(async () => {
+        await redirectBuiltinMarkdownEditorTabs(context.extensionPath);
         const ctx = await getActiveMarkdownContext();
         if (ctx) {
           await refreshForContext(ctx.document, ctx.editor);
         }
       }),
       vscode.window.tabGroups.onDidChangeTabGroups(async () => {
+        await redirectBuiltinMarkdownEditorTabs(context.extensionPath);
         const ctx = await getActiveMarkdownContext();
         if (ctx) {
           await refreshForContext(ctx.document, ctx.editor);
@@ -2344,7 +2477,7 @@ async function refreshAll(editor: vscode.TextEditor) {
 
 // Invariant: Pushes a document's comments (and the storage mode) to Markdown Editor webviews.
 // Why: In database mode the webview cannot read comments from the markdown text any more.
-// Example: { uri: 'file:///w/a.md', storageMode: 'database', comments: [...], author: 'Hui' }.
+// Example: { uri: 'file:///w/a.md', storageMode: 'database', comments: [...], author: 'alice' }.
 async function pushCommentsToMarkdownEditor(
   document: vscode.TextDocument,
   webviewId?: string

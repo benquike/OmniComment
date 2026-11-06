@@ -2,7 +2,7 @@
   "name": "omnicomment",
   "displayName": "OmniComment - Universal Comments & Annotations",
   "description": "Universal commenting and inline annotation system for editors, web, and AI agents",
-  "version": "0.3.13",
+  "version": "0.3.14",
   "bin": {
     "omnicomment": "./bin/omnicomment",
     "omnicomment-mcp": "./bin/omnicomment-mcp"
@@ -38,10 +38,15 @@
     "onLanguage:properties",
     "onCommand:omnicomment.addComment",
     "onCommand:omnicomment.toggleSidebar",
+    "onCommand:omnicomment.webviewHello",
+    "onCommand:omnicomment.webviewSaveComments",
+    "onCommand:omnicomment.editorCommentAction",
     "onView:omnicomment.commentSidebar",
     "onCustomEditor:zaaack.markdown-editor",
     "onCustomEditor:cweijan.markdownViewer",
     "onCustomEditor:cweijan.officeViewer",
+    "onCustomEditor:vscode.markdown.editor",
+    "onCustomEditor:vscode.markdown.preview.editor",
     "onCustomEditor:pdf.view",
     "onCustomEditor:pdf.preview",
     "onStartupFinished"
@@ -67,6 +72,10 @@
       },
       "[skill]": {
         "editor.glyphMargin": true
+      },
+      "workbench.editorAssociations": {
+        "*.md": "cweijan.markdownViewer",
+        "*.markdown": "cweijan.markdownViewer"
       },
       "remote.extensionKind": {
         "tomoki1207.pdf": [
@@ -264,7 +273,7 @@
       ],
       "editor/title": [
         {
-          "when": "editorTextFocus || resourceScheme =~ /^(file|untitled|vscode-vfs|vscode-remote|git|vscode-notebook-cell)$/ || activeCustomEditorId == cweijan.markdownViewer || activeCustomEditorId == zaaack.markdown-editor || activeCustomEditorId == cweijan.officeViewer || activeCustomEditorId == pdf.view || activeCustomEditorId == pdf.preview",
+          "when": "editorTextFocus || resourceScheme =~ /^(file|untitled|vscode-vfs|vscode-remote|git|vscode-notebook-cell)$/ || activeCustomEditorId == cweijan.markdownViewer || activeCustomEditorId == zaaack.markdown-editor || activeCustomEditorId == cweijan.officeViewer || activeCustomEditorId == vscode.markdown.editor || activeCustomEditorId == pdf.view || activeCustomEditorId == pdf.preview",
           "command": "omnicomment.addComment",
           "group": "navigation@1"
         },
@@ -274,7 +283,7 @@
           "group": "navigation@2"
         },
         {
-          "when": "editorTextFocus || resourceScheme =~ /^(file|untitled|vscode-vfs|vscode-remote|git|vscode-notebook-cell)$/ || activeCustomEditorId == cweijan.markdownViewer || activeCustomEditorId == zaaack.markdown-editor || activeCustomEditorId == cweijan.officeViewer || activeCustomEditorId == pdf.view || activeCustomEditorId == pdf.preview",
+          "when": "editorTextFocus || resourceScheme =~ /^(file|untitled|vscode-vfs|vscode-remote|git|vscode-notebook-cell)$/ || activeCustomEditorId == cweijan.markdownViewer || activeCustomEditorId == zaaack.markdown-editor || activeCustomEditorId == cweijan.officeViewer || activeCustomEditorId == vscode.markdown.editor || activeCustomEditorId == pdf.view || activeCustomEditorId == pdf.preview",
           "command": "omnicomment.configureCommentBox",
           "group": "navigation@3"
         }
@@ -348,13 +357,13 @@
         "command": "omnicomment.addComment",
         "key": "ctrl+enter",
         "mac": "cmd+enter",
-        "when": "(editorTextFocus && !inCommentEditor) || activeCustomEditorId == cweijan.markdownViewer || activeCustomEditorId == zaaack.markdown-editor || activeCustomEditorId == cweijan.officeViewer || activeCustomEditorId == pdf.view || activeCustomEditorId == pdf.preview"
+        "when": "(editorTextFocus && !inCommentEditor) || activeCustomEditorId == cweijan.markdownViewer || activeCustomEditorId == zaaack.markdown-editor || activeCustomEditorId == cweijan.officeViewer || activeCustomEditorId == vscode.markdown.editor || activeCustomEditorId == pdf.view || activeCustomEditorId == pdf.preview"
       },
       {
         "command": "omnicomment.addComment",
         "key": "ctrl+shift+m",
         "mac": "cmd+shift+m",
-        "when": "(editorTextFocus && !inCommentEditor) || resourceScheme =~ /^(file|untitled|vscode-vfs|vscode-remote|git|vscode-notebook-cell)$/ || activeCustomEditorId == cweijan.markdownViewer || activeCustomEditorId == zaaack.markdown-editor || activeCustomEditorId == cweijan.officeViewer || activeCustomEditorId == pdf.view || activeCustomEditorId == pdf.preview"
+        "when": "(editorTextFocus && !inCommentEditor) || resourceScheme =~ /^(file|untitled|vscode-vfs|vscode-remote|git|vscode-notebook-cell)$/ || activeCustomEditorId == cweijan.markdownViewer || activeCustomEditorId == zaaack.markdown-editor || activeCustomEditorId == cweijan.officeViewer || activeCustomEditorId == vscode.markdown.editor || activeCustomEditorId == pdf.view || activeCustomEditorId == pdf.preview"
       },
       {
         "command": "omnicomment.inlineCancelComment",

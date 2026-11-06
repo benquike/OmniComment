@@ -1,11 +1,11 @@
 import { createReadAloud } from './readAloud.js';
-import { getToolbar, bindShortcut, createContextMenu, setAIAvailable, openToolbarExport } from "./util.js";
-import { observeWorkspaceAbsoluteImages, createMarkdownValueReader, restoreWorkspaceBaseUrls, } from "./imagePath.js";
+import { getToolbar, bindShortcut, createContextMenu, setAIAvailable, openToolbarExport } from "./util.js?v=0.3.14";
+import { observeWorkspaceAbsoluteImages, createMarkdownValueReader, restoreWorkspaceBaseUrls, } from "./imagePath.js?v=0.3.14";
 import { mapVscodeLanguageToVditorLang } from "./lang.js";
 import { bindLinkErrors } from "./linkError.js";
 import { refreshExportDialogProState } from "./exportDialog.js";
 import { toggleMarkmapView, refreshMarkmapProLock } from "./markmapView.js";
-import { initOmniAnnotations } from "./omniAnnotations.js?v=0.3.13";
+import { initOmniAnnotations } from "./omniAnnotations.js?v=0.3.14";
 
 
 const removeLockedDecorations = (root) => {
@@ -224,7 +224,10 @@ handler.on("open", async (md) => {
         typeof documentCacheId === 'string' && documentCacheId.includes(':')
           ? documentCacheId.slice(documentCacheId.indexOf(':') + 1)
           : '';
-      omniAnnotations = initOmniAnnotations(getMarkdownValue, { documentUri });
+      omniAnnotations = initOmniAnnotations(getMarkdownValue, {
+        documentUri,
+        getVditor: () => editor?.vditor
+      });
       setTimeout(() => omniAnnotations.refreshHighlights(content), 80);
       const { viewerSettings } = md;
       observeWorkspaceAbsoluteImages(document.getElementById('vditor'), workspaceBaseUrl);

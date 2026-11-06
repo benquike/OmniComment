@@ -1,6 +1,6 @@
 import { openExportDialog } from './exportDialog.js'
 import { getContextMenuI18n } from './context-menu-i18n.js'
-import { createMarkdownValueReader, restoreWorkspaceBaseUrls } from "./imagePath.js";
+import { createMarkdownValueReader, restoreWorkspaceBaseUrls } from "./imagePath.js?v=0.3.14";
 
 function loadRes(url) {
     return fetch(url).then(r => r.text())
@@ -566,7 +566,7 @@ export const bindShortcut = (handler, editor, workspaceBaseUrl = '') => {
                     break;
             }
         }
-    }, isMac ? true : undefined)
+    }, true)
 
     window.onresize = () => {
         document.getElementById('vditor').style.height = '100%'

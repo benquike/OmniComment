@@ -663,9 +663,29 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
   // Database storage mode: comments come from / go to the extension, never the markdown text.
   // null = legacy in-file mode (comments parsed from the <!-- omnicomment --> block).
   let externalStore = null; // { uri: string, comments: Comment[] }
+  let hostConnected = false;
+  let helloTimer = null;
   const webviewId = generateId();
   // URI of the document shown in this webview (from vscode-office's documentCacheId); '' if unknown.
   const documentUri = typeof options.documentUri === 'string' ? options.documentUri : '';
+
+  // Invariant: Ensures Vditor's active mode range is always initialized before focusing comment inputs.
+  // Why: Vditor's internal X(e) calls element.focus() if range is undefined when selection leaves Vditor.
+  // Example: Opening a draft before clicking the document initializes vditor.wysiwyg.range to offset 0.
+  function ensureVditorRange() {
+    const vditor = typeof options.getVditor === 'function' ? options.getVditor() : null;
+    const modeObj = vditor && vditor[vditor.currentMode];
+    const el = modeObj && modeObj.element;
+    if (!modeObj || !el || modeObj.range) return;
+    try {
+      const r = document.createRange();
+      r.setStart(el, 0);
+      r.collapse(true);
+      modeObj.range = r;
+    } catch {
+      // Ignore if Vditor element is not yet attached
+    }
+  }
 
   // Invariant: Comments for the current view come from the extension store when present.
   // Why: In database mode the markdown has no (authoritative) comment block.
@@ -683,10 +703,14 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
   function setExternalComments(payload) {
     if (!payload || typeof payload !== 'object') return;
     const myUri = externalStore?.uri || documentUri;
-    const addressedToMe =
-      (payload.webviewId && payload.webviewId === webviewId) ||
-      (!payload.webviewId && Boolean(myUri) && payload.uri === myUri);
-    if (!addressedToMe) return;
+    const isDirectMatch = Boolean(payload.webviewId && payload.webviewId === webviewId);
+    const isUriMatch = Boolean(!payload.webviewId && myUri && payload.uri === myUri);
+    if (!isDirectMatch && !isUriMatch) return;
+    hostConnected = true;
+    if (helloTimer) {
+      clearInterval(helloTimer);
+      helloTimer = null;
+    }
     if (payload.storageMode !== 'database') {
       externalStore = null;
     } else {
@@ -699,11 +723,23 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
     refreshHighlights();
   }
 
-  // Ask the extension which storage mode applies and for this document's comments.
-  if (window.vscodeEvent) {
-    // vscode-office relays emit('command', [id, ...args]) as executeCommand(id, ...args).
+  // Invariant: Retries webviewHello until OmniComment responds with setExternalComments.
+  // Why: Opening a Markdown tab can race OmniComment's activation on startup.
+  // Example: webviewHello sent at 0ms, 400ms, 800ms until setExternalComments sets hostConnected = true.
+  function sendWebviewHello() {
+    if (hostConnected || !window.vscodeEvent) return;
     window.vscodeEvent.emit('command', ['omnicomment.webviewHello', { webviewId, uri: documentUri }]);
   }
+  sendWebviewHello();
+  let helloAttempts = 0;
+  helloTimer = setInterval(() => {
+    if (hostConnected || ++helloAttempts > 8) {
+      clearInterval(helloTimer);
+      helloTimer = null;
+      return;
+    }
+    sendWebviewHello();
+  }, 400);
 
   // Collapse state inside the Markdown view
   const collapsedComments = new Set(); // commentIds whose inline box is collapsed to a 1-line header bar
@@ -787,6 +823,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
 
   // Inline new-comment draft state
   let newCommentDraft = null; // { anchorText: string, blockEl: Element | null }
+  let lastKnownSelection = { text: '', blockEl: null };
 
   // Hook into imagePath.js restoreWorkspaceBaseUrls so Vditor's getValue() and input() always preserve the latest comments block
   window.__omniSyncMarkdownBlock = function (md) {
@@ -1092,18 +1129,22 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
     );
   }
 
+  // Invariant: Checks whether the current DOM selection is a non-empty range inside contentRoot.
+  // Why: Distinguishes active user text selections in Markdown content from selections inside comment inputs.
+  // Example: hasNonEmptyContentSelection(sel, contentRoot) => true when "heading" is selected.
+  function hasNonEmptyContentSelection(selection, contentRoot) {
+    if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return false;
+    if (!contentRoot || zonesLayer.contains(selection.anchorNode)) return false;
+    return contentRoot.contains(selection.anchorNode) && contentRoot.contains(selection.focusNode);
+  }
+
   function getEditorSelectionInfo() {
     const selection = document.getSelection();
     const contentRoot = getContentRoot();
     if (!selection || !contentRoot) {
       return { text: '', blockEl: null };
     }
-    if (
-      selection.rangeCount > 0 &&
-      !selection.isCollapsed &&
-      contentRoot.contains(selection.anchorNode) &&
-      contentRoot.contains(selection.focusNode)
-    ) {
+    if (hasNonEmptyContentSelection(selection, contentRoot)) {
       const raw = selection
         .toString()
         .replace(/[\u200B-\u200D\uFEFF]/g, '')
@@ -1111,8 +1152,16 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
         .trim();
       const blockEl = resolveBlockElement(selection.anchorNode, contentRoot);
       if (raw) {
+        lastKnownSelection = { text: raw, blockEl };
         return { text: raw, blockEl };
       }
+    }
+    if (
+      lastKnownSelection.text &&
+      lastKnownSelection.blockEl &&
+      contentRoot.contains(lastKnownSelection.blockEl)
+    ) {
+      return { text: lastKnownSelection.text, blockEl: lastKnownSelection.blockEl };
     }
     if (selection.anchorNode && contentRoot.contains(selection.anchorNode)) {
       const blockEl = resolveBlockElement(selection.anchorNode, contentRoot);
@@ -1169,26 +1218,65 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
     return !candidate || candidate === draft.anchorText;
   }
 
+  // Invariant: Submits an active inline comment, reply, or edit input when Ctrl+Enter is routed via the host command.
+  // Why: VS Code's workbench ctrl+enter keybinding dispatches openAddCommentInEditor('') before webview keydown fires.
+  // Example: Pressing Ctrl+Enter while typing in #omni-inline-new-comment-input submits the draft immediately.
+  function submitFocusedCommentInputIfReady(selectedText, preferredBlockEl) {
+    if (selectedText || preferredBlockEl) return false;
+    const active = document.activeElement;
+    if (active && active.id === 'omni-inline-new-comment-input') {
+      if (active.value.trim()) {
+        zonesLayer.querySelector('[data-action="submit-new-comment"]')?.click();
+      }
+      return true;
+    }
+    if (active && active.classList?.contains('omni-inline-reply-input')) {
+      if (active.value.trim()) {
+        const cid = active.getAttribute('data-comment-id');
+        const container = cid
+          ? zonesLayer.querySelector(`[data-reply-container="${CSS.escape(cid)}"]`)
+          : null;
+        container?.querySelector('[data-action="submit-reply"]')?.click();
+      }
+      return true;
+    }
+    if (active && active.id?.startsWith('omni-edit-input-')) {
+      if (active.value.trim()) {
+        zonesLayer.querySelector('[data-action="save-edit"]')?.click();
+      }
+      return true;
+    }
+    return false;
+  }
+
+  function applyDraftInputFocus(targetBlock) {
+    ensureVditorRange();
+    const textarea = zonesLayer.querySelector('#omni-inline-new-comment-input');
+    const anchorInput = zonesLayer.querySelector(
+      '#omni-inline-new-comment-anchor:not([type="hidden"])'
+    );
+    if (textarea && (newCommentDraft?.anchorText || !anchorInput)) {
+      textarea.focus({ preventScroll: true });
+    } else if (anchorInput) {
+      anchorInput.focus({ preventScroll: true });
+    } else if (textarea) {
+      textarea.focus({ preventScroll: true });
+    }
+    if (targetBlock) {
+      targetBlock.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }
+
   function focusNewCommentDraftInput(targetBlock) {
-    setTimeout(() => {
-      const textarea = zonesLayer.querySelector('#omni-inline-new-comment-input');
-      const anchorInput = zonesLayer.querySelector(
-        '#omni-inline-new-comment-anchor:not([type="hidden"])'
-      );
-      if (textarea && (newCommentDraft?.anchorText || !anchorInput)) {
-        textarea.focus({ preventScroll: true });
-      } else if (anchorInput) {
-        anchorInput.focus({ preventScroll: true });
-      } else if (textarea) {
-        textarea.focus({ preventScroll: true });
-      }
-      if (targetBlock) {
-        targetBlock.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
-    }, 30);
+    applyDraftInputFocus(null);
+    setTimeout(() => applyDraftInputFocus(targetBlock), 40);
   }
 
   function openAddCommentComposer(selectedText = '', preferredBlockEl = null) {
+    if (submitFocusedCommentInputIfReady(selectedText, preferredBlockEl)) {
+      return;
+    }
+    ensureVditorRange();
     const contentRoot = getContentRoot();
     const selInfo = getEditorSelectionInfo();
     const candidate = (selectedText || selInfo.text || '')
@@ -1939,6 +2027,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
             break;
           case 'cancel-new-comment':
             newCommentDraft = null;
+            lastKnownSelection = { text: '', blockEl: null };
             renderInlineZones();
             break;
           case 'configure-comment-box':
@@ -1964,6 +2053,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
             const content = contentEl ? contentEl.value.trim() : '';
             if (content) {
               newCommentDraft = null;
+              lastKnownSelection = { text: '', blockEl: null };
               applyLocalCommentAction({
                 type: 'addComment',
                 anchorText,
@@ -2256,6 +2346,23 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
 
     zonesLayer.replaceChildren();
     activeZones = [];
+
+    // Invariant: Mount a hidden Vditor overlay sentinel whenever an inline comment composer is open.
+    // Why: Vditor's window focus handler (bve -> j1 -> Sve) calls element.focus() unless an overlay sentinel is present.
+    // Example: Clicking into #omni-inline-new-comment-input from outside the webview keeps focus in the textarea.
+    const hasOpenComposer = Boolean(
+      (newCommentDraft && !newCommentDraft.collapsed) ||
+        activeReplyCommentId ||
+        activeEditCommentId
+    );
+    if (hasOpenComposer) {
+      ensureVditorRange();
+      const focusGuard = document.createElement('span');
+      focusGuard.className = 'vditor-settings-panel__floating-menu';
+      focusGuard.style.display = 'none';
+      focusGuard.setAttribute('aria-hidden', 'true');
+      zonesLayer.appendChild(focusGuard);
+    }
 
     let zoneCounter = 0;
     for (const [blockEl, group] of blockZoneMap.entries()) {
@@ -2627,14 +2734,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
   function updateSelectionChip() {
     const selection = document.getSelection();
     const contentRoot = getContentRoot();
-    if (
-      !selection ||
-      selection.rangeCount === 0 ||
-      selection.isCollapsed ||
-      !contentRoot ||
-      !contentRoot.contains(selection.anchorNode) ||
-      zonesLayer.contains(selection.anchorNode)
-    ) {
+    if (!hasNonEmptyContentSelection(selection, contentRoot)) {
       selectionChip.hidden = true;
       return;
     }
@@ -2646,6 +2746,8 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
       selectionChip.hidden = true;
       return;
     }
+    const blockEl = resolveBlockElement(selection.anchorNode, contentRoot);
+    lastKnownSelection = { text, blockEl };
     const range = selection.getRangeAt(0);
     let rect = range.getBoundingClientRect();
     if (!rect || (rect.width === 0 && rect.height === 0)) {

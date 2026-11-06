@@ -428,5 +428,48 @@ suite('Extension Test Suite', () => {
       const agentCmd = commands.find(c => c.command === 'omnicomment.agent.getComments');
       assert.strictEqual(agentCmd?.category, 'OmniComment');
     });
+
+    // Topology: package.json configurationDefaults + media/markdown-editor/{index.html,index.js,util.js,omniAnnotations.js}
+    // Expected: *.md defaults to cweijan.markdownViewer, scripts bust cache with ?v=0.3.14, util.js captures keydown on all OSes, and omniAnnotations.js prevents Vditor focus theft and webviewHello races.
+    test('Markdown Editor integration should configure editorAssociations, cache-busting, and Vditor focus/shortcut guards', () => {
+      const extension =
+        vscode.extensions.getExtension('benquike.omnicomment') ||
+        vscode.extensions.getExtension('OrenMaoz.omnicomment');
+      const extensionPath = extension?.extensionPath ?? path.resolve(__dirname, '../../..');
+      const packageJson = JSON.parse(
+        fs.readFileSync(path.join(extensionPath, 'package.json'), 'utf-8')
+      );
+
+      const editorAssoc =
+        packageJson.contributes?.configurationDefaults?.['workbench.editorAssociations'];
+      assert.ok(editorAssoc, 'workbench.editorAssociations configurationDefault missing');
+      assert.strictEqual(editorAssoc['*.md'], 'cweijan.markdownViewer');
+      assert.strictEqual(editorAssoc['*.markdown'], 'cweijan.markdownViewer');
+
+      const mdDir = path.join(extensionPath, 'media', 'markdown-editor');
+      const indexHtml = fs.readFileSync(path.join(mdDir, 'index.html'), 'utf-8');
+      const indexJs = fs.readFileSync(path.join(mdDir, 'index.js'), 'utf-8');
+      const utilJs = fs.readFileSync(path.join(mdDir, 'util.js'), 'utf-8');
+      const omniJs = fs.readFileSync(path.join(mdDir, 'omniAnnotations.js'), 'utf-8');
+
+      assert.ok(indexHtml.includes('index.js?v=0.3.14'), 'index.html should cache-bust index.js');
+      assert.ok(
+        indexJs.includes('omniAnnotations.js?v=0.3.14') && indexJs.includes('getVditor:'),
+        'index.js should cache-bust omniAnnotations.js and pass getVditor'
+      );
+      assert.ok(
+        !utilJs.includes('isMac ? true : undefined'),
+        'util.js must use capture phase for keydown on all platforms so Vditor does not swallow Ctrl+Enter on Linux'
+      );
+      assert.ok(omniJs.includes('ensureVditorRange'), 'omniAnnotations.js should seed Vditor range');
+      assert.ok(
+        omniJs.includes('vditor-settings-panel__floating-menu'),
+        'omniAnnotations.js should mount floating-menu guard while composer is open'
+      );
+      assert.ok(
+        omniJs.includes('sendWebviewHello') && omniJs.includes('submitFocusedCommentInputIfReady'),
+        'omniAnnotations.js should retry webviewHello and submit focused comment input on Ctrl+Enter'
+      );
+    });
   });
 });

@@ -941,7 +941,27 @@
     }
   });
 
+  function submitFocusedPdfInputIfReady() {
+    const active = document.activeElement;
+    if (!active) return false;
+    if (active.id === 'omni-pdf-draft-input' && String(active.value || '').trim()) {
+      submitDraft();
+      return true;
+    }
+    if (active.id === 'omni-pdf-reply-input' && String(active.value || '').trim()) {
+      submitReply(replyState && replyState.commentId);
+      return true;
+    }
+    return false;
+  }
+
   function triggerPdfCommentFromSelectionOrRegion() {
+    // Invariant: Pressing Ctrl+Enter while typing in a PDF draft/reply box submits the comment even when routed via VS Code keybindings.
+    // Why: VS Code's workbench ctrl+enter keybinding for activeCustomEditorId == pdf.view/pdf.preview dispatches triggerAddComment.
+    // Example: Type in #omni-pdf-draft-input -> press Ctrl+Enter -> submitFocusedPdfInputIfReady() calls submitDraft().
+    if (submitFocusedPdfInputIfReady()) {
+      return;
+    }
     const anchor = regionMode ? null : selectionToAnchor();
     chip.hidden = true;
     if (anchor) {
