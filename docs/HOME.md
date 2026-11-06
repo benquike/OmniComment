@@ -6,12 +6,13 @@
 
 ### Universal In-Context Comments, Highlights, and Collaboration for Humans & AI
 
-[![Version](https://img.shields.io/badge/version-0.3.4-blue.svg?style=flat-square)](https://github.com/benquike/OmniComment)
+[![Version](https://img.shields.io/badge/version-0.3.15-blue.svg?style=flat-square)](https://github.com/benquike/OmniComment)
 [![License: MIT](https://img.shields.io/badge/License-MIT-emerald.svg?style=flat-square)](../LICENSE)
-[![Tests: 126 Passing](https://img.shields.io/badge/tests-126%20passing-brightgreen.svg?style=flat-square)](../src/test/)
+[![Tests: 131 Passing](https://img.shields.io/badge/tests-131%20passing-brightgreen.svg?style=flat-square)](../src/test/)
 [![VS Code](https://img.shields.io/badge/VS%20Code-^1.85.0-007ACC.svg?style=flat-square&logo=visual-studio-code)](https://marketplace.visualstudio.com/)
 [![Web Component](https://img.shields.io/badge/Web%20Component-%3Comni--comment%3E-orange.svg?style=flat-square)](INTEGRATION_GUIDE.md)
 [![Agent Ready](https://img.shields.io/badge/AI%20Agent-CLI%20%7C%20MCP%20%7C%20API-purple.svg?style=flat-square)](AGENT_API.md)
+[![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-FFDD00?style=flat-square&logo=buy-me-a-coffee&logoColor=black)](https://www.buymeacoffee.com/benquike)
 
 [**Tutorial**](TUTORIAL.md) · [**API Reference**](API_REFERENCE.md) · [**Web Apps**](WEBAPP_GUIDE.md) · [**Chrome Extension**](CHROME_EXTENSION_GUIDE.md) · [**Terminal TUI**](TUI_APPS_GUIDE.md) · [**VS Code Modes**](VSCODE_MODES_GUIDE.md) · [**Presets**](CONFIGURATION_PRESETS.md) · [**Architecture**](ARCHITECTURE.md)
 
