@@ -117,14 +117,33 @@ function hasFullOfficeHostCommands(content: string): boolean {
     'office.markdown.queryOmniInlineState',
     'office.markdown.queryMarkcoInlineState',
     'office.markdown.updateOmniCommentConfig',
+    'office.markdown.toggleCollapseAllOmniComments',
     'office.markdown.setOmniComments',
-    'office.pdf.omniEmit'
+    'office.pdf.omniEmit',
+    'Gr.window.showTextDocument(i,{viewColumn:Q,preview:!1})'
   ];
   return required.every(cmd => content.includes(cmd));
 }
 
+// Invariant: Patches vscode-office's switchEditor and editInVSCode handlers to open VS Code's built-in text editor via showTextDocument.
+// Why: When workbench.editorAssociations maps *.md to cweijan.markdownViewer, vscode.openWith(uri, "default") re-opens the custom viewer instead of the raw text editor.
+// Example: Clicking the top-right Edit icon (office.markdown.switch or edit-in-vscode) opens the raw markdown source in VS Code's text editor.
+function applyOfficeSwitchEditorPatch(source: string): string {
+  const legacyEditInVscode =
+    '.on("editInVSCode",M=>{let Q=M?Gr.ViewColumn.Active:Gr.ViewColumn.Beside;Gr.commands.executeCommand("vscode.openWith",i,"default",Q)})';
+  const patchedEditInVscode =
+    '.on("editInVSCode",M=>{let Q=M?Gr.ViewColumn.Active:Gr.ViewColumn.Beside;Gr.window.showTextDocument(i,{viewColumn:Q,preview:!1})})';
+  const legacySwitchEditor =
+    'switchEditor(e){let r=jd.window.activeTextEditor;e||(e=r?.document.uri);let n=r?"cweijan.markdownViewer":"default";jd.commands.executeCommand("vscode.openWith",e,n)}';
+  const patchedSwitchEditor =
+    'switchEditor(e){let r=jd.window.activeTextEditor;e||(e=r?.document.uri||GA.activeDocument?.uri);if(!e)return;let n=r&&r.document?.uri?.toString()===e.toString()?"cweijan.markdownViewer":"default";n==="default"?jd.window.showTextDocument(e,{preview:!1}):jd.commands.executeCommand("vscode.openWith",e,n)}';
+  return source
+    .replace(legacyEditInVscode, patchedEditInVscode)
+    .replace(legacySwitchEditor, patchedSwitchEditor);
+}
+
 // Invariant: Normalizes the OmniComment command relay block inside cweijan.vscode-office/out/extension.js.
-// Why: Older partial patches registered only legacy Markco commands or lacked setOmniComments/omniEmit.
+// Why: Older partial patches registered only legacy Markco commands or lacked setOmniComments/omniEmit/switchEditor fixes.
 // Example: Replaces any partial block between function zS(...) and function rj(t) with the complete relay block.
 function ensureOfficeHostCommandRegistration(officeOutExt: string): void {
   if (!fs.existsSync(officeOutExt)) {
@@ -145,13 +164,18 @@ function ensureOfficeHostCommandRegistration(officeOutExt: string): void {
     'xP.commands.registerCommand("office.markdown.queryOmniInlineState",t=>{zS("queryOmniInlineState",t||{})});' +
     'xP.commands.registerCommand("office.markdown.queryMarkcoInlineState",t=>{zS("queryOmniInlineState",t||{})});' +
     'xP.commands.registerCommand("office.markdown.updateOmniCommentConfig",t=>{zS("updateOmniCommentConfig",t||{})});' +
+    'xP.commands.registerCommand("office.markdown.toggleCollapseAllOmniComments",t=>{zS("toggleCollapseAllOmniComments",t||{})});' +
     'xP.commands.registerCommand("office.markdown.setOmniComments",t=>{zS("setOmniComments",t||{})});' +
     'xP.commands.registerCommand("office.pdf.omniEmit",(t,e)=>{zS(t,e||{})})' +
     '}catch{}';
   const hookIdx = content.indexOf(hook);
   const nextIdx = content.indexOf(nextFn, hookIdx);
+  let updated = content;
   if (hookIdx !== -1 && nextIdx !== -1) {
-    const updated = content.slice(0, hookIdx) + fullInjection + content.slice(nextIdx);
+    updated = content.slice(0, hookIdx) + fullInjection + content.slice(nextIdx);
+  }
+  updated = applyOfficeSwitchEditorPatch(updated);
+  if (updated !== content) {
     fs.writeFileSync(officeOutExt, updated, 'utf8');
   }
 }
@@ -1364,7 +1388,26 @@ export function activate(context: vscode.ExtensionContext) {
       if (ctx) {
         inlineCommentController.toggleAllThreads(ctx.document.uri);
       }
-    })
+      await vscode.commands
+        .executeCommand('office.markdown.toggleCollapseAllOmniComments')
+        .then(undefined, () => {});
+    }),
+    vscode.commands.registerCommand(
+      'omnicomment.editInVSCode',
+      async (arg?: { active?: boolean; uri?: string } | vscode.Uri) => {
+        const preferredUri =
+          arg instanceof vscode.Uri ? arg : toVscodeUri((arg as { uri?: unknown })?.uri);
+        const ctx = await getActiveMarkdownContext(preferredUri);
+        if (!ctx) {
+          return;
+        }
+        const isBeside = Boolean(
+          arg && typeof arg === 'object' && 'active' in arg && arg.active === false
+        );
+        const viewColumn = isBeside ? vscode.ViewColumn.Beside : vscode.ViewColumn.Active;
+        await vscode.window.showTextDocument(ctx.document, { viewColumn, preview: false });
+      }
+    )
   );
 
   // Helper for agent API commands to locate target document
@@ -2102,6 +2145,7 @@ export async function configureCommentBoxHandler(): Promise<void> {
   } else if (picked.action === 'settings') {
     await vscode.commands.executeCommand('workbench.action.openSettings', '@ext:benquike.omnicomment');
   }
+  await broadcastCommentBoxConfig();
 }
 
 // Invariant: Saves comment box configuration parameters submitted from the webview into VS Code settings.
@@ -2136,6 +2180,7 @@ export async function saveCommentBoxConfigHandler(newConfig: Partial<CommentBoxC
   if (newConfig.defaultAuthor !== undefined) {
     await config.update('commentBox.defaultAuthor', newConfig.defaultAuthor, vscode.ConfigurationTarget.Global);
   }
+  await broadcastCommentBoxConfig();
 }
 
 // Invariant: Reads omnicomment.storage; anything other than "inFile" means the database.
@@ -2487,7 +2532,8 @@ async function pushCommentsToMarkdownEditor(
     uri: document.uri.toString(),
     storageMode: getCommentStorageMode(),
     comments: commentService.getComments(document),
-    author: await commentService.getGitUserName(document)
+    author: await commentService.getGitUserName(document),
+    commentBoxConfig: getCommentBoxConfig()
   };
   await vscode.commands
     .executeCommand('office.markdown.setOmniComments', payload)
@@ -2633,6 +2679,8 @@ export async function queryMarkdownEditorInlineStateForTesting(
     isCollapsed: boolean;
     isHidden?: boolean;
     isResolved: boolean;
+    isEditing?: boolean;
+    isConfigOpen?: boolean;
     text: string;
     replyCount: number;
     hasReplyBox: boolean;

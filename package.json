@@ -2,7 +2,7 @@
   "name": "omnicomment",
   "displayName": "OmniComment - Universal Comments & Annotations",
   "description": "Universal commenting and inline annotation system for editors, web, and AI agents",
-  "version": "0.3.15",
+  "version": "0.3.16",
   "bin": {
     "omnicomment": "./bin/omnicomment",
     "omnicomment-mcp": "./bin/omnicomment-mcp"
@@ -41,6 +41,10 @@
     "onCommand:omnicomment.webviewHello",
     "onCommand:omnicomment.webviewSaveComments",
     "onCommand:omnicomment.editorCommentAction",
+    "onCommand:omnicomment.configureCommentBox",
+    "onCommand:omnicomment.saveCommentBoxConfig",
+    "onCommand:omnicomment.editInVSCode",
+    "onCommand:omnicomment.toggleCollapseAllComments",
     "onView:omnicomment.commentSidebar",
     "onCustomEditor:zaaack.markdown-editor",
     "onCustomEditor:cweijan.markdownViewer",
@@ -242,7 +246,14 @@
       {
         "command": "omnicomment.configureCommentBox",
         "title": "Configure Comment Box...",
-        "category": "OmniComment"
+        "category": "OmniComment",
+        "icon": "$(settings-gear)"
+      },
+      {
+        "command": "omnicomment.editInVSCode",
+        "title": "Edit Markdown in VS Code Text Editor",
+        "category": "OmniComment",
+        "icon": "$(edit)"
       }
     ],
     "menus": {
@@ -278,7 +289,7 @@
           "group": "navigation@1"
         },
         {
-          "when": "editorTextFocus || resourceScheme =~ /^(file|untitled|vscode-vfs|vscode-remote|git|vscode-notebook-cell)$/",
+          "when": "editorTextFocus || resourceScheme =~ /^(file|untitled|vscode-vfs|vscode-remote|git|vscode-notebook-cell)$/ || activeCustomEditorId == cweijan.markdownViewer || activeCustomEditorId == zaaack.markdown-editor || activeCustomEditorId == cweijan.officeViewer || activeCustomEditorId == vscode.markdown.editor",
           "command": "omnicomment.toggleCollapseAllComments",
           "group": "navigation@2"
         },

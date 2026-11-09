@@ -1600,6 +1600,16 @@ span[data-omni-inline-highlight="focused"],
     color: var(--vscode-button-foreground, #ffffff);
 }
 
+/* Keep Vditor toolbar and its top-right Settings dropdown above inline comment overlay layers */
+.vditor-toolbar {
+    z-index: 13000 !important;
+}
+
+.vditor-settings-panel__floating-menu,
+.vditor-theme-picker-popover {
+    z-index: 14000 !important;
+}
+
 /* Inline Zone Overlay Layer (scroll-synced to blocks inside the Markdown view) */
 .omni-inline-zones-layer,
 .omni-inline-zones-layer.vditor-cm-chrome {
@@ -1625,6 +1635,10 @@ span[data-omni-inline-highlight="focused"],
     width: fit-content !important;
     max-width: var(--omni-comment-max-width, 440px) !important;
     min-width: var(--omni-comment-min-width, 300px) !important;
+}
+
+.omni-inline-zone.has-open-popover {
+    z-index: 9800 !important;
 }
 
 .omni-inline-zone.no-avatars .omni-inline-avatar {
@@ -1665,6 +1679,10 @@ span[data-omni-inline-highlight="focused"],
     box-shadow: 0 3px 12px rgba(0, 0, 0, 0.18);
     overflow: visible;
     transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.omni-inline-thread.has-open-popover {
+    z-index: 100 !important;
 }
 
 .omni-inline-thread.is-focused {
@@ -1874,6 +1892,12 @@ span[data-omni-inline-highlight="focused"],
 .omni-inline-header-btn:hover {
     opacity: 1;
     background: rgba(127, 127, 127, 0.2);
+}
+
+.omni-inline-header-btn.is-active {
+    opacity: 1 !important;
+    color: var(--vscode-textLink-foreground, #3794ff);
+    background: rgba(55, 148, 255, 0.18);
 }
 
 .omni-inline-header-btn.is-danger:hover {
@@ -2227,11 +2251,12 @@ span[data-omni-inline-highlight="focused"],
 
 /* Comment Box Configuration Popover */
 .omni-config-popover {
-    position: absolute;
-    top: 30px;
-    right: 8px;
+    position: relative;
     z-index: 100;
-    width: 250px;
+    width: auto;
+    min-width: 240px;
+    margin: 6px 8px 4px;
+    box-sizing: border-box;
     background: var(--vscode-editorWidget-background, var(--panel-background-color, #1f2328));
     border: 1px solid var(--vscode-widget-border, var(--border-color, rgba(128, 128, 128, 0.35)));
     border-radius: 6px;

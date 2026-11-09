@@ -1,6 +1,6 @@
 import { openExportDialog } from './exportDialog.js'
 import { getContextMenuI18n } from './context-menu-i18n.js'
-import { createMarkdownValueReader, restoreWorkspaceBaseUrls } from "./imagePath.js?v=0.3.15";
+import { createMarkdownValueReader, restoreWorkspaceBaseUrls } from "./imagePath.js?v=0.3.16";
 
 function loadRes(url) {
     return fetch(url).then(r => r.text())
@@ -107,7 +107,7 @@ export async function getToolbar(resPath, onSave = null, isPro = false, onExport
             className: 'right',
             icon: codicon('vscode'),
             click() {
-                handler.emit("editInVSCode", true)
+                triggerEditInVSCode(true)
             }
         },
         {
@@ -271,6 +271,17 @@ const getCursorOrSelectedPlainText = () => {
     }
     return ''
 }
+
+// Invariant: Opens the current Markdown file in VS Code's built-in text editor via omnicomment.editInVSCode.
+// Why: When workbench.editorAssociations maps *.md to cweijan.markdownViewer, vscode.openWith(uri, "default") is a no-op.
+// Example: Clicking the top-right Edit In VSCode toolbar icon opens the raw markdown source in VS Code's text editor.
+const triggerEditInVSCode = (active = true) => {
+    if (window.vscodeEvent) {
+        window.vscodeEvent.emit('command', ['omnicomment.editInVSCode', { active }]);
+        return;
+    }
+    handler.emit('editInVSCode', active);
+};
 
 const triggerAddComment = async (fallbackText = '') => {
     const text = (getCursorOrSelectedPlainText() || fallbackText || '').replace(/[\u200B-\u200D\uFEFF]/g, '').trim()
@@ -529,7 +540,7 @@ export const bindShortcut = (handler, editor, workspaceBaseUrl = '') => {
         if (matchShortcut('^⌘e', e) || matchShortcut('^!e', e)) {
             e.stopPropagation();
             e.preventDefault();
-            return handler.emit("editInVSCode", true);
+            return triggerEditInVSCode(true);
         }
 
         if (e.code == 'F12') return handler.emit('developerTool')

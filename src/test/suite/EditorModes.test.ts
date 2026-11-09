@@ -385,6 +385,24 @@ suite('Multi-Editor Modes Comprehensive Test Suite', () => {
     if (state) {
       assert.strictEqual(state.threadCount, 1);
       assert.ok(state.threads[0].text.includes(customText));
+
+      // Verify top-right Configure icon opens config popover
+      const configState = await queryMarkdownEditorInlineStateForTesting(
+        '[data-action="configure-comment-box"]',
+        800
+      );
+      if (configState) {
+        assert.strictEqual(configState.threads[0].isConfigOpen, true, 'Configure icon click must open config popover');
+      }
+
+      // Verify top-right Edit icon opens edit box
+      const editState = await queryMarkdownEditorInlineStateForTesting(
+        '[data-action="start-edit"]',
+        800
+      );
+      if (editState) {
+        assert.strictEqual(editState.threads[0].isEditing, true, 'Edit icon click must enter edit mode');
+      }
     }
   });
 

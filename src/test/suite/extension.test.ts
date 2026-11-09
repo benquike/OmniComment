@@ -430,7 +430,7 @@ suite('Extension Test Suite', () => {
     });
 
     // Topology: package.json configurationDefaults + media/markdown-editor/{index.html,index.js,util.js,omniAnnotations.js}
-    // Expected: *.md defaults to cweijan.markdownViewer, scripts bust cache with ?v=0.3.14, util.js captures keydown on all OSes, and omniAnnotations.js prevents Vditor focus theft and webviewHello races.
+    // Expected: *.md defaults to cweijan.markdownViewer, scripts bust cache with ?v=0.3.16, util.js captures keydown on all OSes, and omniAnnotations.js handles configure-comment-box, start-edit, and Vditor focus guards.
     test('Markdown Editor integration should configure editorAssociations, cache-busting, and Vditor focus/shortcut guards', () => {
       const extension =
         vscode.extensions.getExtension('benquike.omnicomment') ||
@@ -446,6 +446,12 @@ suite('Extension Test Suite', () => {
       assert.strictEqual(editorAssoc['*.md'], 'cweijan.markdownViewer');
       assert.strictEqual(editorAssoc['*.markdown'], 'cweijan.markdownViewer');
 
+      const commands: Array<{ command: string; icon?: string }> = packageJson.contributes.commands;
+      const configCmd = commands.find(c => c.command === 'omnicomment.configureCommentBox');
+      assert.strictEqual(configCmd?.icon, '$(settings-gear)', 'configureCommentBox must have $(settings-gear) icon');
+      const editInVSCodeCmd = commands.find(c => c.command === 'omnicomment.editInVSCode');
+      assert.strictEqual(editInVSCodeCmd?.icon, '$(edit)', 'editInVSCode must have $(edit) icon');
+
       const mdDir = path.join(extensionPath, 'media', 'markdown-editor');
       const indexHtml = fs.readFileSync(path.join(mdDir, 'index.html'), 'utf-8');
       const indexJs = fs.readFileSync(path.join(mdDir, 'index.js'), 'utf-8');
@@ -454,9 +460,9 @@ suite('Extension Test Suite', () => {
 
       const indexCss = fs.readFileSync(path.join(mdDir, 'index.css'), 'utf-8');
 
-      assert.ok(indexHtml.includes('index.js?v=0.3.15'), 'index.html should cache-bust index.js');
+      assert.ok(indexHtml.includes('index.js?v=0.3.16'), 'index.html should cache-bust index.js');
       assert.ok(
-        indexJs.includes('omniAnnotations.js?v=0.3.15') && indexJs.includes('getVditor:'),
+        indexJs.includes('omniAnnotations.js?v=0.3.16') && indexJs.includes('getVditor:'),
         'index.js should cache-bust omniAnnotations.js and pass getVditor'
       );
       assert.ok(
@@ -467,10 +473,20 @@ suite('Extension Test Suite', () => {
         !utilJs.includes('isMac ? true : undefined'),
         'util.js must use capture phase for keydown on all platforms so Vditor does not swallow Ctrl+Enter on Linux'
       );
+      assert.ok(
+        utilJs.includes('triggerEditInVSCode(true)'),
+        'util.js should wire edit-in-vscode button to triggerEditInVSCode'
+      );
       assert.ok(omniJs.includes('ensureVditorRange'), 'omniAnnotations.js should seed Vditor range');
       assert.ok(
-        omniJs.includes('vditor-settings-panel__floating-menu'),
-        'omniAnnotations.js should mount floating-menu guard while composer is open'
+        omniJs.includes('vditor-sponsor-popup'),
+        'omniAnnotations.js should mount sponsor-popup guard while composer is open without colliding with settings menu'
+      );
+      assert.ok(
+        omniJs.includes('handleStartEditAction') &&
+          omniJs.includes('handleConfigureCommentBoxAction') &&
+          omniJs.includes('isNonInputActionTarget'),
+        'omniAnnotations.js should handle start-edit and configure-comment-box actions without Vditor mousedown blur'
       );
       assert.ok(
         omniJs.includes('sendWebviewHello') && omniJs.includes('submitFocusedCommentInputIfReady'),

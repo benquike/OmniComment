@@ -720,6 +720,12 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
     if (payload.author) {
       cachedAuthor = payload.author;
     }
+    if (payload.commentBoxConfig && typeof payload.commentBoxConfig === 'object') {
+      commentBoxConfig = { ...commentBoxConfig, ...payload.commentBoxConfig };
+      try {
+        localStorage.setItem('omnicomment.commentBoxConfig', JSON.stringify(commentBoxConfig));
+      } catch {}
+    }
     refreshHighlights();
   }
 
@@ -745,6 +751,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
   const collapsedComments = new Set(); // commentIds whose inline box is collapsed to a 1-line header bar
   const collapsedReplies = new Set(); // commentIds whose responses list is collapsed
   const draftReplyTexts = new Map(); // commentId -> unposted reply text preserved when hidden via Esc
+  const draftEditTexts = new Map(); // commentId -> unposted edit text preserved across re-renders
   let activeEditCommentId = null;
   let activeReplyCommentId = null;
   // Id of the specific item (root comment or reply) the open composer answers; null = whole thread.
@@ -998,6 +1005,28 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
     document.body.appendChild(zonesLayer);
   } else {
     zonesLayer.classList.add('vditor-cm-chrome');
+  }
+
+  // Invariant: Returns true when a pointer event target is a non-text-input interactive control inside zonesLayer.
+  // Why: Preventing default mousedown on buttons stops the browser from blurring Vditor or open textareas mid-click.
+  // Example: isNonInputActionTarget(<button data-action="start-edit">) => true; <textarea> => false.
+  function isNonInputActionTarget(target) {
+    if (!(target instanceof Element)) return false;
+    if (target.closest('textarea, input')) return false;
+    return Boolean(target.closest('button, [data-action], [data-config-set]'));
+  }
+
+  if (!zonesLayer.dataset.omniPointerBound) {
+    zonesLayer.dataset.omniPointerBound = '1';
+    zonesLayer.addEventListener('pointerdown', e => {
+      e.stopPropagation();
+    });
+    zonesLayer.addEventListener('mousedown', e => {
+      e.stopPropagation();
+      if (isNonInputActionTarget(e.target)) {
+        e.preventDefault();
+      }
+    });
   }
 
   // 2b. Dedicated Gutter Chip Layer (DOM-level bulletproof reliability across all block types & headings)
@@ -1628,12 +1657,16 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
     const areRepliesCollapsed = collapsedReplies.has(comment.id);
     const isEditing = activeEditCommentId === comment.id;
     const isReplying = activeReplyCommentId === comment.id;
+    const isConfigOpen = activeConfigPopoverZoneId === comment.id;
+    const editDraftValue = draftEditTexts.has(comment.id)
+      ? draftEditTexts.get(comment.id)
+      : comment.content;
     const thumbsCount = (comment.thumbsUp || []).length;
 
     return `
       <div class="omni-inline-thread ${isFocused ? 'is-focused' : ''} ${
       comment.resolved ? 'is-resolved' : ''
-    }" data-comment-id="${escapeHtml(comment.id)}">
+    } ${isConfigOpen ? 'has-open-popover' : ''}" data-comment-id="${escapeHtml(comment.id)}">
         <!-- Compact Header with Avatar -->
         <div class="omni-inline-thread__header">
           <div class="omni-inline-thread__header-left" data-action="toggle-collapse-comment" data-comment-id="${escapeHtml(
@@ -1652,9 +1685,11 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
             }
           </div>
           <div class="omni-inline-thread__header-actions">
-            <button type="button" class="omni-inline-header-btn omni-hover-action" data-action="configure-comment-box" data-comment-id="${escapeHtml(
+            <button type="button" class="omni-inline-header-btn omni-hover-action ${
+              isConfigOpen ? 'is-active' : ''
+            }" data-action="configure-comment-box" data-comment-id="${escapeHtml(
               comment.id
-            )}" title="Configure Comment Box">
+            )}" aria-expanded="${isConfigOpen ? 'true' : 'false'}" title="Configure Comment Box">
               <i class="codicon codicon-settings-gear"></i>
             </button>
             <button type="button" class="omni-inline-header-btn omni-hover-action" data-action="thumbs-up" data-comment-id="${escapeHtml(
@@ -1662,9 +1697,11 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
             )}" title="Thumbs up">
               <i class="codicon codicon-thumbsup"></i>${thumbsCount > 0 ? `<span class="omni-inline-thumbs-count">${thumbsCount}</span>` : ''}
             </button>
-            <button type="button" class="omni-inline-header-btn omni-hover-action" data-action="start-edit" data-comment-id="${escapeHtml(
+            <button type="button" class="omni-inline-header-btn omni-hover-action ${
+              isEditing ? 'is-active' : ''
+            }" data-action="start-edit" data-comment-id="${escapeHtml(
               comment.id
-            )}" title="Edit comment">
+            )}" aria-expanded="${isEditing ? 'true' : 'false'}" title="Edit comment">
               <i class="codicon codicon-edit"></i>
             </button>
             <button type="button" class="omni-inline-header-btn omni-hover-action is-danger" data-action="delete-comment" data-comment-id="${escapeHtml(
@@ -1690,7 +1727,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
           </div>
         </div>
 
-        ${activeConfigPopoverZoneId === comment.id ? renderConfigPopoverHtml(comment.id) : ''}
+        ${isConfigOpen ? renderConfigPopoverHtml(comment.id) : ''}
 
         <div class="omni-inline-thread__body">
             <!-- Root Comment Text with Markdown Support -->
@@ -1702,7 +1739,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
                   <textarea id="omni-edit-input-${escapeHtml(
                     comment.id
                   )}" class="omni-inline-textarea" rows="2">${escapeHtml(
-                      comment.content
+                      editDraftValue
                     )}</textarea>
                   <div class="omni-inline-form-actions">
                     <button type="button" class="omni-inline-btn is-secondary" data-action="cancel-edit" data-comment-id="${escapeHtml(
@@ -1829,8 +1866,11 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
   }
 
   function renderNewCommentDraftHtml(draft) {
+    const isConfigOpen = activeConfigPopoverZoneId === 'new-comment';
     return `
-      <div class="omni-inline-thread omni-inline-new-comment is-focused">
+      <div class="omni-inline-thread omni-inline-new-comment is-focused ${
+        isConfigOpen ? 'has-open-popover' : ''
+      }">
         <div class="omni-inline-thread__header">
           <div class="omni-inline-thread__header-left">
             <span class="omni-inline-avatar">💬</span>
@@ -1844,7 +1884,11 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
             }
           </div>
           <div class="omni-inline-thread__header-actions">
-            <button type="button" class="omni-inline-header-btn" data-action="configure-comment-box" data-comment-id="new-comment" title="Configure Comment Box">
+            <button type="button" class="omni-inline-header-btn ${
+              isConfigOpen ? 'is-active' : ''
+            }" data-action="configure-comment-box" data-comment-id="new-comment" aria-expanded="${
+              isConfigOpen ? 'true' : 'false'
+            }" title="Configure Comment Box">
               <i class="codicon codicon-settings-gear"></i>
             </button>
             <button type="button" class="omni-inline-header-btn" data-action="cancel-new-comment" title="Cancel">
@@ -1852,7 +1896,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
             </button>
           </div>
         </div>
-        ${activeConfigPopoverZoneId === 'new-comment' ? renderConfigPopoverHtml('new-comment') : ''}
+        ${isConfigOpen ? renderConfigPopoverHtml('new-comment') : ''}
         <div class="omni-inline-thread__body">
           ${
             !draft.anchorText
@@ -1880,6 +1924,58 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
         </div>
       </div>
     `;
+  }
+
+  // Invariant: Focuses the active inline edit textarea and places the caret at the end of its content.
+  // Why: Ensures immediate keyboard input readiness after clicking the comment card's top-right edit icon.
+  // Example: focusEditTextarea('c1') focuses #omni-edit-input-c1 and moves caret to end.
+  function focusEditTextarea(commentId) {
+    ensureVditorRange();
+    const input = zonesLayer.querySelector(`#omni-edit-input-${CSS.escape(commentId)}`);
+    if (!input) return;
+    input.focus({ preventScroll: true });
+    if (typeof input.setSelectionRange === 'function') {
+      const len = (input.value || '').length;
+      try {
+        input.setSelectionRange(len, len);
+      } catch {}
+    }
+  }
+
+  // Invariant: Toggles inline editing for a comment thread while closing any open config popover and preserving drafts.
+  // Why: Prevents popover overlap on the edit box and ensures Vditor range/focus guard are active before focus.
+  // Example: handleStartEditAction('c1') opens #omni-edit-input-c1 and focuses it.
+  function handleStartEditAction(commentId) {
+    if (!commentId) return;
+    activeConfigPopoverZoneId = null;
+    if (activeEditCommentId === commentId) {
+      activeEditCommentId = null;
+      draftEditTexts.delete(commentId);
+      renderInlineZones();
+      return;
+    }
+    ensureVditorRange();
+    activeEditCommentId = commentId;
+    focusedCommentId = commentId;
+    collapsedComments.delete(commentId);
+    const existing = activeComments.find(c => c.id === commentId);
+    if (existing && !draftEditTexts.has(commentId)) {
+      draftEditTexts.set(commentId, existing.content || '');
+    }
+    renderInlineZones();
+    focusEditTextarea(commentId);
+    setTimeout(() => focusEditTextarea(commentId), 20);
+  }
+
+  // Invariant: Toggles the comment box configuration popover for the specified comment or draft card.
+  // Why: Expands the target card in-place and elevates its zone stacking order above sibling threads.
+  // Example: handleConfigureCommentBoxAction('c1') toggles activeConfigPopoverZoneId and syncs zone layout.
+  function handleConfigureCommentBoxAction(commentId) {
+    if (!commentId) return;
+    ensureVditorRange();
+    activeConfigPopoverZoneId = activeConfigPopoverZoneId === commentId ? null : commentId;
+    renderInlineZones();
+    syncZonePositions();
   }
 
   function bindZoneEvents() {
@@ -1936,21 +2032,14 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
             }
             break;
           case 'start-edit':
-            if (commentId) {
-              activeEditCommentId =
-                activeEditCommentId === commentId ? null : commentId;
-              renderInlineZones();
-              if (activeEditCommentId) {
-                setTimeout(() => {
-                  const input = zonesLayer.querySelector(
-                    `#omni-edit-input-${CSS.escape(commentId)}`
-                  );
-                  input?.focus();
-                }, 20);
-              }
-            }
+            handleStartEditAction(commentId);
             break;
           case 'cancel-edit':
+            if (commentId) {
+              draftEditTexts.delete(commentId);
+            } else if (activeEditCommentId) {
+              draftEditTexts.delete(activeEditCommentId);
+            }
             activeEditCommentId = null;
             renderInlineZones();
             break;
@@ -1961,6 +2050,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
               );
               const content = input ? input.value.trim() : '';
               if (content) {
+                draftEditTexts.delete(commentId);
                 activeEditCommentId = null;
                 applyLocalCommentAction({
                   type: 'editComment',
@@ -1981,14 +2071,20 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
             break;
           case 'open-reply':
             if (commentId) {
+              ensureVditorRange();
+              activeConfigPopoverZoneId = null;
               activeReplyCommentId = commentId;
               activeReplyTargetId = el.getAttribute('data-reply-to') || null;
               renderInlineZones();
+              const replyInput = zonesLayer.querySelector(
+                `#omni-reply-input-${CSS.escape(commentId)}`
+              );
+              replyInput?.focus({ preventScroll: true });
               setTimeout(() => {
                 const input = zonesLayer.querySelector(
                   `#omni-reply-input-${CSS.escape(commentId)}`
                 );
-                input?.focus();
+                input?.focus({ preventScroll: true });
               }, 20);
             }
             break;
@@ -2031,15 +2127,15 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
             renderInlineZones();
             break;
           case 'configure-comment-box':
-            activeConfigPopoverZoneId =
-              activeConfigPopoverZoneId === commentId ? null : commentId;
-            renderInlineZones();
+            handleConfigureCommentBoxAction(commentId);
             break;
           case 'close-config-popover':
             activeConfigPopoverZoneId = null;
             renderInlineZones();
             break;
           case 'open-full-settings':
+            activeConfigPopoverZoneId = null;
+            renderInlineZones();
             if (window.vscodeEvent) {
               window.vscodeEvent.emit('command', 'omnicomment.configureCommentBox');
             }
@@ -2181,6 +2277,12 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
       );
       if (editInput) {
         isolateCommentInputEvents(editInput);
+        editInput.addEventListener('input', () => {
+          if (activeEditCommentId) {
+            draftEditTexts.set(activeEditCommentId, editInput.value);
+          }
+          syncZonePositions();
+        });
         editInput.addEventListener('keydown', e => {
           e.stopPropagation();
           if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
@@ -2189,10 +2291,10 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
           } else if (e.key === 'Escape') {
             e.preventDefault();
             const cid = activeEditCommentId;
-            activeEditCommentId = null;
             if (cid) {
-              collapsedComments.add(cid);
+              draftEditTexts.delete(cid);
             }
+            activeEditCommentId = null;
             renderInlineZones();
           }
         });
@@ -2327,6 +2429,14 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
         draftReplyTexts.set(cid, inp.value);
       }
     });
+    if (activeEditCommentId) {
+      const existingEditInput = zonesLayer.querySelector(
+        `#omni-edit-input-${CSS.escape(activeEditCommentId)}`
+      );
+      if (existingEditInput) {
+        draftEditTexts.set(activeEditCommentId, existingEditInput.value);
+      }
+    }
 
     if (newCommentDraft && !newCommentDraft.collapsed) {
       const draftBlock =
@@ -2347,18 +2457,19 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
     zonesLayer.replaceChildren();
     activeZones = [];
 
-    // Invariant: Mount a hidden Vditor overlay sentinel whenever an inline comment composer is open.
-    // Why: Vditor's window focus handler (bve -> j1 -> Sve) calls element.focus() unless an overlay sentinel is present.
-    // Example: Clicking into #omni-inline-new-comment-input from outside the webview keeps focus in the textarea.
+    // Invariant: Returns true when an inline composer, editor, or config popover is open inside zonesLayer.
+    // Why: Prevents Vditor's window focus handler (bve -> j1 -> Sve) from stealing focus back to the document.
+    // Example: hasOpenInteractiveZoneState() => true when editing a comment or configuring the comment box.
     const hasOpenComposer = Boolean(
       (newCommentDraft && !newCommentDraft.collapsed) ||
         activeReplyCommentId ||
-        activeEditCommentId
+        activeEditCommentId ||
+        activeConfigPopoverZoneId
     );
     if (hasOpenComposer) {
       ensureVditorRange();
       const focusGuard = document.createElement('span');
-      focusGuard.className = 'vditor-settings-panel__floating-menu';
+      focusGuard.className = 'vditor-sponsor-popup';
       focusGuard.style.display = 'none';
       focusGuard.setAttribute('aria-hidden', 'true');
       zonesLayer.appendChild(focusGuard);
@@ -2379,8 +2490,14 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
       const zoneId = `omni-zone-${zoneCounter++}`;
       blockEl.setAttribute('data-omni-zone', zoneId);
 
+      const zoneHasOpenPopover = Boolean(
+        activeConfigPopoverZoneId &&
+          (visibleComments.some(item => item.comment.id === activeConfigPopoverZoneId) ||
+            (group.hasNewDraft && activeConfigPopoverZoneId === 'new-comment'))
+      );
+
       const zoneEl = document.createElement('div');
-      zoneEl.className = 'omni-inline-zone';
+      zoneEl.className = `omni-inline-zone${zoneHasOpenPopover ? ' has-open-popover' : ''}`;
       zoneEl.setAttribute('data-zone-id', zoneId);
 
       const threadsHtml = visibleComments
@@ -2661,7 +2778,38 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
     return matched;
   }
 
+  // Invariant: Returns true when a click target is outside the open configuration popover and its trigger button.
+  // Why: Clicking anywhere outside the open comment box configuration popover should dismiss it cleanly.
+  // Example: shouldDismissConfigPopoverOnClick(paragraphEl) => true when activeConfigPopoverZoneId is set.
+  function shouldDismissConfigPopoverOnClick(target) {
+    if (!activeConfigPopoverZoneId) return false;
+    if (!(target instanceof Element)) return true;
+    if (target.closest('.omni-config-popover')) return false;
+    if (target.closest('[data-action="configure-comment-box"]')) return false;
+    return true;
+  }
+
+  // Invariant: Toggles the collapsed state of all comment threads in the active Markdown document.
+  // Why: Supports the editor title bar's Collapse/Expand All Comments button in Markdown custom editor mode.
+  // Example: toggleCollapseAllComments() collapses all threads if any are expanded, or expands all if all are collapsed.
+  function toggleCollapseAllComments() {
+    if (activeComments.length === 0) return;
+    const allCollapsed = activeComments.every(c => collapsedComments.has(c.id));
+    if (allCollapsed) {
+      collapsedComments.clear();
+    } else {
+      for (const c of activeComments) {
+        collapsedComments.add(c.id);
+      }
+    }
+    renderInlineZones();
+  }
+
   document.addEventListener('click', e => {
+    if (shouldDismissConfigPopoverOnClick(e.target)) {
+      activeConfigPopoverZoneId = null;
+      renderInlineZones();
+    }
     if (
       zonesLayer.contains(e.target) ||
       selectionChip.contains(e.target) ||
@@ -2901,7 +3049,10 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
         isCollapsed,
         isHidden,
         isResolved: Boolean(comment.resolved),
+        isEditing: activeEditCommentId === comment.id,
+        isConfigOpen: activeConfigPopoverZoneId === comment.id,
         text: el ? (el.textContent || '') : (comment.content || ''),
+        content: comment.content || '',
         replyCount: el
           ? el.querySelectorAll('.omni-inline-item--reply').length
           : (comment.replies || []).length,
@@ -2926,6 +3077,9 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
       hasNewDraft: Boolean(newCommentDraft && !newCommentDraft.collapsed),
       hasHiddenDraft: Boolean(newCommentDraft && newCommentDraft.collapsed),
       draftText: newCommentDraft?.draftText || '',
+      activeEditCommentId,
+      activeConfigPopoverZoneId,
+      commentBoxConfig: { ...commentBoxConfig },
       highlightCount:
         (window.CSS && CSS.highlights && window.Highlight)
           ? (CSS.highlights.get('omni-comment')?.size || 0) +
@@ -3007,6 +3161,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
     refreshHighlights,
     focusCommentById,
     openAddCommentComposer,
+    toggleCollapseAllComments,
     syncFromExternalUpdate,
     setExternalComments,
     getInlineState,
