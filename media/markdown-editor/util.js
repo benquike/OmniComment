@@ -1,6 +1,6 @@
 import { openExportDialog } from './exportDialog.js'
 import { getContextMenuI18n } from './context-menu-i18n.js'
-import { createMarkdownValueReader, restoreWorkspaceBaseUrls } from "./imagePath.js?v=0.3.16";
+import { createMarkdownValueReader, restoreWorkspaceBaseUrls } from "./imagePath.js?v=0.3.17";
 
 function loadRes(url) {
     return fetch(url).then(r => r.text())
@@ -257,6 +257,9 @@ const getSelectedPlainText = () => {
     return htmlToPlainText(container.innerHTML) || normalizePlainText(selection.toString())
 }
 
+// Invariant: Resolves the currently selected text or enclosing cell/inline/block element text for commenting.
+// Why: Selecting a table cell or inline element without drag-selection must capture the cell/element text, not the entire <table data-block="0">.
+// Example: Cursor inside <td><code>HloBuffer</code></td> returns "HloBuffer" rather than the entire table's concatenated text.
 const getCursorOrSelectedPlainText = () => {
     const selected = getSelectedPlainText()
     if (selected) return selected
@@ -265,7 +268,7 @@ const getCursorOrSelectedPlainText = () => {
     const editorRoot = document.getElementById('vditor')
     if (!editorRoot?.contains(selection.anchorNode)) return ''
     const anchorEl = selection.anchorNode.nodeType === 1 ? selection.anchorNode : selection.anchorNode.parentElement
-    const blockEl = anchorEl?.closest?.('[data-block="0"], p, li, h1, h2, h3, h4, h5, h6, blockquote')
+    const blockEl = anchorEl?.closest?.('code, strong, em, a, td, th, [data-block="0"], p, li, h1, h2, h3, h4, h5, h6, blockquote')
     if (blockEl && editorRoot.contains(blockEl)) {
         return htmlToPlainText(blockEl.innerHTML) || normalizePlainText(blockEl.textContent || '')
     }

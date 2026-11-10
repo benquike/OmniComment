@@ -252,6 +252,26 @@ function buildNormalizedMarkdownMap(text) {
   };
 }
 
+// Invariant: Verifies that a raw markdown substring has balanced inline formatting markers and no stray table pipes.
+// Why: Partial selections crossing one side of a bold/code span (e.g. "tie-breakers**.") produce broken raw anchor text.
+// Example: hasBalancedInlineDelimiters("tie-breakers**.", "tie-breakers.") => false; ("`HloBuffer`", "HloBuffer") => true.
+function hasBalancedInlineDelimiters(rawSlice, queryText) {
+  if (!rawSlice) return false;
+  if (rawSlice.includes('|') && !queryText.includes('|')) return false;
+  for (const ch of ['*', '_', '~', '`']) {
+    let count = 0;
+    for (let i = 0; i < rawSlice.length; i++) {
+      if (rawSlice[i] === ch) count++;
+    }
+    if (count % 2 === 1) return false;
+  }
+  for (const marker of ['**', '__', '~~']) {
+    const occurrences = rawSlice.split(marker).length - 1;
+    if (occurrences % 2 === 1) return false;
+  }
+  return true;
+}
+
 function findAnchorInMarkdown(fullMarkdown, searchText) {
   const span = findCommentBlockSpan(fullMarkdown);
   const searchableText = span
@@ -322,10 +342,13 @@ function findAnchorInMarkdown(fullMarkdown, searchText) {
         }
 
         const matchedRaw = fullMarkdown.substring(origStart, origEnd);
+        const anchorText = hasBalancedInlineDelimiters(matchedRaw, cleanedSearch)
+          ? matchedRaw
+          : cleanedSearch;
         const startPos = offsetToLineChar(fullMarkdown, origStart);
         const endPos = offsetToLineChar(fullMarkdown, origEnd);
         return {
-          text: matchedRaw,
+          text: anchorText,
           startLine: startPos.line,
           startChar: startPos.character,
           endLine: endPos.line,
@@ -1167,6 +1190,82 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
     return contentRoot.contains(selection.anchorNode) && contentRoot.contains(selection.focusNode);
   }
 
+  // Invariant: Extracts visible plain text from a DOM element while stripping Vditor IR/WYSIWYG syntax markers.
+  // Why: Prevents expanded .vditor-ir__marker tokens (**, `, link URLs) in table cells from polluting comment anchors.
+  // Example: extractCleanElementText(irStrongNode) => "only tie-breakers" without "**" markers.
+  function extractCleanElementText(el) {
+    if (!el) return '';
+    const clone = el.cloneNode(true);
+    if (clone && typeof clone.querySelectorAll === 'function') {
+      clone
+        .querySelectorAll(
+          '.vditor-ir__marker, .vditor-wysiwyg__marker, .omni-storage-block, .markco-storage-block'
+        )
+        .forEach(node => node.remove());
+    }
+    return (clone.textContent || '')
+      .replace(/[\u200B-\u200D\uFEFF]/g, '')
+      .replace(/\u00A0/g, ' ')
+      .trim();
+  }
+
+  // Invariant: Extracts visible plain text from a DOM Selection while excluding Vditor IR/WYSIWYG syntax markers.
+  // Why: Selecting text inside an expanded IR node in a table cell includes hidden/expanded markdown syntax in selection.toString().
+  // Example: extractCleanSelectionText(selection) => "HloBuffer" when "`HloBuffer`" is expanded in IR mode.
+  function extractCleanSelectionText(selection) {
+    if (!selection || selection.rangeCount === 0) return '';
+    try {
+      const container = document.createElement('div');
+      for (let i = 0; i < selection.rangeCount; i++) {
+        container.appendChild(selection.getRangeAt(i).cloneContents());
+      }
+      container
+        .querySelectorAll(
+          '.vditor-ir__marker, .vditor-wysiwyg__marker, .omni-storage-block, .markco-storage-block'
+        )
+        .forEach(node => node.remove());
+      const cleaned = (container.textContent || '')
+        .replace(/[\u200B-\u200D\uFEFF]/g, '')
+        .replace(/\u00A0/g, ' ')
+        .trim();
+      if (cleaned) return cleaned;
+    } catch {
+      // Fall back to selection.toString()
+    }
+    return selection
+      .toString()
+      .replace(/[\u200B-\u200D\uFEFF]/g, '')
+      .replace(/\u00A0/g, ' ')
+      .trim();
+  }
+
+  // Invariant: Resolves the finest-grained inline cell element or boundary element at a collapsed cursor position.
+  // Why: Clicking inside <td><code>HloBuffer</code></td> and adding a comment should anchor to "HloBuffer" or the cell, not the whole table.
+  // Example: resolveCursorTargetElement(codeTextNode, contentRoot) => <code>HloBuffer</code>.
+  function resolveCursorTargetElement(anchorNode, contentRoot) {
+    if (!anchorNode || !contentRoot) return null;
+    const el = anchorNode.nodeType === 1 ? anchorNode : anchorNode.parentElement;
+    if (!el) return null;
+    const inlineEl = el.closest('code, strong, em, a');
+    if (inlineEl && contentRoot.contains(inlineEl) && !inlineEl.closest('pre')) {
+      return inlineEl;
+    }
+    return resolveTextBoundaryElement(anchorNode, contentRoot) || resolveBlockElement(anchorNode, contentRoot);
+  }
+
+  // Invariant: Collapses expanded Vditor IR syntax nodes inside tables and hides stale Vditor table handles.
+  // Why: Leaving .vditor-ir__node--expand or .vditor-table-handle--visible active while commenting breaks table cell layout.
+  // Example: cleanupTableEditorArtifacts(root) removes .vditor-ir__node--expand in table cells and hides .vditor-table-handle.
+  function cleanupTableEditorArtifacts(root) {
+    if (!root) return;
+    root.querySelectorAll('table .vditor-ir__node--expand').forEach(el => {
+      el.classList.remove('vditor-ir__node--expand');
+    });
+    root.querySelectorAll('.vditor-table-handle--visible').forEach(el => {
+      el.classList.remove('vditor-table-handle--visible');
+    });
+  }
+
   function getEditorSelectionInfo() {
     const selection = document.getSelection();
     const contentRoot = getContentRoot();
@@ -1174,11 +1273,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
       return { text: '', blockEl: null };
     }
     if (hasNonEmptyContentSelection(selection, contentRoot)) {
-      const raw = selection
-        .toString()
-        .replace(/[\u200B-\u200D\uFEFF]/g, '')
-        .replace(/\u00A0/g, ' ')
-        .trim();
+      const raw = extractCleanSelectionText(selection);
       const blockEl = resolveBlockElement(selection.anchorNode, contentRoot);
       if (raw) {
         lastKnownSelection = { text: raw, blockEl };
@@ -1194,13 +1289,9 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
     }
     if (selection.anchorNode && contentRoot.contains(selection.anchorNode)) {
       const blockEl = resolveBlockElement(selection.anchorNode, contentRoot);
-      const boundaryEl = resolveTextBoundaryElement(selection.anchorNode, contentRoot);
-      const textEl = boundaryEl || blockEl;
-      if (blockEl && !blockEl.classList.contains('omni-storage-block')) {
-        const text = (textEl.textContent || '')
-          .replace(/[\u200B-\u200D\uFEFF]/g, '')
-          .replace(/\u00A0/g, ' ')
-          .trim();
+      const textEl = resolveCursorTargetElement(selection.anchorNode, contentRoot);
+      if (blockEl && textEl && !blockEl.classList.contains('omni-storage-block')) {
+        const text = extractCleanElementText(textEl);
         return { text, blockEl };
       }
     }
@@ -1340,6 +1431,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
     }
 
     renderInlineZones();
+    cleanupTableEditorArtifacts(document.getElementById('vditor'));
     focusNewCommentDraftInput(newCommentDraft.blockEl || targetBlock);
   }
 
@@ -2468,6 +2560,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
     );
     if (hasOpenComposer) {
       ensureVditorRange();
+      cleanupTableEditorArtifacts(root);
       const focusGuard = document.createElement('span');
       focusGuard.className = 'vditor-sponsor-popup';
       focusGuard.style.display = 'none';
@@ -2545,6 +2638,21 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
     }
     syncZonePositions();
     requestAnimationFrame(syncZonePositions);
+  }
+
+  // Invariant: Resolves an inline element (code, strong, em, b, i) only when the comment spans that single element.
+  // Why: Prevents applying outline boxes to Vditor IR wrapper spans or entire bold/code nodes when only a substring is commented.
+  // Example: resolveDirectInlineHighlightElement(startPos, endPos, 9, root) => <code>HloBuffer</code>; partial match => null.
+  function resolveDirectInlineHighlightElement(startPos, endPos, matchedLen, contentRoot) {
+    if (!startPos?.node || !endPos?.node || !contentRoot) return null;
+    const selector = 'code, strong, em, b, i';
+    const startInline = startPos.node.parentElement?.closest(selector);
+    const endInline = endPos.node.parentElement?.closest(selector);
+    if (!startInline || startInline !== endInline) return null;
+    if (!contentRoot.contains(startInline) || startInline.closest('pre')) return null;
+    const cleanInlineText = extractCleanElementText(startInline);
+    if (!cleanInlineText || matchedLen < cleanInlineText.length) return null;
+    return startInline;
   }
 
   function refreshHighlights(markdownContent) {
@@ -2665,13 +2773,13 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
                   normalHighlightRanges.push(range);
                 }
 
-                // Invariant: Apply data-omni-inline-highlight attribute directly to enclosing inline elements (code, strong, em).
-                // Why: Guarantees visible highlighting even if ::highlight is occluded by opaque background or unsupported.
-                // Example: <code data-omni-inline-highlight="normal"> displays high-contrast yellow background + border.
-                const inlineParent =
-                  startPos.node.parentElement?.closest('code, strong, em, b, i, span') ||
-                  endPos.node.parentElement?.closest('code, strong, em, b, i, span');
-                if (inlineParent && contentRoot.contains(inlineParent)) {
+                const inlineParent = resolveDirectInlineHighlightElement(
+                  startPos,
+                  endPos,
+                  matchedSearchLen,
+                  contentRoot
+                );
+                if (inlineParent) {
                   inlineParent.setAttribute(
                     'data-omni-inline-highlight',
                     isFocused ? 'focused' : 'normal'
@@ -2847,6 +2955,38 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
     }
   });
 
+  // Invariant: Returns true when the keyboard event is Ctrl+Enter, Cmd+Enter, or Ctrl+Shift+Enter / Cmd+Shift+Enter.
+  // Why: Vditor binds Mod+Enter (insertLineAfter) and Mod+Shift+Enter (insertLineBefore) to h7(), which mutates <table data-block="0">.
+  // Example: isCommentShortcutKeydown({ ctrlKey: true, key: 'Enter', altKey: false }) => true.
+  function isCommentShortcutKeydown(e) {
+    if (e.key !== 'Enter' || e.altKey) return false;
+    return Boolean(e.ctrlKey || e.metaKey);
+  }
+
+  // Invariant: Intercepts Ctrl+Enter and Ctrl+Shift+Enter in capture phase before Vditor's table/block h7() handler runs.
+  // Why: Pressing Ctrl+Enter or Ctrl+Shift+Enter inside a table cell otherwise inserts a paragraph after/before the table and loses cell selection.
+  // Example: Selecting <td><code>HloBuffer</code></td> and pressing Ctrl+Enter opens the comment composer without mutating the table.
+  document.addEventListener(
+    'keydown',
+    e => {
+      if (!isCommentShortcutKeydown(e)) return;
+      if (isCommentInputFocused()) {
+        e.preventDefault();
+        e.stopPropagation();
+        submitFocusedCommentInputIfReady('', null);
+        return;
+      }
+      const contentRoot = getContentRoot();
+      const selection = document.getSelection();
+      if (contentRoot && selection?.anchorNode && contentRoot.contains(selection.anchorNode)) {
+        e.preventDefault();
+        e.stopPropagation();
+        openAddCommentComposer();
+      }
+    },
+    true
+  );
+
   // Invariant: Pressing Esc anywhere in the Markdown document dismisses an empty draft or hides an active draft/thread.
   // Why: Ensures Esc works consistently even when focus is on a comment card header or outside the textarea.
   // Example: Pressing Esc while a comment thread is expanded collapses it; pressing Esc with typed draft hides it.
@@ -2885,10 +3025,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
       selectionChip.hidden = true;
       return;
     }
-    const text = selection
-      .toString()
-      .replace(/[\u200B-\u200D\uFEFF]/g, '')
-      .trim();
+    const text = extractCleanSelectionText(selection);
     if (!text) {
       selectionChip.hidden = true;
       return;
@@ -3088,12 +3225,26 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
       threads,
       gutterChipCount: gutterLayer ? gutterLayer.querySelectorAll('.omni-gutter-chip').length : 0,
       gutterChips: gutterLayer
-        ? Array.from(gutterLayer.querySelectorAll('.omni-gutter-chip')).map(c => ({
-            top: c.style.top,
-            left: c.style.left,
-            className: c.className,
-            isCollapsed: c.classList.contains('is-collapsed'),
-            text: c.textContent
+        ? Array.from(gutterLayer.querySelectorAll('.omni-gutter-chip')).map(c => {
+            const rect = c.getBoundingClientRect();
+            const cs = window.getComputedStyle(c);
+            return {
+              top: c.style.top,
+              left: c.style.left,
+              width: Math.round(rect.width),
+              height: Math.round(rect.height),
+              transform: cs.transform,
+              className: c.className,
+              isCollapsed: c.classList.contains('is-collapsed'),
+              text: c.textContent
+            };
+          })
+        : [],
+      inlineHighlightElements: contentRoot
+        ? Array.from(contentRoot.querySelectorAll('[data-omni-inline-highlight]')).map(el => ({
+            tag: el.tagName,
+            text: extractCleanElementText(el),
+            mode: el.getAttribute('data-omni-inline-highlight')
           }))
         : [],
       activeBlockCountsSize: activeBlockCounts.size,

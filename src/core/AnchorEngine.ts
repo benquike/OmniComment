@@ -255,13 +255,16 @@ export class AnchorEngine {
       }
 
       const matchedRaw = fullText.substring(origStart, origEnd);
+      const matchedText = this.hasBalancedInlineDelimiters(matchedRaw, cleanedSearch)
+        ? matchedRaw
+        : cleanedSearch;
       const startPos = this.offsetToPosition(fullText, origStart);
       const endPos = this.offsetToPosition(fullText, origEnd);
 
       return {
         startOffset: origStart,
         endOffset: origEnd,
-        matchedText: matchedRaw,
+        matchedText,
         startLine: startPos.line,
         startChar: startPos.character,
         endLine: endPos.line,
@@ -270,5 +273,35 @@ export class AnchorEngine {
     }
 
     return null;
+  }
+
+  // Invariant: Verifies that a raw markdown substring has balanced inline formatting markers and no stray table pipes.
+  // Why: Partial selections crossing one side of a bold/code span (e.g. "tie-breakers**.") produce broken raw anchor text.
+  // Example: hasBalancedInlineDelimiters("tie-breakers**.", "tie-breakers.") => false; ("**bold**", "bold") => true.
+  private static hasBalancedInlineDelimiters(rawSlice: string, queryText: string): boolean {
+    if (!rawSlice) {
+      return false;
+    }
+    if (rawSlice.includes('|') && !queryText.includes('|')) {
+      return false;
+    }
+    for (const ch of ['*', '_', '~', '`']) {
+      let count = 0;
+      for (let i = 0; i < rawSlice.length; i++) {
+        if (rawSlice[i] === ch) {
+          count++;
+        }
+      }
+      if (count % 2 === 1) {
+        return false;
+      }
+    }
+    for (const marker of ['**', '__', '~~']) {
+      const occurrences = rawSlice.split(marker).length - 1;
+      if (occurrences % 2 === 1) {
+        return false;
+      }
+    }
+    return true;
   }
 }

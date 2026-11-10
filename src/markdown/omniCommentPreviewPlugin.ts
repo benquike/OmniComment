@@ -96,6 +96,32 @@ function isEligibleInlineToken(token: Token): boolean {
   return token.type === 'inline' && Boolean(token.children && token.children.length > 0);
 }
 
+// Invariant: Strips inline markdown delimiters (**, __, ~~, `) from an anchor text string.
+// Why: markdown-it strips inline delimiters from token.content, so anchors like "`HloBuffer`" or "**bold**" need normalized matching.
+// Example: stripInlineMarkdownDelimiters("`HloBuffer`") => "HloBuffer".
+function stripInlineMarkdownDelimiters(text: string): string {
+  return (text || '')
+    .replace(/(\*\*|__|~~|`)/g, '')
+    .trim();
+}
+
+// Invariant: Resolves the substring inside tokenContent that matches either raw anchorText or its delimiter-stripped form.
+// Why: Allows preview highlighting to match both literal text anchors and formatted cell anchors (`code`, **bold**).
+// Example: resolveAnchorMatchInTokenContent("HloBuffer", "`HloBuffer`") => "HloBuffer".
+function resolveAnchorMatchInTokenContent(tokenContent: string, anchorText: string): string | null {
+  if (!tokenContent || !anchorText) {
+    return null;
+  }
+  if (tokenContent.includes(anchorText)) {
+    return anchorText;
+  }
+  const stripped = stripInlineMarkdownDelimiters(anchorText);
+  if (stripped && tokenContent.includes(stripped)) {
+    return stripped;
+  }
+  return null;
+}
+
 // Invariant: Resolves comments relevant to an inline token via line map or fallback anchor text match.
 // Why: Table cells and nested list items often have null token.map; fallback guarantees preview highlights.
 // Example: Table cell without map matching anchor text "architecture" receives highlight span.
@@ -123,12 +149,57 @@ function resolveCommentsForInlineToken(
   const textContent = (token.children || []).map(ch => ch.content || '').join(' ');
   for (const comments of lineComments.values()) {
     for (const c of comments) {
-      if (!matched.includes(c) && textContent.includes(c.anchor.text)) {
+      if (!matched.includes(c) && resolveAnchorMatchInTokenContent(textContent, c.anchor.text)) {
         matched.push(c);
       }
     }
   }
   return matched;
+}
+
+// Invariant: Appends highlighted token children for a matched text or code_inline child token.
+// Why: Separates token wrapping mutation from token iteration to support both plain text and inline code cells cleanly.
+// Example: appendHighlightedTokenChildren(child, "HloBuffer", comment, newChildren, TokenCtor) wraps `HloBuffer` in .omni-highlight.
+function appendHighlightedTokenChildren(
+  child: Token,
+  matchedTerm: string,
+  comment: Comment,
+  newChildren: Token[],
+  TokenCtor: TokenConstructor
+): void {
+  const openTag = new TokenCtor('html_inline', '', 0);
+  const resolvedClass = comment.resolved ? ' omni-resolved' : '';
+  openTag.content = `<span class="omni-highlight${resolvedClass}" title="${escapeHtml(`@${comment.author}: ${comment.content}`)}">`;
+
+  const closeTag = new TokenCtor('html_inline', '', 0);
+  closeTag.content = '</span>';
+
+  if (child.type === 'code_inline') {
+    newChildren.push(openTag, child, closeTag);
+    return;
+  }
+
+  const idx = child.content.indexOf(matchedTerm);
+  const beforeText = child.content.substring(0, idx);
+  const afterText = child.content.substring(idx + matchedTerm.length);
+
+  if (beforeText) {
+    const beforeToken = new TokenCtor('text', '', 0);
+    beforeToken.content = beforeText;
+    newChildren.push(beforeToken);
+  }
+
+  newChildren.push(openTag);
+  const matchToken = new TokenCtor('text', '', 0);
+  matchToken.content = matchedTerm;
+  newChildren.push(matchToken);
+  newChildren.push(closeTag);
+
+  if (afterText) {
+    const afterToken = new TokenCtor('text', '', 0);
+    afterToken.content = afterText;
+    newChildren.push(afterToken);
+  }
 }
 
 function processInlineTokens(
@@ -151,39 +222,15 @@ function processInlineTokens(
       const newChildren: Token[] = [];
 
       for (const child of token.children!) {
-        if (child.type !== 'text' || !child.content.includes(anchorText)) {
+        const isMatchableType = child.type === 'text' || child.type === 'code_inline';
+        const matchedTerm = isMatchableType
+          ? resolveAnchorMatchInTokenContent(child.content, anchorText)
+          : null;
+        if (!matchedTerm) {
           newChildren.push(child);
           continue;
         }
-
-        const idx = child.content.indexOf(anchorText);
-        const beforeText = child.content.substring(0, idx);
-        const afterText = child.content.substring(idx + anchorText.length);
-
-        if (beforeText) {
-          const beforeToken = new TokenCtor('text', '', 0);
-          beforeToken.content = beforeText;
-          newChildren.push(beforeToken);
-        }
-
-        const openTag = new TokenCtor('html_inline', '', 0);
-        const resolvedClass = comment.resolved ? ' omni-resolved' : '';
-        openTag.content = `<span class="omni-highlight${resolvedClass}" title="${escapeHtml(`@${comment.author}: ${comment.content}`)}">`;
-        newChildren.push(openTag);
-
-        const matchToken = new TokenCtor('text', '', 0);
-        matchToken.content = anchorText;
-        newChildren.push(matchToken);
-
-        const closeTag = new TokenCtor('html_inline', '', 0);
-        closeTag.content = '</span>';
-        newChildren.push(closeTag);
-
-        if (afterText) {
-          const afterToken = new TokenCtor('text', '', 0);
-          afterToken.content = afterText;
-          newChildren.push(afterToken);
-        }
+        appendHighlightedTokenChildren(child, matchedTerm, comment, newChildren, TokenCtor);
       }
 
       token.children = newChildren;

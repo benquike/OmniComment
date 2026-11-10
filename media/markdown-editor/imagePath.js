@@ -59,11 +59,12 @@ export function restoreWorkspaceBaseUrls(markdown, workspaceBaseUrl) {
 
 export function readMarkdownWithOriginalImagePaths(editor, root, workspaceBaseUrl) {
     const rewrittenImages = Array.from(root?.querySelectorAll?.('img[data-workspace-absolute-src]') ?? []);
-    const zoneEls = Array.from(root?.querySelectorAll?.('[data-omni-zone], [data-omni-comments]') ?? []);
+    const zoneEls = Array.from(root?.querySelectorAll?.('[data-omni-zone], [data-omni-comments], [data-omni-inline-highlight]') ?? []);
     const savedAttrs = zoneEls.map(el => ({
         el,
         omniZone: el.getAttribute('data-omni-zone'),
         omniComments: el.getAttribute('data-omni-comments'),
+        omniInlineHighlight: el.getAttribute('data-omni-inline-highlight'),
     }));
     try {
         for (const img of rewrittenImages) {
@@ -72,6 +73,7 @@ export function readMarkdownWithOriginalImagePaths(editor, root, workspaceBaseUr
         for (const item of savedAttrs) {
             item.el.removeAttribute('data-omni-zone');
             item.el.removeAttribute('data-omni-comments');
+            item.el.removeAttribute('data-omni-inline-highlight');
         }
         return restoreWorkspaceBaseUrls(editor?.getValue(), workspaceBaseUrl);
     } finally {
@@ -79,6 +81,7 @@ export function readMarkdownWithOriginalImagePaths(editor, root, workspaceBaseUr
         for (const item of savedAttrs) {
             if (item.omniZone !== null) item.el.setAttribute('data-omni-zone', item.omniZone);
             if (item.omniComments !== null) item.el.setAttribute('data-omni-comments', item.omniComments);
+            if (item.omniInlineHighlight !== null) item.el.setAttribute('data-omni-inline-highlight', item.omniInlineHighlight);
         }
     }
 }

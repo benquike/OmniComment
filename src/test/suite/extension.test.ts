@@ -9,6 +9,7 @@ import {
   getUriFromTabInput
 } from '../../extension';
 import { CommentSidebarProvider } from '../../providers/CommentSidebarProvider';
+import { AnchorEngine } from '../../core/AnchorEngine';
 
 const suite = Mocha.suite;
 const test = Mocha.test;
@@ -460,9 +461,9 @@ suite('Extension Test Suite', () => {
 
       const indexCss = fs.readFileSync(path.join(mdDir, 'index.css'), 'utf-8');
 
-      assert.ok(indexHtml.includes('index.js?v=0.3.16'), 'index.html should cache-bust index.js');
+      assert.ok(indexHtml.includes('index.js?v=0.3.17'), 'index.html should cache-bust index.js');
       assert.ok(
-        indexJs.includes('omniAnnotations.js?v=0.3.16') && indexJs.includes('getVditor:'),
+        indexJs.includes('omniAnnotations.js?v=0.3.17') && indexJs.includes('getVditor:'),
         'index.js should cache-bust omniAnnotations.js and pass getVditor'
       );
       assert.ok(
@@ -470,8 +471,20 @@ suite('Extension Test Suite', () => {
         'index.css must not animate .omni-hover-action width from 0 to 20px on hover'
       );
       assert.ok(
+        !indexCss.includes('transform: scale(1.18)'),
+        'index.css must not scale .omni-gutter-chip on hover'
+      );
+      assert.ok(
+        indexCss.includes('[data-omni-comments]:not(table):not(thead):not(tbody):not(tfoot):not(tr):not(td):not(th)'),
+        'index.css must exclude table elements from [data-omni-comments] position: relative rule'
+      );
+      assert.ok(
         !utilJs.includes('isMac ? true : undefined'),
         'util.js must use capture phase for keydown on all platforms so Vditor does not swallow Ctrl+Enter on Linux'
+      );
+      assert.ok(
+        utilJs.includes('code, strong, em, a, td, th, [data-block="0"]'),
+        'util.js getCursorOrSelectedPlainText should match cell elements before <table data-block="0">'
       );
       assert.ok(
         utilJs.includes('triggerEditInVSCode(true)'),
@@ -492,6 +505,32 @@ suite('Extension Test Suite', () => {
         omniJs.includes('sendWebviewHello') && omniJs.includes('submitFocusedCommentInputIfReady'),
         'omniAnnotations.js should retry webviewHello and submit focused comment input on Ctrl+Enter'
       );
+      assert.ok(
+        omniJs.includes('cleanupTableEditorArtifacts') &&
+          omniJs.includes('resolveDirectInlineHighlightElement') &&
+          omniJs.includes('hasBalancedInlineDelimiters'),
+        'omniAnnotations.js should preserve table layout when commenting on cell elements'
+      );
+    });
+
+    // Topology: Markdown table row with bold and inline code cells -> AnchorEngine.locateAnchor -> balanced matchedText
+    // Expected: Partial bold selection "tie-breakers." returns balanced "tie-breakers." without stray "**" markers.
+    test('AnchorEngine.locateAnchor preserves balanced anchor text for partial bold and inline code in table cells', () => {
+      const mdTable = [
+        '| Class / Struct | Primary Role |',
+        '| :--- | :--- |',
+        '| `HloBuffer` | Container of `HloValue*`s. These IDs are **only tie-breakers**. |'
+      ].join('\n');
+
+      const partialBold = AnchorEngine.locateAnchor(mdTable, 'tie-breakers.');
+      assert.ok(partialBold, 'Should locate partial bold selection inside table cell');
+      assert.strictEqual(partialBold?.matchedText, 'tie-breakers.');
+      assert.strictEqual(partialBold?.startLine, 2);
+
+      const inlineCode = AnchorEngine.locateAnchor(mdTable, 'HloBuffer');
+      assert.ok(inlineCode, 'Should locate inline code selection inside table cell');
+      assert.strictEqual(inlineCode?.matchedText, 'HloBuffer');
+      assert.strictEqual(inlineCode?.startLine, 2);
     });
   });
 });

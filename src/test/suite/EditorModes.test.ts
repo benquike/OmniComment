@@ -991,4 +991,76 @@ suite('Multi-Editor Modes Comprehensive Test Suite', () => {
     assert.ok(quotedWordState);
     assert.ok(quotedWordState.highlightCount >= 4, `Highlight count must be at least 4, got ${quotedWordState.highlightCount}`);
   });
+
+  // Topology: Custom Editor table with <code> and <strong> cell elements -> addComment on cell elements -> verify table & gutter chip
+  // Expected: Table blockEl is preserved, gutter chip is locked to 22x22 without scale transform, partial bold does not box entire <strong>.
+  test('Mode 4E: Table cell element commenting and fixed-size left gutter chip in Custom Editor', async () => {
+    const officeExt = vscode.extensions.getExtension('cweijan.vscode-office');
+    if (!officeExt) {
+      return;
+    }
+
+    const filePath = path.join(tempDir, 'mode4-table-cells.md');
+    const tableMarkdown = [
+      '# Table Cell Commenting Test',
+      '',
+      '| Class / Struct | Primary Role |',
+      '| :--- | :--- |',
+      '| `HloBuffer` | Container of `HloValue*`s. These IDs are **only tie-breakers**. |',
+      ''
+    ].join('\n');
+    fs.writeFileSync(filePath, tableMarkdown, 'utf-8');
+    const fileUri = vscode.Uri.file(filePath);
+
+    await vscode.commands.executeCommand('vscode.openWith', fileUri, 'cweijan.markdownViewer');
+    await waitForCondition(() => {
+      const activeTab = vscode.window.tabGroups?.activeTabGroup?.activeTab;
+      return Boolean(activeTab && activeTab.input && 'viewType' in (activeTab.input as object));
+    });
+
+    const ctx = await getActiveMarkdownContext(fileUri);
+    assert.ok(ctx);
+
+    // 1. Comment on inline code element inside table cell (`HloBuffer`)
+    await vscode.commands.executeCommand('omnicomment.editorCommentAction', {
+      type: 'addComment',
+      uri: fileUri,
+      anchorText: 'HloBuffer',
+      content: 'Comment on inline code cell element'
+    });
+
+    // 2. Comment on partial bold substring inside table cell (`tie-breakers.`)
+    await vscode.commands.executeCommand('omnicomment.editorCommentAction', {
+      type: 'addComment',
+      uri: fileUri,
+      anchorText: 'tie-breakers.',
+      content: 'Comment on partial bold cell text'
+    });
+
+    const commentService = getCommentServiceForTesting();
+    await waitForCondition(() => {
+      const comments = commentService.parseComments(ctx!.document);
+      return comments.length === 2;
+    });
+
+    const savedComments = commentService.parseComments(ctx!.document);
+    assert.strictEqual(savedComments[0].anchor.text, 'HloBuffer');
+    assert.strictEqual(savedComments[1].anchor.text, 'tie-breakers.');
+
+    let tableState: any = null;
+    await waitForCondition(async () => {
+      tableState = await queryMarkdownEditorInlineStateForTesting(undefined, 800);
+      return Boolean(tableState && tableState.threadCount === 2 && tableState.gutterChipCount >= 1);
+    }, 10000);
+
+    assert.ok(tableState);
+    assert.strictEqual(tableState.threadCount, 2);
+    assert.ok(tableState.highlightCount >= 2, `Expected >= 2 highlights in table cells, got ${tableState.highlightCount}`);
+    assert.ok(tableState.gutterChips.length >= 1, 'Expected at least 1 gutter chip on commented table row');
+    for (const chip of tableState.gutterChips) {
+      assert.strictEqual(chip.width, 22, 'Gutter chip width must remain locked at 22px');
+      assert.strictEqual(chip.height, 22, 'Gutter chip height must remain locked at 22px');
+      assert.strictEqual(chip.transform, 'none', 'Gutter chip transform must be none');
+    }
+  });
 });
