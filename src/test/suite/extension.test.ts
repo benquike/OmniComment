@@ -461,9 +461,9 @@ suite('Extension Test Suite', () => {
 
       const indexCss = fs.readFileSync(path.join(mdDir, 'index.css'), 'utf-8');
 
-      assert.ok(indexHtml.includes('index.js?v=0.3.18'), 'index.html should cache-bust index.js');
+      assert.ok(indexHtml.includes('index.js?v=0.3.19'), 'index.html should cache-bust index.js');
       assert.ok(
-        indexJs.includes('omniAnnotations.js?v=0.3.18') && indexJs.includes('getVditor:'),
+        indexJs.includes('omniAnnotations.js?v=0.3.19') && indexJs.includes('getVditor:'),
         'index.js should cache-bust omniAnnotations.js and pass getVditor'
       );
       assert.ok(
@@ -483,8 +483,8 @@ suite('Extension Test Suite', () => {
         'util.js must use capture phase for keydown on all platforms so Vditor does not swallow Ctrl+Enter on Linux'
       );
       assert.ok(
-        utilJs.includes('code, strong, em, a, td, th, [data-block="0"]'),
-        'util.js getCursorOrSelectedPlainText should match cell elements before <table data-block="0">'
+        utilJs.includes('code, strong, em, a, td, th, li, p, [data-block="0"]'),
+        'util.js getCursorOrSelectedPlainText should match cell and list-item elements before [data-block="0"]'
       );
       assert.ok(
         utilJs.includes('triggerEditInVSCode(true)'),
@@ -555,6 +555,49 @@ suite('Extension Test Suite', () => {
       assert.ok(
         pdfJs.includes("connectToHost('');") && pdfJs.includes('inSlowPoll'),
         'omniPdfAnnotations.js should connect immediately on start and continue background retry polling'
+      );
+    });
+
+    // Topology: Numbered list item with bold + link -> 1st comment ("cannot read VMEM") + 2nd comment ending at link label
+    // Expected: Both anchors resolve to line 2 without unclosed '[' brackets, and omniAnnotations.js normalizes list blocks & occurrences.
+    test('Numbered list supports multiple comments including partial link selections and repeated tokens', () => {
+      const numberedListMd = [
+        '1. **Creates a new dynamic-slice in VMEM** (`dynamic-slice.252`).',
+        '2. **Leaves the consumer in HBM** (`copy.253`).',
+        "3. **And copies it VMEM → HBM after it**, because the next user, the SparseCore `%transpose`, **cannot read VMEM**. VMEM is TensorCore-local memory. MSA's constraints reject alternate memory (VMEM) for any position or use on a non-main execution thread or inside a non-main computation: [memory_space_assignment_lambda_collection.cc:833-847](file:///path/to/memory_space_assignment_lambda_collection.cc#L833-L847) (`GetIsUseAllowedInAlternateMemoryFn`)."
+      ].join('\n');
+
+      const firstComment = AnchorEngine.locateAnchor(numberedListMd, 'cannot read VMEM');
+      assert.ok(firstComment, 'First comment on numbered list should resolve');
+      assert.strictEqual(firstComment?.startLine, 2);
+
+      const secondSelection =
+        "MSA's constraints reject alternate memory (VMEM) for any position or use on a non-main execution thread or inside a non-main computation: memory_space_assignment_lambda_collection.cc:833-847";
+      const secondComment = AnchorEngine.locateAnchor(numberedListMd, secondSelection);
+      assert.ok(secondComment, 'Second comment ending at link label on numbered list should resolve');
+      assert.strictEqual(secondComment?.startLine, 2);
+      assert.strictEqual(
+        secondComment?.matchedText,
+        secondSelection,
+        'matchedText must not include an unclosed "[" before link label'
+      );
+
+      const legacyBrokenAnchor =
+        "MSA's constraints reject alternate memory (VMEM) for any position or use on a non-main execution thread or inside a non-main computation: [memory_space_assignment_lambda_collection.cc:833-847";
+      const recoveredComment = AnchorEngine.locateAnchor(numberedListMd, legacyBrokenAnchor);
+      assert.ok(recoveredComment, 'Legacy comment with unclosed "[" before link label should still resolve');
+      assert.strictEqual(recoveredComment?.startLine, 2);
+
+      const extensionPath = path.resolve(__dirname, '..', '..', '..');
+      const omniJs = fs.readFileSync(
+        path.join(extensionPath, 'media', 'markdown-editor', 'omniAnnotations.js'),
+        'utf-8'
+      );
+      assert.ok(
+        omniJs.includes('normalizeListBlockElement') &&
+          omniJs.includes('findBestDomMatchIndex') &&
+          omniJs.includes('hasUnmatchedLinkBrackets'),
+        'omniAnnotations.js should normalize list item blocks, disambiguate occurrences, and reject unmatched link brackets'
       );
     });
   });

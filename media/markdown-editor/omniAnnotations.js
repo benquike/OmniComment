@@ -27,6 +27,9 @@ function generateId() {
   });
 }
 
+// Invariant: Strips Markdown block prefixes, inline formatting, and complete or partial link syntax into normalized DOM text.
+// Why: Numbered list items starting with bold/code (e.g. "1. **Creates**") or partial link selections (e.g. "[file.cc:833") must match DOM text.
+// Example: stripMarkdownSyntax("3. **Copies** ...: [file.cc:833") => "Copies ...: file.cc:833".
 function stripMarkdownSyntax(text) {
   return (text || '')
     .replace(/[\u200B-\u200D\uFEFF]/g, '')
@@ -34,10 +37,14 @@ function stripMarkdownSyntax(text) {
     .replace(/^[ \t]*#{1,6}[ \t]+/gm, '')
     .replace(/^[ \t]*>[ \t]?/gm, '')
     .replace(/^[ \t]*[-*+][ \t]+(\[[ xX]\][ \t]+)?/gm, '')
-    .replace(/^[ \t]*\d+\.[ \t]+(?=[a-zA-Z])/gm, '')
+    .replace(/^[ \t]*\d+\.[ \t]+/gm, '')
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\][\n]+)\]\([^)\n]*$/g, '$1')
+    .replace(/!?\[([^\][\n]+)$/g, '$1')
+    .replace(/^([^\][\n]*)\]\([^)]*\)/g, '$1')
     .replace(/(\*\*|__|~~|`)/g, '')
+    .replace(/^[ \t]*\d+\.[ \t]+/gm, '')
     .replace(/(?<=^|[\s(])[*_](?=\S)|(?<=\S)[*_](?=[\s).,!?:;]|$)/gm, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -218,6 +225,7 @@ function buildNormalizedMarkdownMap(text) {
     for (let i = labelEnd; i < fullEnd; i++) skip[i] = 1;
   }
 
+  markSkipRegex(/!?\[(?=[^\][\n]+$)/g);
   markSkipRegex(/(\*\*|__|~~|`)/g);
   markSkipRegex(/(?<=^|[\s(])[*_](?=\S)|(?<=\S)[*_](?=[\s).,!?:;]|$)/gm);
 
@@ -252,12 +260,22 @@ function buildNormalizedMarkdownMap(text) {
   };
 }
 
-// Invariant: Verifies that a raw markdown substring has balanced inline formatting markers and no stray table pipes.
-// Why: Partial selections crossing one side of a bold/code span (e.g. "tie-breakers**.") produce broken raw anchor text.
+// Invariant: Returns true when rawSlice contains Markdown link brackets that were absent from queryText.
+// Why: Partial selections ending inside [label](url) slice "[label" without "](url)", which fails DOM text matching.
+// Example: hasUnmatchedLinkBrackets("...: [file.cc:833", "...: file.cc:833") => true.
+function hasUnmatchedLinkBrackets(rawSlice, queryText) {
+  if (rawSlice.includes('[') && !queryText.includes('[')) return true;
+  if (rawSlice.includes(']') && !queryText.includes(']')) return true;
+  return false;
+}
+
+// Invariant: Verifies that a raw markdown substring has balanced inline formatting markers and no stray table pipes or link brackets.
+// Why: Partial selections crossing one side of a bold/code/link span (e.g. "tie-breakers**." or "[file.cc:833") produce broken raw anchor text.
 // Example: hasBalancedInlineDelimiters("tie-breakers**.", "tie-breakers.") => false; ("`HloBuffer`", "HloBuffer") => true.
 function hasBalancedInlineDelimiters(rawSlice, queryText) {
   if (!rawSlice) return false;
   if (rawSlice.includes('|') && !queryText.includes('|')) return false;
+  if (hasUnmatchedLinkBrackets(rawSlice, queryText)) return false;
   for (const ch of ['*', '_', '~', '`']) {
     let count = 0;
     for (let i = 0; i < rawSlice.length; i++) {
@@ -272,7 +290,25 @@ function hasBalancedInlineDelimiters(rawSlice, queryText) {
   return true;
 }
 
-function findAnchorInMarkdown(fullMarkdown, searchText) {
+// Invariant: Returns the start index of the Nth (0-based) occurrence of needle in haystack, or -1 if absent.
+// Why: Disambiguates repeated tokens across numbered list items or earlier paragraphs when creating a comment anchor.
+// Example: findNthIndexOf("a VMEM b VMEM", "VMEM", 1) => 9.
+function findNthIndexOf(haystack, needle, occurrenceIndex = 0) {
+  if (!haystack || !needle) return -1;
+  const matches = [];
+  let fromIdx = 0;
+  while (fromIdx <= haystack.length - needle.length) {
+    const idx = haystack.indexOf(needle, fromIdx);
+    if (idx === -1) break;
+    matches.push(idx);
+    fromIdx = idx + Math.max(1, needle.length);
+  }
+  if (matches.length === 0) return -1;
+  const clamped = Math.max(0, Math.min(occurrenceIndex || 0, matches.length - 1));
+  return matches[clamped];
+}
+
+function findAnchorInMarkdown(fullMarkdown, searchText, occurrenceIndex = 0) {
   const span = findCommentBlockSpan(fullMarkdown);
   const searchableText = span
     ? fullMarkdown.substring(0, span.startIdx) + fullMarkdown.substring(span.endIdx)
@@ -292,8 +328,8 @@ function findAnchorInMarkdown(fullMarkdown, searchText) {
     .trim();
 
   if (cleanedSearch) {
-    // 1. Exact match
-    const exactIdx = searchableText.indexOf(cleanedSearch);
+    // 1. Exact match (disambiguated by occurrenceIndex when repeated in document)
+    const exactIdx = findNthIndexOf(searchableText, cleanedSearch, occurrenceIndex);
     if (exactIdx !== -1) {
       const origStart = toOriginalOffset(exactIdx);
       const origEnd = origStart + cleanedSearch.length;
@@ -308,13 +344,17 @@ function findAnchorInMarkdown(fullMarkdown, searchText) {
       };
     }
 
-    // 2. Normalized Markdown match
+    // 2. Normalized Markdown match (disambiguated by occurrenceIndex when repeated in document)
     const normDoc = buildNormalizedMarkdownMap(searchableText);
     const normQuery = buildNormalizedMarkdownMap(cleanedSearch).value;
     if (normQuery) {
-      let normIdx = normDoc.value.indexOf(normQuery);
+      let normIdx = findNthIndexOf(normDoc.value, normQuery, occurrenceIndex);
       if (normIdx === -1) {
-        normIdx = normDoc.value.toLowerCase().indexOf(normQuery.toLowerCase());
+        normIdx = findNthIndexOf(
+          normDoc.value.toLowerCase(),
+          normQuery.toLowerCase(),
+          occurrenceIndex
+        );
       }
       if (normIdx !== -1) {
         const sStart = normDoc.offsets[normIdx];
@@ -420,9 +460,48 @@ function isEligibleBlock(el, contentRoot) {
   return true;
 }
 
+// Invariant: Returns true when a list item contains multiple paragraphs or nested compound block elements.
+// Why: Simple tight/loose list items (<li data-marker="1."><p>...</p></li>) should anchor all comments to the <li> so they stack in one zone.
+// Example: isCompoundListItem(<li><p>a</p><ul>...</ul></li>) => true; isCompoundListItem(<li><p>a</p></li>) => false.
+function isCompoundListItem(liEl) {
+  if (!liEl) return false;
+  if (liEl.querySelector('ul, ol, pre, blockquote, table, [data-type="callout"]')) {
+    return true;
+  }
+  return liEl.querySelectorAll('p').length > 1;
+}
+
+// Invariant: Normalizes list and list-item block targets so all comments on a simple list item share the same <li> element.
+// Why: Prevents <li data-marker="3."> and its sole child <p data-block="0"> from creating two overlapping inline comment zones at identical coordinates.
+// Example: normalizeListBlockElement(<p data-block="0">, root) inside simple <li data-marker="3."> => <li data-marker="3.">.
+function normalizeListBlockElement(blockEl, contentRoot) {
+  if (!blockEl) return null;
+  let target = blockEl;
+  if (target.tagName === 'OL' || target.tagName === 'UL') {
+    const firstLi = target.querySelector('li');
+    if (firstLi && isEligibleBlock(firstLi, contentRoot)) {
+      target = firstLi;
+    }
+  }
+  const liEl = target.closest('li');
+  if (!liEl || !isEligibleBlock(liEl, contentRoot)) {
+    return target;
+  }
+  if (!isCompoundListItem(liEl)) {
+    return liEl;
+  }
+  if (target === liEl) {
+    const firstPara = liEl.querySelector(':scope > p');
+    if (firstPara && isEligibleBlock(firstPara, contentRoot)) {
+      return firstPara;
+    }
+  }
+  return target;
+}
+
 // Invariant: Resolves enclosing block element from any DOM node within contentRoot.
-// Why: Comments and gutter chips anchor to block headers/paragraphs/tables/code fences.
-// Example: text node inside <code> inside <pre> resolves to <pre>.
+// Why: Comments and gutter chips anchor to block headers/paragraphs/list items/tables/code fences.
+// Example: text node inside <code> inside <pre> resolves to <pre>; text node inside simple <li><p> resolves to <li>.
 function resolveBlockElement(node, contentRoot) {
   const el = node instanceof Element ? node : node?.parentElement;
   if (!el || !contentRoot || !contentRoot.contains(el)) {
@@ -444,7 +523,7 @@ function resolveBlockElement(node, contentRoot) {
     'h1, h2, h3, h4, h5, h6, p, li, blockquote, [data-block="0"]'
   );
   if (blockEl && isEligibleBlock(blockEl, contentRoot)) {
-    return blockEl;
+    return normalizeListBlockElement(blockEl, contentRoot);
   }
   return null;
 }
@@ -852,8 +931,8 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
   }
 
   // Inline new-comment draft state
-  let newCommentDraft = null; // { anchorText: string, blockEl: Element | null }
-  let lastKnownSelection = { text: '', blockEl: null };
+  let newCommentDraft = null; // { anchorText: string, blockEl: Element | null, occurrenceIndex: number }
+  let lastKnownSelection = { text: '', blockEl: null, occurrenceIndex: 0 };
 
   // Hook into imagePath.js restoreWorkspaceBaseUrls so Vditor's getValue() and input() always preserve the latest comments block
   window.__omniSyncMarkdownBlock = function (md) {
@@ -886,7 +965,11 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
       case 'addComment': {
         const content = (actionPayload.content || '').trim();
         if (!content) return;
-        const anchor = findAnchorInMarkdown(currentMd, actionPayload.anchorText || '');
+        const anchor = findAnchorInMarkdown(
+          currentMd,
+          actionPayload.anchorText || '',
+          actionPayload.occurrenceIndex || 0
+        );
         const newComment = {
           id: generateId(),
           anchor,
@@ -1266,18 +1349,70 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
     });
   }
 
+  // Invariant: Returns all start indices where needle appears in haystack.
+  // Why: Allows selecting the occurrence inside the target numbered list item when needle repeats in the document.
+  // Example: collectAllSubstringIndices("a VMEM b VMEM", "VMEM") => [2, 9].
+  function collectAllSubstringIndices(haystack, needle) {
+    if (!haystack || !needle) return [];
+    const indices = [];
+    let fromIdx = 0;
+    while (fromIdx <= haystack.length - needle.length) {
+      const idx = haystack.indexOf(needle, fromIdx);
+      if (idx === -1) break;
+      indices.push(idx);
+      fromIdx = idx + Math.max(1, needle.length);
+    }
+    return indices;
+  }
+
+  // Invariant: Resolves the 0-based occurrence index of searchText in domMap.text that corresponds to selectionRange or blockEl.
+  // Why: Selecting a token (e.g. "sorCore kern" or "VMEM") in a numbered list must anchor to that list item, not an earlier line.
+  // Example: resolveDomOccurrenceIndex("VMEM", thirdLiEl, range, contentRoot) => 2.
+  function resolveDomOccurrenceIndex(searchText, blockEl, selectionRange, contentRoot) {
+    if (!searchText || !contentRoot) return 0;
+    const norm = stripMarkdownSyntax(searchText);
+    if (!norm) return 0;
+    const domMap = buildDomTextMap(contentRoot);
+    let matches = collectAllSubstringIndices(domMap.text, norm);
+    if (matches.length === 0) {
+      matches = collectAllSubstringIndices(domMap.text.toLowerCase(), norm.toLowerCase());
+    }
+    if (matches.length <= 1) return 0;
+    if (selectionRange && typeof selectionRange.intersectsNode === 'function') {
+      for (let k = 0; k < matches.length; k++) {
+        const pos = domMap.positions[matches[k]];
+        try {
+          if (pos?.node && selectionRange.intersectsNode(pos.node)) {
+            return k;
+          }
+        } catch {}
+      }
+    }
+    if (blockEl) {
+      for (let k = 0; k < matches.length; k++) {
+        const pos = domMap.positions[matches[k]];
+        if (pos?.node && resolveBlockElement(pos.node, contentRoot) === blockEl) {
+          return k;
+        }
+      }
+    }
+    return 0;
+  }
+
   function getEditorSelectionInfo() {
     const selection = document.getSelection();
     const contentRoot = getContentRoot();
     if (!selection || !contentRoot) {
-      return { text: '', blockEl: null };
+      return { text: '', blockEl: null, occurrenceIndex: 0 };
     }
     if (hasNonEmptyContentSelection(selection, contentRoot)) {
       const raw = extractCleanSelectionText(selection);
       const blockEl = resolveBlockElement(selection.anchorNode, contentRoot);
+      const range = selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
       if (raw) {
-        lastKnownSelection = { text: raw, blockEl };
-        return { text: raw, blockEl };
+        const occurrenceIndex = resolveDomOccurrenceIndex(raw, blockEl, range, contentRoot);
+        lastKnownSelection = { text: raw, blockEl, occurrenceIndex };
+        return { text: raw, blockEl, occurrenceIndex };
       }
     }
     if (
@@ -1285,23 +1420,28 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
       lastKnownSelection.blockEl &&
       contentRoot.contains(lastKnownSelection.blockEl)
     ) {
-      return { text: lastKnownSelection.text, blockEl: lastKnownSelection.blockEl };
+      return {
+        text: lastKnownSelection.text,
+        blockEl: lastKnownSelection.blockEl,
+        occurrenceIndex: lastKnownSelection.occurrenceIndex || 0
+      };
     }
     if (selection.anchorNode && contentRoot.contains(selection.anchorNode)) {
       const blockEl = resolveBlockElement(selection.anchorNode, contentRoot);
       const textEl = resolveCursorTargetElement(selection.anchorNode, contentRoot);
       if (blockEl && textEl && !blockEl.classList.contains('omni-storage-block')) {
         const text = extractCleanElementText(textEl);
-        return { text, blockEl };
+        const occurrenceIndex = resolveDomOccurrenceIndex(text, blockEl, null, contentRoot);
+        return { text, blockEl, occurrenceIndex };
       }
     }
-    return { text: '', blockEl: null };
+    return { text: '', blockEl: null, occurrenceIndex: 0 };
   }
 
   // Invariant: Resolves enclosing block element for candidate anchor text across raw and stripped representations.
   // Why: Guarantees reliable block anchoring for both code blocks (raw exact) and formatted markdown prose.
-  // Example: findBlockForAnchorText("return amount * 0.15;", root) => <pre class="vditor-wysiwyg__pre...">
-  function findBlockForAnchorText(anchorText, contentRoot) {
+  // Example: findBlockForAnchorText("return amount * 0.15;", root, 0) => <pre class="vditor-wysiwyg__pre...">
+  function findBlockForAnchorText(anchorText, contentRoot, occurrenceIndex = 0) {
     if (!contentRoot) return null;
     const raw = (anchorText || '')
       .replace(/[\u200B-\u200D\uFEFF]/g, '')
@@ -1312,16 +1452,16 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
     const domMap = buildDomTextMap(contentRoot);
     let idx = -1;
     if (raw) {
-      idx = domMap.text.indexOf(raw);
+      idx = findNthIndexOf(domMap.text, raw, occurrenceIndex);
     }
     if (idx === -1 && norm) {
-      idx = domMap.text.indexOf(norm);
+      idx = findNthIndexOf(domMap.text, norm, occurrenceIndex);
       if (idx === -1) {
-        idx = domMap.text.toLowerCase().indexOf(norm.toLowerCase());
+        idx = findNthIndexOf(domMap.text.toLowerCase(), norm.toLowerCase(), occurrenceIndex);
       }
     }
     if (idx === -1 && raw) {
-      idx = domMap.text.toLowerCase().indexOf(raw.toLowerCase());
+      idx = findNthIndexOf(domMap.text.toLowerCase(), raw.toLowerCase(), occurrenceIndex);
     }
     if (idx !== -1 && domMap.positions[idx]) {
       const block = resolveBlockElement(domMap.positions[idx].node, contentRoot);
@@ -1404,11 +1544,17 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
       .replace(/\u00A0/g, ' ')
       .trim();
     const explicitBlock = preferredBlockEl || selInfo.blockEl;
+    const initialOccurrence =
+      typeof selInfo.occurrenceIndex === 'number' ? selInfo.occurrenceIndex : 0;
     const targetBlock =
       explicitBlock ||
-      (candidate ? findBlockForAnchorText(candidate, contentRoot) : null) ||
+      (candidate ? findBlockForAnchorText(candidate, contentRoot, initialOccurrence) : null) ||
       newCommentDraft?.blockEl ||
-      findBlockForAnchorText(candidate, contentRoot);
+      findBlockForAnchorText(candidate, contentRoot, initialOccurrence);
+    const occurrenceIndex =
+      initialOccurrence > 0
+        ? initialOccurrence
+        : resolveDomOccurrenceIndex(candidate, targetBlock, null, contentRoot);
 
     if (shouldReuseNewCommentDraft(newCommentDraft, candidate)) {
       newCommentDraft.collapsed = false;
@@ -1420,11 +1566,13 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
       } else if (!newCommentDraft.blockEl && targetBlock) {
         newCommentDraft.blockEl = targetBlock;
       }
+      newCommentDraft.occurrenceIndex = occurrenceIndex;
     } else {
       newCommentDraft = {
         anchorText: candidate,
         draftAnchorText: '',
         blockEl: targetBlock,
+        occurrenceIndex,
         draftText: '',
         collapsed: false
       };
@@ -2215,7 +2363,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
             break;
           case 'cancel-new-comment':
             newCommentDraft = null;
-            lastKnownSelection = { text: '', blockEl: null };
+            lastKnownSelection = { text: '', blockEl: null, occurrenceIndex: 0 };
             renderInlineZones();
             break;
           case 'configure-comment-box':
@@ -2240,12 +2388,14 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
               : newCommentDraft?.anchorText || '';
             const content = contentEl ? contentEl.value.trim() : '';
             if (content) {
+              const occurrenceIndex = newCommentDraft?.occurrenceIndex || 0;
               newCommentDraft = null;
-              lastKnownSelection = { text: '', blockEl: null };
+              lastKnownSelection = { text: '', blockEl: null, occurrenceIndex: 0 };
               applyLocalCommentAction({
                 type: 'addComment',
                 anchorText,
-                content
+                content,
+                occurrenceIndex
               });
             }
             break;
@@ -2535,7 +2685,11 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
         (newCommentDraft.blockEl && newCommentDraft.blockEl.isConnected
           ? newCommentDraft.blockEl
           : null) ||
-        findBlockForAnchorText(newCommentDraft.anchorText, contentRoot) ||
+        findBlockForAnchorText(
+          newCommentDraft.anchorText,
+          contentRoot,
+          newCommentDraft.occurrenceIndex || 0
+        ) ||
         fallbackBlock;
       if (draftBlock) {
         newCommentDraft.blockEl = draftBlock;
@@ -2655,6 +2809,154 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
     return startInline;
   }
 
+  // Invariant: Converts 0-based (line, character) coordinates into a clamped character offset in text.
+  // Why: Maps comment.anchor.startLine/startChar to a character offset in Markdown for occurrence disambiguation.
+  // Example: lineCharToOffset("ab\ncd", 1, 1) => 4.
+  function lineCharToOffset(text, line, character) {
+    if (!text || typeof line !== 'number' || line < 0) return 0;
+    const lines = text.split('\n');
+    let offset = 0;
+    for (let i = 0; i < line && i < lines.length; i++) {
+      offset += lines[i].length + 1;
+    }
+    offset += Math.max(0, character || 0);
+    return Math.min(offset, text.length);
+  }
+
+  // Invariant: Selects the occurrence of needle in haystack that aligns with comment.anchor.startLine/startChar.
+  // Why: When two comments in a document or numbered list share or repeat a substring, indexOf(needle) would pin both to the first match.
+  // Example: findBestDomMatchIndex(domMap.text, "sorCore kern", commentAtLine25, searchableMd, normMd) => match index on line 25.
+  function findBestDomMatchIndex(haystack, needle, comment, searchableMd, normMdMap) {
+    const matches = collectAllSubstringIndices(haystack, needle);
+    if (matches.length === 0) return -1;
+    if (matches.length === 1) return matches[0];
+    const startLine = comment?.anchor?.startLine;
+    if (typeof startLine !== 'number' || !searchableMd) {
+      return matches[0];
+    }
+    const targetMdOffset = lineCharToOffset(
+      searchableMd,
+      startLine,
+      comment?.anchor?.startChar || 0
+    );
+    const normNeedle = buildNormalizedMarkdownMap(needle).value;
+    if (normNeedle && normMdMap?.value) {
+      const normMatches = collectAllSubstringIndices(
+        normMdMap.value.toLowerCase(),
+        normNeedle.toLowerCase()
+      );
+      if (normMatches.length > 0) {
+        let bestK = 0;
+        let bestDist = Infinity;
+        for (let k = 0; k < normMatches.length; k++) {
+          const mdOff = normMdMap.offsets[normMatches[k]] ?? 0;
+          const dist = Math.abs(mdOff - targetMdOffset);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestK = k;
+          }
+        }
+        if (bestK < matches.length) {
+          return matches[bestK];
+        }
+      }
+    }
+    const targetRatio = targetMdOffset / Math.max(1, searchableMd.length);
+    let bestIdx = matches[0];
+    let bestRatioDiff = Infinity;
+    for (const idx of matches) {
+      const ratioDiff = Math.abs(idx / Math.max(1, haystack.length) - targetRatio);
+      if (ratioDiff < bestRatioDiff) {
+        bestRatioDiff = ratioDiff;
+        bestIdx = idx;
+      }
+    }
+    return bestIdx;
+  }
+
+  // Invariant: Attempts a prefix or suffix match (>= 24 chars) when the full anchor text was partially edited or truncated.
+  // Why: Keeps comments attached to their target numbered list item instead of falling back to the top-of-document heading.
+  // Example: findPartialDomMatch(lower, "MSA's constraints ...: file.cc:833-847", ...) => { matchIdx, matchedSearchLen }.
+  function findPartialDomMatch(normDomLower, searchNorm, comment, searchableMd, normMdMap) {
+    if (!searchNorm || searchNorm.length < 24) {
+      return { matchIdx: -1, matchedSearchLen: 0 };
+    }
+    const sliceLen = Math.min(56, Math.max(24, Math.floor(searchNorm.length * 0.5)));
+    const prefix = searchNorm.slice(0, sliceLen).trim();
+    if (prefix.length >= 20) {
+      const idx = findBestDomMatchIndex(
+        normDomLower,
+        prefix.toLowerCase(),
+        comment,
+        searchableMd,
+        normMdMap
+      );
+      if (idx !== -1) return { matchIdx: idx, matchedSearchLen: prefix.length };
+    }
+    const suffix = searchNorm.slice(-sliceLen).trim();
+    if (suffix.length >= 20) {
+      const idx = findBestDomMatchIndex(
+        normDomLower,
+        suffix.toLowerCase(),
+        comment,
+        searchableMd,
+        normMdMap
+      );
+      if (idx !== -1) return { matchIdx: idx, matchedSearchLen: suffix.length };
+    }
+    return { matchIdx: -1, matchedSearchLen: 0 };
+  }
+
+  // Invariant: Resolves the best DOM text match index and length for a comment across raw, normalized, wrapped, and partial tiers.
+  // Why: Separates pure DOM match resolution from highlight/zone DOM mutation in refreshHighlights.
+  // Example: resolveCommentDomMatch(comment, domMap, normDomLower, searchableMd, normMdMap) => { matchIdx: 412, matchedSearchLen: 16 }.
+  function resolveCommentDomMatch(comment, domMap, normDomLower, searchableMd, normMdMap) {
+    const rawAnchor = (comment.anchor?.text || '')
+      .replace(/[\u200B-\u200D\uFEFF]/g, '')
+      .replace(/\u00A0/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const searchNorm = stripMarkdownSyntax(comment.anchor?.text || '');
+    if (rawAnchor) {
+      const idx = findBestDomMatchIndex(domMap.text, rawAnchor, comment, searchableMd, normMdMap);
+      if (idx !== -1) return { matchIdx: idx, matchedSearchLen: rawAnchor.length };
+    }
+    if (searchNorm) {
+      const idx = findBestDomMatchIndex(domMap.text, searchNorm, comment, searchableMd, normMdMap);
+      if (idx !== -1) return { matchIdx: idx, matchedSearchLen: searchNorm.length };
+      const lowerIdx = findBestDomMatchIndex(
+        normDomLower,
+        searchNorm.toLowerCase(),
+        comment,
+        searchableMd,
+        normMdMap
+      );
+      if (lowerIdx !== -1) return { matchIdx: lowerIdx, matchedSearchLen: searchNorm.length };
+      const wrappedVariants = [
+        `**${searchNorm}**`,
+        `\`${searchNorm}\``,
+        `*${searchNorm}*`,
+        `_${searchNorm}_`,
+        `__${searchNorm}__`
+      ];
+      for (const variant of wrappedVariants) {
+        const vIdx = findBestDomMatchIndex(domMap.text, variant, comment, searchableMd, normMdMap);
+        if (vIdx !== -1) return { matchIdx: vIdx, matchedSearchLen: variant.length };
+      }
+    }
+    if (rawAnchor) {
+      const rawLowerIdx = findBestDomMatchIndex(
+        normDomLower,
+        rawAnchor.toLowerCase(),
+        comment,
+        searchableMd,
+        normMdMap
+      );
+      if (rawLowerIdx !== -1) return { matchIdx: rawLowerIdx, matchedSearchLen: rawAnchor.length };
+    }
+    return findPartialDomMatch(normDomLower, searchNorm, comment, searchableMd, normMdMap);
+  }
+
   function refreshHighlights(markdownContent) {
     const root = document.getElementById('vditor');
     const contentRoot = getContentRoot();
@@ -2691,6 +2993,11 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
     if (activeComments.length > 0) {
       const domMap = buildDomTextMap(contentRoot);
       const normDomLower = domMap.text.toLowerCase();
+      const mdSpan = findCommentBlockSpan(md);
+      const searchableMd = mdSpan
+        ? md.substring(0, mdSpan.startIdx) + md.substring(mdSpan.endIdx)
+        : md;
+      const normMdMap = buildNormalizedMarkdownMap(searchableMd);
 
       const normalHighlightRanges = [];
       const focusedHighlightRanges = [];
@@ -2698,54 +3005,13 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
       const gutterTargetsMap = new Map();
 
       for (const comment of activeComments) {
-        const rawAnchor = (comment.anchor?.text || '')
-          .replace(/[\u200B-\u200D\uFEFF]/g, '')
-          .replace(/\u00A0/g, ' ')
-          .replace(/\s+/g, ' ')
-          .trim();
-        const searchNorm = stripMarkdownSyntax(comment.anchor?.text || '');
-        let matchIdx = -1;
-        let matchedSearchLen = 0;
-
-        if (rawAnchor) {
-          matchIdx = domMap.text.indexOf(rawAnchor);
-          if (matchIdx !== -1) {
-            matchedSearchLen = rawAnchor.length;
-          }
-        }
-        if (matchIdx === -1 && searchNorm) {
-          matchIdx = domMap.text.indexOf(searchNorm);
-          if (matchIdx !== -1) {
-            matchedSearchLen = searchNorm.length;
-          } else {
-            matchIdx = normDomLower.indexOf(searchNorm.toLowerCase());
-            if (matchIdx !== -1) {
-              matchedSearchLen = searchNorm.length;
-            }
-          }
-          if (matchIdx === -1) {
-            const wrappedVariants = [
-              `**${searchNorm}**`,
-              `\`${searchNorm}\``,
-              `*${searchNorm}*`,
-              `_${searchNorm}_`,
-              `__${searchNorm}__`
-            ];
-            for (const variant of wrappedVariants) {
-              matchIdx = domMap.text.indexOf(variant);
-              if (matchIdx !== -1) {
-                matchedSearchLen = variant.length;
-                break;
-              }
-            }
-          }
-        }
-        if (matchIdx === -1 && rawAnchor) {
-          matchIdx = normDomLower.indexOf(rawAnchor.toLowerCase());
-          if (matchIdx !== -1) {
-            matchedSearchLen = rawAnchor.length;
-          }
-        }
+        const { matchIdx, matchedSearchLen } = resolveCommentDomMatch(
+          comment,
+          domMap,
+          normDomLower,
+          searchableMd,
+          normMdMap
+        );
 
         if (matchIdx !== -1 && matchedSearchLen > 0) {
           const startPos = domMap.positions[matchIdx];
@@ -2913,16 +3179,26 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
     renderInlineZones();
   }
 
+  // Invariant: Returns true when the click target is inside an OmniComment UI overlay layer.
+  // Why: Prevents clicks inside inline comment zones, selection chip, or gutter chips from triggering document-level comment toggles.
+  // Example: isInsideAnnotationOverlay(zonesLayerChild) => true.
+  function isInsideAnnotationOverlay(target) {
+    if (!target) return false;
+    if (zonesLayer.contains(target) || selectionChip.contains(target)) {
+      return true;
+    }
+    return Boolean(gutterLayer && gutterLayer.contains(target));
+  }
+
   document.addEventListener('click', e => {
     if (shouldDismissConfigPopoverOnClick(e.target)) {
       activeConfigPopoverZoneId = null;
       renderInlineZones();
     }
-    if (
-      zonesLayer.contains(e.target) ||
-      selectionChip.contains(e.target) ||
-      (gutterLayer && gutterLayer.contains(e.target))
-    ) {
+    if (isInsideAnnotationOverlay(e.target)) {
+      return;
+    }
+    if (hasNonEmptyContentSelection(document.getSelection(), getContentRoot())) {
       return;
     }
 
@@ -3031,8 +3307,9 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
       return;
     }
     const blockEl = resolveBlockElement(selection.anchorNode, contentRoot);
-    lastKnownSelection = { text, blockEl };
     const range = selection.getRangeAt(0);
+    const occurrenceIndex = resolveDomOccurrenceIndex(text, blockEl, range, contentRoot);
+    lastKnownSelection = { text, blockEl, occurrenceIndex };
     let rect = range.getBoundingClientRect();
     if (!rect || (rect.width === 0 && rect.height === 0)) {
       const clientRects = range.getClientRects();

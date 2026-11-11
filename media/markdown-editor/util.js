@@ -1,6 +1,6 @@
 import { openExportDialog } from './exportDialog.js'
 import { getContextMenuI18n } from './context-menu-i18n.js'
-import { createMarkdownValueReader, restoreWorkspaceBaseUrls } from "./imagePath.js?v=0.3.18";
+import { createMarkdownValueReader, restoreWorkspaceBaseUrls } from "./imagePath.js?v=0.3.19";
 
 function loadRes(url) {
     return fetch(url).then(r => r.text())
@@ -236,7 +236,7 @@ const htmlToPlainText = html => {
     const container = document.createElement('div')
     container.innerHTML = html
     container.querySelectorAll(
-        '.vditor-ir__marker, .vditor-ir__preview, .vditor-toolbar, .vditor-hint, script, style',
+        '.vditor-ir__marker, .vditor-wysiwyg__marker, .vditor-ir__preview, .vditor-toolbar, .vditor-hint, .omni-storage-block, .markco-storage-block, script, style',
     ).forEach(item => item.remove())
     container.querySelectorAll('br').forEach(item => item.replaceWith('\n'))
     container.querySelectorAll('p, div, h1, h2, h3, h4, h5, h6, li, tr, pre, blockquote').forEach(item => {
@@ -268,7 +268,10 @@ const getCursorOrSelectedPlainText = () => {
     const editorRoot = document.getElementById('vditor')
     if (!editorRoot?.contains(selection.anchorNode)) return ''
     const anchorEl = selection.anchorNode.nodeType === 1 ? selection.anchorNode : selection.anchorNode.parentElement
-    const blockEl = anchorEl?.closest?.('code, strong, em, a, td, th, [data-block="0"], p, li, h1, h2, h3, h4, h5, h6, blockquote')
+    const rawBlockEl = anchorEl?.closest?.('code, strong, em, a, td, th, li, p, [data-block="0"], h1, h2, h3, h4, h5, h6, blockquote')
+    const blockEl = (rawBlockEl?.tagName === 'OL' || rawBlockEl?.tagName === 'UL')
+        ? (rawBlockEl.querySelector('li') || rawBlockEl)
+        : rawBlockEl
     if (blockEl && editorRoot.contains(blockEl)) {
         return htmlToPlainText(blockEl.innerHTML) || normalizePlainText(blockEl.textContent || '')
     }
@@ -287,12 +290,13 @@ const triggerEditInVSCode = (active = true) => {
 };
 
 const triggerAddComment = async (fallbackText = '') => {
-    const text = (getCursorOrSelectedPlainText() || fallbackText || '').replace(/[\u200B-\u200D\uFEFF]/g, '').trim()
+    const liveSelected = (getSelectedPlainText() || fallbackText || '').replace(/[\u200B-\u200D\uFEFF]/g, '').trim()
     const openAddComment = window.__omniOpenAddComment || window.__markcoOpenAddComment;
     if (typeof openAddComment === 'function') {
-        openAddComment(text)
+        openAddComment(liveSelected)
         return
     }
+    const text = (liveSelected || getCursorOrSelectedPlainText() || '').replace(/[\u200B-\u200D\uFEFF]/g, '').trim()
     if (text) {
         await copyPlainText(text)
     }

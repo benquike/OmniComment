@@ -86,15 +86,20 @@ export class AnchorEngine {
       }
     };
 
-    // Skip zero-width characters (\u200B-\u200D, \uFEFF)
+    // Skip zero-width characters (\u200B-\u200D, \uFEFF) and block prefixes
     markSkipRegex(/[\u200B-\u200D\uFEFF]/g);
+    markSkipRegex(/^[ \t]*#{1,6}[ \t]+/gm);
+    markSkipRegex(/^[ \t]*>[ \t]?/gm);
+    markSkipRegex(/^[ \t]*[-*+][ \t]+(\[[ xX]\][ \t]+)?/gm);
+    markSkipRegex(/^[ \t]*\d+\.[ \t]+/gm);
 
-    // Skip Markdown link syntax [label](url) but keep the label text
-    const linkRegex = /\[([^\]]+)\]\([^)]+\)/g;
+    // Skip Markdown link/image syntax !?[label](url) but keep the label text
+    const linkRegex = /!?\[([^\]]*)\]\([^)]*\)/g;
     let linkMatch: RegExpExecArray | null;
     while ((linkMatch = linkRegex.exec(text)) !== null) {
       const fullStart = linkMatch.index;
-      const labelStart = fullStart + 1;
+      const isImage = text[fullStart] === '!';
+      const labelStart = fullStart + (isImage ? 2 : 1);
       const labelEnd = labelStart + linkMatch[1].length;
       const fullEnd = fullStart + linkMatch[0].length;
       for (let i = fullStart; i < labelStart; i++) {
@@ -104,6 +109,9 @@ export class AnchorEngine {
         skip[i] = 1;
       }
     }
+
+    // Skip unclosed opening link bracket at the tail of partial link selections (e.g. "[label")
+    markSkipRegex(/!?\[(?=[^\][\n]+$)/g);
 
     // Skip inline formatting delimiters (**, __, ~~, `) and single * / _
     markSkipRegex(/(\*\*|__|~~|`)/g);
@@ -275,14 +283,30 @@ export class AnchorEngine {
     return null;
   }
 
-  // Invariant: Verifies that a raw markdown substring has balanced inline formatting markers and no stray table pipes.
-  // Why: Partial selections crossing one side of a bold/code span (e.g. "tie-breakers**.") produce broken raw anchor text.
+  // Invariant: Returns true when rawSlice contains Markdown link brackets that were absent from queryText.
+  // Why: Partial selections ending inside [label](url) slice "[label" without "](url)", which fails DOM text matching.
+  // Example: hasUnmatchedLinkBrackets("...: [file.cc:833", "...: file.cc:833") => true.
+  private static hasUnmatchedLinkBrackets(rawSlice: string, queryText: string): boolean {
+    if (rawSlice.includes('[') && !queryText.includes('[')) {
+      return true;
+    }
+    if (rawSlice.includes(']') && !queryText.includes(']')) {
+      return true;
+    }
+    return false;
+  }
+
+  // Invariant: Verifies that a raw markdown substring has balanced inline formatting markers and no stray table pipes or link brackets.
+  // Why: Partial selections crossing one side of a bold/code/link span (e.g. "tie-breakers**." or "[file.cc:833") produce broken raw anchor text.
   // Example: hasBalancedInlineDelimiters("tie-breakers**.", "tie-breakers.") => false; ("**bold**", "bold") => true.
   private static hasBalancedInlineDelimiters(rawSlice: string, queryText: string): boolean {
     if (!rawSlice) {
       return false;
     }
     if (rawSlice.includes('|') && !queryText.includes('|')) {
+      return false;
+    }
+    if (this.hasUnmatchedLinkBrackets(rawSlice, queryText)) {
       return false;
     }
     for (const ch of ['*', '_', '~', '`']) {
