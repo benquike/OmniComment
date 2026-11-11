@@ -461,9 +461,9 @@ suite('Extension Test Suite', () => {
 
       const indexCss = fs.readFileSync(path.join(mdDir, 'index.css'), 'utf-8');
 
-      assert.ok(indexHtml.includes('index.js?v=0.3.17'), 'index.html should cache-bust index.js');
+      assert.ok(indexHtml.includes('index.js?v=0.3.18'), 'index.html should cache-bust index.js');
       assert.ok(
-        indexJs.includes('omniAnnotations.js?v=0.3.17') && indexJs.includes('getVditor:'),
+        indexJs.includes('omniAnnotations.js?v=0.3.18') && indexJs.includes('getVditor:'),
         'index.js should cache-bust omniAnnotations.js and pass getVditor'
       );
       assert.ok(
@@ -531,6 +531,31 @@ suite('Extension Test Suite', () => {
       assert.ok(inlineCode, 'Should locate inline code selection inside table cell');
       assert.strictEqual(inlineCode?.matchedText, 'HloBuffer');
       assert.strictEqual(inlineCode?.startLine, 2);
+    });
+
+    // Topology: PDF viewer assets & package.json activationEvents -> verify office.pdf.omniEmit and pdfHello activation
+    // Expected: package.json activates on omnicomment.pdfHello and omniPdfAnnotations.js starts connectToHost immediately.
+    test('PDF viewer integration activates on pdfHello and broadcasts to __omniPdfHandlers', () => {
+      const extensionPath = path.resolve(__dirname, '..', '..', '..');
+      const pkg = JSON.parse(fs.readFileSync(path.join(extensionPath, 'package.json'), 'utf-8'));
+      const activationEvents: string[] = pkg.activationEvents || [];
+      assert.ok(
+        activationEvents.includes('onCommand:omnicomment.pdfHello'),
+        'package.json must include onCommand:omnicomment.pdfHello in activationEvents'
+      );
+      assert.ok(
+        activationEvents.includes('onCommand:omnicomment.pdfSaveComments'),
+        'package.json must include onCommand:omnicomment.pdfSaveComments in activationEvents'
+      );
+
+      const pdfJs = fs.readFileSync(
+        path.join(extensionPath, 'media', 'pdf-viewer', 'omniPdfAnnotations.js'),
+        'utf-8'
+      );
+      assert.ok(
+        pdfJs.includes("connectToHost('');") && pdfJs.includes('inSlowPoll'),
+        'omniPdfAnnotations.js should connect immediately on start and continue background retry polling'
+      );
     });
   });
 });

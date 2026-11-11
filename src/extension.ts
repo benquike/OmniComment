@@ -73,12 +73,11 @@ function findPeerExtensionPaths(
     if (!fs.existsSync(extensionsDir)) {
       continue;
     }
-    const match = fs
+    const matches = fs
       .readdirSync(extensionsDir)
       .filter(e => e.startsWith(folderPrefix))
-      .sort()
-      .pop();
-    if (match) {
+      .sort();
+    for (const match of matches) {
       const candidate = path.join(extensionsDir, match);
       if (fs.existsSync(candidate)) {
         found.add(path.resolve(candidate));
@@ -119,7 +118,7 @@ function hasFullOfficeHostCommands(content: string): boolean {
     'office.markdown.updateOmniCommentConfig',
     'office.markdown.toggleCollapseAllOmniComments',
     'office.markdown.setOmniComments',
-    'office.pdf.omniEmit',
+    'for(const h of(globalThis.__omniPdfHandlers||[]))',
     'Gr.window.showTextDocument(i,{viewColumn:Q,preview:!1})'
   ];
   return required.every(cmd => content.includes(cmd));
@@ -143,7 +142,7 @@ function applyOfficeSwitchEditorPatch(source: string): string {
 }
 
 // Invariant: Normalizes the OmniComment command relay block inside cweijan.vscode-office/out/extension.js.
-// Why: Older partial patches registered only legacy Markco commands or lacked setOmniComments/omniEmit/switchEditor fixes.
+// Why: Older partial patches registered only legacy Markco commands or routed office.pdf.omniEmit to zS (Markdown map yP) instead of __omniPdfHandlers/bU.
 // Example: Replaces any partial block between function zS(...) and function rj(t) with the complete relay block.
 function ensureOfficeHostCommandRegistration(officeOutExt: string): void {
   if (!fs.existsSync(officeOutExt)) {
@@ -166,7 +165,7 @@ function ensureOfficeHostCommandRegistration(officeOutExt: string): void {
     'xP.commands.registerCommand("office.markdown.updateOmniCommentConfig",t=>{zS("updateOmniCommentConfig",t||{})});' +
     'xP.commands.registerCommand("office.markdown.toggleCollapseAllOmniComments",t=>{zS("toggleCollapseAllOmniComments",t||{})});' +
     'xP.commands.registerCommand("office.markdown.setOmniComments",t=>{zS("setOmniComments",t||{})});' +
-    'xP.commands.registerCommand("office.pdf.omniEmit",(t,e)=>{zS(t,e||{})})' +
+    'xP.commands.registerCommand("office.pdf.omniEmit",(t,e)=>{for(const h of(globalThis.__omniPdfHandlers||[]))try{h.emit(t,e)}catch{};if(typeof bU!=="undefined")for(const h of bU)try{if(!globalThis.__omniPdfHandlers||!globalThis.__omniPdfHandlers.has(h))h.emit(t,e)}catch{}})' +
     '}catch{}';
   const hookIdx = content.indexOf(hook);
   const nextIdx = content.indexOf(nextFn, hookIdx);

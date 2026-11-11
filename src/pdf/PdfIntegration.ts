@@ -8,14 +8,21 @@ const PDF_ASSETS = ['omniPdfAnnotations.js', 'omniPdfAnnotations.css'];
 const VIEWER_SCRIPT_TAG = '<script src="omniPdfAnnotations.js"></script>';
 const VIEWER_STYLE_TAG = '<link rel="stylesheet" href="omniPdfAnnotations.css">';
 const ADE_HOOK = 'function ade(t,e,r){';
-// Registers the PDF webview handler with OmniComment and relays its 'omniCommand' messages.
-const ADE_INJECTION =
+const LEGACY_ADE_INJECTION =
   'function ade(t,e,r){try{const S=(globalThis.__omniPdfHandlers=globalThis.__omniPdfHandlers||new Set);S.add(t);' +
   't.panel&&t.panel.onDidDispose&&t.panel.onDidDispose(()=>S.delete(t));' +
   't.on("omniCommand",M=>{Array.isArray(M)&&require("vscode").commands.executeCommand(...M)})}catch{}';
+// Registers the PDF webview handler with OmniComment and relays its 'omniCommand' messages with URI fallback.
+const ADE_INJECTION =
+  'function ade(t,e,r){try{const S=(globalThis.__omniPdfHandlers=globalThis.__omniPdfHandlers||new Set);S.add(t);' +
+  't.panel&&t.panel.onDidDispose&&t.panel.onDidDispose(()=>S.delete(t));' +
+  't.on("omniCommand",M=>{if(Array.isArray(M)){if(M[1]&&typeof M[1]==="object"&&!M[1].uri&&e)M[1].uri=e.toString();require("vscode").commands.executeCommand(...M)}})}catch{}';
 const CONFIG_REGISTRATION = 'zS("updateOmniCommentConfig",t||{})})';
-const PDF_BROADCAST =
-  ';xP.commands.registerCommand("office.pdf.omniEmit",(t,e)=>{for(const h of (globalThis.__omniPdfHandlers||[]))try{h.emit(t,e)}catch{}})';
+const LEGACY_PDF_BROADCAST =
+  'xP.commands.registerCommand("office.pdf.omniEmit",(t,e)=>{zS(t,e||{})})';
+const PDF_BROADCAST_BODY =
+  'xP.commands.registerCommand("office.pdf.omniEmit",(t,e)=>{for(const h of(globalThis.__omniPdfHandlers||[]))try{h.emit(t,e)}catch{};if(typeof bU!=="undefined")for(const h of bU)try{if(!globalThis.__omniPdfHandlers||!globalThis.__omniPdfHandlers.has(h))h.emit(t,e)}catch{}})';
+const PDF_BROADCAST = ';' + PDF_BROADCAST_BODY;
 
 const VSCODE_PDF_ADD_HOOK =
   'add(t,a){let i={resource:t.toString(),webviewPanel:a};this._webviews.add(i),a.onDidDispose(()=>{this._webviews.delete(i)})}';
@@ -98,11 +105,17 @@ export function syncPdfViewerIntegration(extensionPath: string, officeExtPath: s
   if (fs.existsSync(hostJs)) {
     let js = fs.readFileSync(hostJs, 'utf8');
     let changed = false;
-    if (!js.includes('__omniPdfHandlers') && js.includes(ADE_HOOK)) {
+    if (js.includes(LEGACY_ADE_INJECTION)) {
+      js = js.replace(LEGACY_ADE_INJECTION, ADE_INJECTION);
+      changed = true;
+    } else if (!js.includes('__omniPdfHandlers') && js.includes(ADE_HOOK)) {
       js = js.replace(ADE_HOOK, ADE_INJECTION);
       changed = true;
     }
-    if (!js.includes('office.pdf.omniEmit') && js.includes(CONFIG_REGISTRATION)) {
+    if (js.includes(LEGACY_PDF_BROADCAST)) {
+      js = js.replace(LEGACY_PDF_BROADCAST, PDF_BROADCAST_BODY);
+      changed = true;
+    } else if (!js.includes('office.pdf.omniEmit') && js.includes(CONFIG_REGISTRATION)) {
       js = js.replace(CONFIG_REGISTRATION, CONFIG_REGISTRATION + PDF_BROADCAST);
       changed = true;
     }
@@ -288,6 +301,29 @@ async function emitToPdfViewers(event: string, payload: unknown): Promise<void> 
   ]);
 }
 
+// Invariant: Collects URIs of all PDF tabs currently open across VS Code tab groups.
+// Why: Allows OmniComment to answer early pdfHello handshakes and proactively push comments to open PDF tabs on startup.
+// Example: collectOpenPdfUris() => [Uri.file('/workspace/paper.pdf')].
+function collectOpenPdfUris(): vscode.Uri[] {
+  const result: vscode.Uri[] = [];
+  const seen = new Set<string>();
+  const groups = vscode.window.tabGroups?.all ?? [];
+  for (const group of groups) {
+    for (const tab of group.tabs) {
+      const input = tab.input as { uri?: unknown } | undefined;
+      const candidate = input?.uri;
+      if (candidate instanceof vscode.Uri && isPdfUri(candidate)) {
+        const key = candidate.toString();
+        if (!seen.has(key)) {
+          seen.add(key);
+          result.push(candidate);
+        }
+      }
+    }
+  }
+  return result;
+}
+
 // Invariant: PDF comments always live in the extension store, keyed by the PDF's URI.
 // Why: A PDF cannot carry an in-file comment block, regardless of omnicomment.storage.
 // Example: pdfHello({ uri: 'file:///w/paper.pdf' }) -> omniSetComments({ comments: [...] }).
@@ -306,6 +342,13 @@ export function registerPdfCommentBridge(
     });
   };
 
+  const pushCommentsToAllOpenPdfs = async (webviewId?: string) => {
+    for (const pdfUri of collectOpenPdfUris()) {
+      await pushComments(pdfUri.toString(), webviewId);
+      await onPdfCommentsChanged?.(pdfUri);
+    }
+  };
+
   context.subscriptions.push(
     vscode.commands.registerCommand(
       'omnicomment.pdfHello',
@@ -313,7 +356,9 @@ export function registerPdfCommentBridge(
         if (payload?.uri) {
           await pushComments(payload.uri, payload.webviewId);
           await onPdfCommentsChanged?.(vscode.Uri.parse(payload.uri));
+          return;
         }
+        await pushCommentsToAllOpenPdfs(payload?.webviewId);
       }
     ),
     vscode.commands.registerCommand(
@@ -339,4 +384,10 @@ export function registerPdfCommentBridge(
       }
     })
   );
+
+  // Proactively push comments to any PDF tab already open when OmniComment activates.
+  void pushCommentsToAllOpenPdfs();
+  setTimeout(() => {
+    void pushCommentsToAllOpenPdfs();
+  }, 600);
 }

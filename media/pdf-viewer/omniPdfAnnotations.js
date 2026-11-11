@@ -739,7 +739,6 @@
   }
 
   function save() {
-    if (!documentUri || !hostConnected) return;
     send('omnicomment.pdfSaveComments', { uri: documentUri, comments });
   }
 
@@ -1064,31 +1063,37 @@
     triggerPdfCommentFromSelectionOrRegion();
   }
 
-  // Invariant: Retries pdfHello until OmniComment answers; shows a warning only if the host never responds.
-  // Why: Opening a PDF can race OmniComment's activation; first install before VS Code restart has no host relay yet.
-  // Example: pdf.view opens -> pdfHello at 0/400/800ms -> omniSetComments arrives -> connected.
+  // Invariant: Retries pdfHello until OmniComment answers; shows a warning after 12 fast attempts while continuing background retries.
+  // Why: Cold VS Code startups with many extensions can delay extension host activation beyond 3s; continuous retry auto-recovers.
+  // Example: pdf.view or officeViewer opens -> pdfHello every 400ms -> omniSetComments arrives -> connected and warning cleared.
   let helloTimer = null;
   function connectToHost(uri) {
     if (uri) documentUri = uri;
     let attempts = 0;
+    let inSlowPoll = false;
     clearInterval(helloTimer);
     const tryHello = () => {
       if (hostConnected) {
         clearInterval(helloTimer);
+        helloTimer = null;
         return;
       }
       attempts++;
       send('omnicomment.pdfHello', { webviewId, uri: documentUri });
-      if (attempts >= 8) {
+      if (attempts >= 12 && !inSlowPoll) {
+        inSlowPoll = true;
         clearInterval(helloTimer);
         if (!hostConnected) {
           panel.classList.add('is-disconnected');
           render();
+          helloTimer = setInterval(tryHello, 1500);
         }
       }
     };
     tryHello();
-    helloTimer = setInterval(tryHello, 400);
+    if (!hostConnected) {
+      helloTimer = setInterval(tryHello, 400);
+    }
   }
 
   // vscodeEvent.on() keeps one handler per event and vscode-office's viewer owns 'open', so read it passively.
@@ -1131,6 +1136,8 @@
     } catch {
       connectToHost('');
     }
+  } else {
+    connectToHost('');
   }
 
   // ---------- keep in sync with pdf.js rendering ----------
