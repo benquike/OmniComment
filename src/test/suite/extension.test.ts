@@ -582,6 +582,10 @@ suite('Extension Test Suite', () => {
         'PDF connectors must be single orthogonal elbow lines for the active comment, not Bezier curves for all'
       );
       assert.ok(!pdfCss.includes('stroke-dasharray'), 'PDF connector must be a solid thin line');
+      assert.ok(
+        pdfJs.includes('function revealComment') && pdfJs.includes('ensureCardVisibleInPanel(id);'),
+        'Clicking a PDF highlight must always expand, focus, and scroll its comment card into view'
+      );
     });
 
     // Topology: Numbered list item with bold + link -> 1st comment ("cannot read VMEM") + 2nd comment ending at link label

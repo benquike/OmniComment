@@ -366,15 +366,33 @@
         (c.anchor.pdf.rects || []).some(r => px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h)
     );
     if (hit) {
-      if (focusedId === hit.id && !collapsed.has(hit.id)) {
-        collapsed.add(hit.id);
-      } else {
-        focusedId = hit.id;
-        collapsed.delete(hit.id);
-      }
-      render();
+      revealComment(hit.id);
+      return;
     }
+    clearFocusOnBackgroundClick();
   });
+
+  // Invariant: Clicking a highlight always opens (expands + focuses) its comment and scrolls the card into view.
+  // Why: Toggling collapse on a second click, and not scrolling the side pane, made the comment box seem to vanish;
+  //      Google Docs never hides a comment when you click its text.
+  // Example: click highlight of collapsed/off-screen c1 -> collapsed.delete(c1), focusedId = c1, card scrolled into view.
+  function revealComment(id) {
+    focusedId = id;
+    collapsed.delete(id);
+    if (draft && !draft.draftText) draft = null;
+    render();
+    ensureCardVisibleInPanel(id);
+    renderConnectors();
+  }
+
+  // Invariant: Clicking empty page area deselects the active comment, unless a composer/edit box is open.
+  // Why: Matches Google Docs, where clicking away drops the active comment's link and emphasis.
+  // Example: focusedId = 'c1', click blank margin -> focusedId = null, connector removed.
+  function clearFocusOnBackgroundClick() {
+    if (!focusedId || focusedId === '__draft' || replyState || editState) return;
+    focusedId = null;
+    render();
+  }
 
   // ---------- comment panel ----------
   const svgNS = 'http://www.w3.org/2000/svg';
