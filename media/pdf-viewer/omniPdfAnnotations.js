@@ -81,6 +81,8 @@
   let draft = null; // { page, kind, rects, text, draftText?, hidden? }
   let regionMode = false;
   let replyState = null; // { commentId, targetId, draftText? }
+  let editState = null; // { commentId, replyId (null = root comment), draftText }
+  let hoveredId = null; // comment whose card or highlight is under the pointer (Docs-style hover link)
   let hostConnected = false;
   const collapsed = new Set();
   const draftReplies = new Map(); // commentId -> { text, targetId }
@@ -188,6 +190,7 @@
               'omni-pdf-hl' +
               (c.anchor.pdf.kind === 'region' ? ' is-region' : '') +
               (c.id === focusedId ? ' is-focused' : '') +
+              (c.id === hoveredId && c.id !== focusedId ? ' is-hovered' : '') +
               (c.id === '__draft' ? ' is-draft' : '');
             hl.dataset.commentId = c.id;
             hl.style.left = r.x * 100 + '%';
@@ -394,6 +397,46 @@
   document.body.appendChild(panel);
   const cardsEl = panel.querySelector('.omni-pdf-panel__cards');
 
+  // Invariant: Hovering a comment card (or its highlight on the page) links and emphasizes that pair without re-rendering cards.
+  // Why: Google Docs previews the text<->comment link on hover; a full render() would reset textareas mid-typing.
+  // Example: pointer enters card c2 -> hoveredId = 'c2' -> its highlights get .is-hovered and an elbow connector is drawn.
+  function setHoveredId(nextId) {
+    if (hoveredId === nextId) return;
+    hoveredId = nextId;
+    document.querySelectorAll('.omni-pdf-hl').forEach(hl => {
+      const id = hl.dataset.commentId;
+      hl.classList.toggle('is-hovered', Boolean(nextId) && id === nextId && id !== focusedId);
+    });
+    cardsEl.querySelectorAll('.omni-pdf-card').forEach(card => {
+      card.classList.toggle('is-hovered', card.getAttribute('data-comment-id') === nextId);
+    });
+    renderConnectors();
+  }
+  cardsEl.addEventListener('mouseover', e => {
+    const card = e.target.closest && e.target.closest('.omni-pdf-card');
+    setHoveredId(card ? card.getAttribute('data-comment-id') : null);
+  });
+  cardsEl.addEventListener('mouseleave', () => setHoveredId(null));
+  document.addEventListener('mousemove', e => {
+    if (e.target.closest && e.target.closest('#omni-pdf-panel')) return;
+    const page = e.target.closest && e.target.closest('#viewer .page[data-page-number]');
+    if (!page) {
+      if (hoveredId) setHoveredId(null);
+      return;
+    }
+    const pr = page.getBoundingClientRect();
+    const px = (e.clientX - pr.left) / pr.width;
+    const py = (e.clientY - pr.top) / pr.height;
+    const pageNumber = Number(page.getAttribute('data-page-number'));
+    const hit = comments.find(
+      c =>
+        !c.resolved &&
+        c.anchor?.pdf?.page === pageNumber &&
+        (c.anchor.pdf.rects || []).some(r => px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h)
+    );
+    setHoveredId(hit ? hit.id : null);
+  });
+
   function layoutViewer() {
     const vc = viewerContainer();
     if (!vc) return;
@@ -425,6 +468,37 @@
     setTimeout(focusDraft, 150);
   }
 
+  // Invariant: Returns true when editState targets this exact root comment (replyId null) or reply.
+  // Why: Only one PDF comment/reply body is swapped for an inline edit box at a time.
+  // Example: isEditingItem('c1', null) => true after clicking ✎ on comment c1's header.
+  function isEditingItem(commentId, replyId) {
+    if (!editState || editState.commentId !== commentId) return false;
+    return (editState.replyId || null) === (replyId || null);
+  }
+
+  // Invariant: Renders the read-only body of a comment/reply, or its inline edit box when it is being edited.
+  // Why: Lets users fix typos in posted PDF comments; previously cards had no edit path at all.
+  // Example: bodyOrEditorHtml('c1', null, 'old text') => '<div class="omni-pdf-composer is-edit"><textarea ...>old text</textarea>...'.
+  function bodyOrEditorHtml(commentId, replyId, content) {
+    if (!isEditingItem(commentId, replyId)) {
+      return '<div class="omni-pdf-text">' + renderText(content) + '</div>';
+    }
+    const replyAttr = replyId ? ' data-reply-id="' + escapeHtml(replyId) + '"' : '';
+    return (
+      '<div class="omni-pdf-composer is-edit">' +
+      '<textarea id="omni-pdf-edit-input" rows="3" placeholder="Edit… (Ctrl+Enter to save, Esc to cancel)">' +
+      escapeHtml(editState.draftText ?? content ?? '') +
+      '</textarea>' +
+      '<div class="omni-pdf-composer__actions"><button class="omni-pdf-btn" data-action="cancel-edit">Cancel</button>' +
+      '<button class="omni-pdf-btn is-primary" data-action="save-edit" data-comment-id="' + escapeHtml(commentId) + '"' + replyAttr + '>Save</button></div></div>'
+    );
+  }
+
+  function editButtonHtml(commentId, replyId) {
+    const replyAttr = replyId ? ' data-reply-id="' + escapeHtml(replyId) + '"' : '';
+    return '<button class="omni-pdf-icon" data-action="edit" data-comment-id="' + escapeHtml(commentId) + '"' + replyAttr + ' title="Edit">✎</button>';
+  }
+
   function threadHtml(c, initialY) {
     const isCollapsed = collapsed.has(c.id);
     const replies = c.replies || [];
@@ -446,6 +520,7 @@
       (c.resolved ? '<span class="omni-pdf-badge">Resolved</span>' : '') +
       '<span class="omni-pdf-actions">' +
       '<button class="omni-pdf-icon" data-action="reply" data-comment-id="' + escapeHtml(c.id) + '" title="Reply">↩</button>' +
+      editButtonHtml(c.id, null) +
       '<button class="omni-pdf-icon" data-action="resolve" data-comment-id="' + escapeHtml(c.id) + '" title="' + (c.resolved ? 'Reopen' : 'Resolve') + '">' + (c.resolved ? '↺' : '✓') + '</button>' +
       '<button class="omni-pdf-icon is-danger" data-action="delete" data-comment-id="' + escapeHtml(c.id) + '" title="Delete thread">🗑</button>' +
       '<button class="omni-pdf-icon" data-action="collapse" data-comment-id="' + escapeHtml(c.id) + '" title="Collapse">' + (isCollapsed ? '▸' : '▾') + '</button>' +
@@ -453,7 +528,7 @@
       (isCollapsed
         ? ''
         : '<div class="omni-pdf-quote">' + quote + '</div>' +
-          '<div class="omni-pdf-text">' + renderText(c.content) + '</div>' +
+          bodyOrEditorHtml(c.id, null, c.content) +
           (replies.length
             ? '<div class="omni-pdf-replies-list">' +
               replies
@@ -466,10 +541,11 @@
                     '<span class="omni-pdf-time">' + escapeHtml(formatTime(r.createdAt)) + '</span>' +
                     '<span class="omni-pdf-actions">' +
                     '<button class="omni-pdf-icon" data-action="reply" data-comment-id="' + escapeHtml(c.id) + '" data-reply-to="' + escapeHtml(r.id) + '" title="Reply to ' + escapeHtml(r.author) + '">↩</button>' +
+                    editButtonHtml(c.id, r.id) +
                     '<button class="omni-pdf-icon is-danger" data-action="delete-reply" data-comment-id="' + escapeHtml(c.id) + '" data-reply-id="' + escapeHtml(r.id) + '" title="Delete reply">🗑</button>' +
                     '</span></div>' +
                     (t ? '<div class="omni-pdf-reply-quote">↪ <b>@' + escapeHtml(t.author) + '</b>: “' + escapeHtml(snippet(t.content)) + '”</div>' : '') +
-                    '<div class="omni-pdf-text">' + renderText(r.content) + '</div></div>'
+                    bodyOrEditorHtml(c.id, r.id, r.content) + '</div>'
                   );
                 })
                 .join('') +
@@ -547,33 +623,65 @@
     return rect.bottom >= containerRect.top + margin && rect.top <= containerRect.bottom - margin;
   }
 
-  // Invariant: Resolves the right-edge anchor point of a comment's highlight on the PDF page in viewport coordinates.
-  // Why: Anchors the start of the SVG Bezier link to the exact highlighted text or region on the page.
-  // Example: resolveHighlightAnchorPoint('c-1', vcRect) => { x: 642, y: 318 }.
+  // Invariant: Resolves the right-edge anchor point of a comment's highlight plus the right edge of its PDF page.
+  // Why: The Google Docs-style elbow runs along the text line out to the page margin, then over to the card.
+  // Example: resolveHighlightAnchorPoint('c-1', vcRect) => { x: 642, y: 318, pageRight: 780 }.
   function resolveHighlightAnchorPoint(commentId, vcRect) {
     if (!commentId) return null;
     const hls = Array.from(
       document.querySelectorAll('.omni-pdf-hl[data-comment-id="' + CSS.escape(commentId) + '"]')
     );
     if (hls.length === 0) return null;
-    let chosenRect = null;
+    let chosen = null;
     for (const hl of hls) {
       const r = hl.getBoundingClientRect();
       if (!isRectVerticallyVisible(r, vcRect, 0)) continue;
-      if (!chosenRect || r.right > chosenRect.right) {
-        chosenRect = r;
+      // Prefer the last visible line of the selection (where Docs attaches its line).
+      if (!chosen || r.top > chosen.rect.top + 1 || (Math.abs(r.top - chosen.rect.top) <= 1 && r.right > chosen.rect.right)) {
+        chosen = { rect: r, hl };
       }
     }
-    if (!chosenRect) return null;
+    if (!chosen) return null;
+    const pageEl = chosen.hl.closest('.page');
+    const pageRight = pageEl ? pageEl.getBoundingClientRect().right : chosen.rect.right;
     return {
-      x: Math.round(chosenRect.right),
-      y: Math.round(chosenRect.top + chosenRect.height / 2)
+      x: Math.round(chosen.rect.right),
+      y: Math.round(chosen.rect.top + chosen.rect.height / 2),
+      pageRight: Math.round(Math.min(pageRight, vcRect.right))
     };
   }
 
-  // Invariant: Draws cubic Bezier SVG connector lines linking each visible PDF highlight to its comment card in the side pane.
-  // Why: Gives users a clear visual link between selected text/regions on the PDF page and stacked cards in #omni-pdf-panel.
-  // Example: Highlight at (640, 310) connects to card header at (928, 340) via <path class="omni-pdf-connector-line">.
+  // Invariant: Only the active (focused, hovered, or draft) comment is linked, like Google Docs.
+  // Why: Drawing a line for every visible comment produced a tangle of dashed curves across the page.
+  // Example: shouldLinkCard('c1') => true when c1 is focused or its card/highlight is hovered.
+  function shouldLinkCard(id) {
+    return id === '__draft' || id === focusedId || id === hoveredId;
+  }
+
+  // Invariant: Builds an orthogonal elbow path with small rounded corners: text -> page margin -> card.
+  // Why: Matches Google Docs' thin straight connector instead of a floating Bezier curve.
+  // Example: buildElbowPath({x:600,y:300,pageRight:760}, 920, 340) => 'M 600 300 H 772 ... H 920'.
+  function buildElbowPath(startPt, endX, endY) {
+    const elbowX = Math.min(endX - 6, Math.max(startPt.x + 6, startPt.pageRight + 12));
+    const dy = endY - startPt.y;
+    if (Math.abs(dy) < 2) {
+      return 'M ' + startPt.x + ' ' + startPt.y + ' H ' + endX;
+    }
+    const radius = Math.min(6, Math.abs(dy) / 2, (endX - elbowX) / 2, (elbowX - startPt.x) / 2);
+    const dir = dy > 0 ? 1 : -1;
+    return (
+      'M ' + startPt.x + ' ' + startPt.y +
+      ' H ' + (elbowX - radius) +
+      ' Q ' + elbowX + ' ' + startPt.y + ' ' + elbowX + ' ' + (startPt.y + dir * radius) +
+      ' V ' + (endY - dir * radius) +
+      ' Q ' + elbowX + ' ' + endY + ' ' + (elbowX + radius) + ' ' + endY +
+      ' H ' + endX
+    );
+  }
+
+  // Invariant: Draws one thin elbow connector from the active comment's highlight to its card in the side pane.
+  // Why: Gives users a clear Google Docs-like visual link between the selected text/region and its comment.
+  // Example: focused highlight at (640, 310) connects to card header at (928, 340) via <path class="omni-pdf-connector-line">.
   function renderConnectors() {
     if (!connectorsSvg) return;
     if (panel.classList.contains('is-hidden')) {
@@ -588,53 +696,29 @@
     const vcRect = vc.getBoundingClientRect();
     const cardsRect = cardsEl.getBoundingClientRect();
     const cards = Array.from(cardsEl.querySelectorAll('.omni-pdf-card'));
-    const backgroundNodes = [];
-    const focusedNodes = [];
+    const nodes = [];
 
     for (const cardEl of cards) {
       if (cardEl.style.display === 'none') continue;
       const id = cardEl.getAttribute('data-comment-id');
+      if (!shouldLinkCard(id)) continue;
       const cardRect = cardEl.getBoundingClientRect();
       if (!isRectVerticallyVisible(cardRect, cardsRect, 4)) continue;
       const startPt = resolveHighlightAnchorPoint(id, vcRect);
       if (!startPt) continue;
 
       const endX = Math.round(cardRect.left);
-      const rawEndY = cardRect.top + Math.min(18, cardRect.height / 2);
+      const rawEndY = cardRect.top + Math.min(16, cardRect.height / 2);
       const endY = Math.round(Math.min(cardsRect.bottom - 6, Math.max(cardsRect.top + 6, rawEndY)));
-      const spanX = Math.max(24, (endX - startPt.x) * 0.45);
-      const c1x = Math.round(startPt.x + spanX);
-      const c2x = Math.round(endX - spanX);
-      const pathData =
-        'M ' + startPt.x + ' ' + startPt.y +
-        ' C ' + c1x + ' ' + startPt.y + ', ' + c2x + ' ' + endY + ', ' + endX + ' ' + endY;
-
-      const isFocused = id === focusedId || id === '__draft';
-      const clsSuffix = isFocused ? ' is-focused' : '';
-      const dotRadius = isFocused ? '3.5' : '2.5';
 
       const pathEl = document.createElementNS(svgNS, 'path');
-      pathEl.setAttribute('class', 'omni-pdf-connector-line' + clsSuffix);
-      pathEl.setAttribute('d', pathData);
+      pathEl.setAttribute('class', 'omni-pdf-connector-line is-focused');
+      pathEl.setAttribute('d', buildElbowPath(startPt, endX, endY));
       pathEl.setAttribute('data-comment-id', id);
-
-      const startDot = document.createElementNS(svgNS, 'circle');
-      startDot.setAttribute('class', 'omni-pdf-connector-dot' + clsSuffix);
-      startDot.setAttribute('cx', String(startPt.x));
-      startDot.setAttribute('cy', String(startPt.y));
-      startDot.setAttribute('r', dotRadius);
-
-      const endDot = document.createElementNS(svgNS, 'circle');
-      endDot.setAttribute('class', 'omni-pdf-connector-dot' + clsSuffix);
-      endDot.setAttribute('cx', String(endX));
-      endDot.setAttribute('cy', String(endY));
-      endDot.setAttribute('r', dotRadius);
-
-      const targetBucket = isFocused ? focusedNodes : backgroundNodes;
-      targetBucket.push(pathEl, startDot, endDot);
+      nodes.push(pathEl);
     }
 
-    connectorsSvg.replaceChildren(...backgroundNodes, ...focusedNodes);
+    connectorsSvg.replaceChildren(...nodes);
   }
 
   // Invariant: Synchronizes the comment panel scroll position with #viewerContainer so visible page comments align with their highlights.
@@ -698,6 +782,11 @@
     });
     const draftInput = panel.querySelector('#omni-pdf-draft-input');
     const replyInput = panel.querySelector('#omni-pdf-reply-input');
+    const editInput = panel.querySelector('#omni-pdf-edit-input');
+    if (editInput && editState) {
+      editState.draftText = editInput.value;
+    }
+    const editHadFocus = Boolean(editInput && document.activeElement === editInput);
     if (draftInput && draft) {
       draft.draftText = draftInput.value;
     }
@@ -727,6 +816,7 @@
       (draft && !draft.hidden ? draftHtml(initialCardY('__draft', draft)) : '');
     if (keepDraft && panel.querySelector('#omni-pdf-draft-input')) panel.querySelector('#omni-pdf-draft-input').value = keepDraft;
     if (keepReply && panel.querySelector('#omni-pdf-reply-input')) panel.querySelector('#omni-pdf-reply-input').value = keepReply;
+    if (editHadFocus) panel.querySelector('#omni-pdf-edit-input')?.focus({ preventScroll: true });
     const unresolvedCount = comments.filter(c => !c.resolved).length;
     panel.querySelector('.omni-pdf-count').textContent = '(' + unresolvedCount + ')';
     panel.querySelector('[data-action="toggle-region"]').classList.toggle('is-active', regionMode);
@@ -785,6 +875,57 @@
     replyState = null;
     render();
     save();
+  }
+
+  // Invariant: Returns the root comment or reply object that editState points at, or null if it no longer exists.
+  // Why: Host refreshes (omniSetComments) can delete the target while its edit box is open.
+  // Example: findEditTarget({ commentId: 'c1', replyId: 'r2' }) => reply r2 of comment c1.
+  function findEditTarget(state) {
+    if (!state) return null;
+    const c = comments.find(x => x.id === state.commentId);
+    if (!c) return null;
+    if (!state.replyId) return c;
+    return (c.replies || []).find(r => r.id === state.replyId) || null;
+  }
+
+  // Invariant: Opens the inline edit box for a root comment or reply and focuses it with the caret at the end.
+  // Why: Posted PDF comments must stay editable, matching Markdown mode's ✎ action.
+  // Example: startEdit('c1', null) swaps comment c1's body for #omni-pdf-edit-input prefilled with its text.
+  function startEdit(commentId, replyId) {
+    const target = findEditTarget({ commentId, replyId });
+    if (!target) return;
+    editState = { commentId, replyId: replyId || null, draftText: target.content || '' };
+    replyState = null;
+    focusedId = commentId;
+    collapsed.delete(commentId);
+    render();
+    ensureCardVisibleInPanel(commentId);
+    setTimeout(() => {
+      const input = panel.querySelector('#omni-pdf-edit-input');
+      if (!input) return;
+      input.focus({ preventScroll: true });
+      input.setSelectionRange(input.value.length, input.value.length);
+    }, 20);
+  }
+
+  // Invariant: Saves non-empty edited text into the target comment/reply, stamps updatedAt, and persists.
+  // Why: Empty edits would silently blank the comment; keep the box open instead.
+  // Example: saveEdit() with "fixed typo" => comments[i].content = "fixed typo"; save() posts pdfSaveComments.
+  function saveEdit() {
+    const input = panel.querySelector('#omni-pdf-edit-input');
+    const content = input ? input.value.trim() : '';
+    const target = findEditTarget(editState);
+    if (!content || !target) return;
+    target.content = content;
+    target.updatedAt = new Date().toISOString();
+    editState = null;
+    render();
+    save();
+  }
+
+  function cancelEdit() {
+    editState = null;
+    render();
   }
 
   panel.addEventListener('click', e => {
@@ -852,6 +993,15 @@
         return;
       case 'submit-reply':
         submitReply(id);
+        return;
+      case 'edit':
+        startEdit(id, btn.getAttribute('data-reply-id'));
+        return;
+      case 'cancel-edit':
+        cancelEdit();
+        return;
+      case 'save-edit':
+        saveEdit();
         return;
       case 'resolve':
         if (!c) return;
@@ -927,8 +1077,13 @@
   panel.addEventListener('keydown', e => {
     const isDraft = e.target.id === 'omni-pdf-draft-input';
     const isReply = e.target.id === 'omni-pdf-reply-input';
-    if (!isDraft && !isReply) return;
+    const isEdit = e.target.id === 'omni-pdf-edit-input';
+    if (!isDraft && !isReply && !isEdit) return;
     e.stopPropagation(); // keep pdf.js shortcuts (n/p/arrows) out of the textarea
+    if (isEdit) {
+      handleEditKeydown(e);
+      return;
+    }
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       if (isDraft) submitDraft();
@@ -940,9 +1095,26 @@
     }
   });
 
+  // Invariant: Ctrl/Cmd+Enter saves and Esc cancels the inline PDF edit box.
+  // Why: Mirrors the draft/reply composers so keyboard users can finish an edit without the mouse.
+  // Example: typing in #omni-pdf-edit-input then Ctrl+Enter => saveEdit().
+  function handleEditKeydown(e) {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      saveEdit();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      cancelEdit();
+    }
+  }
+
   function submitFocusedPdfInputIfReady() {
     const active = document.activeElement;
     if (!active) return false;
+    if (active.id === 'omni-pdf-edit-input') {
+      saveEdit();
+      return true;
+    }
     if (active.id === 'omni-pdf-draft-input' && String(active.value || '').trim()) {
       submitDraft();
       return true;

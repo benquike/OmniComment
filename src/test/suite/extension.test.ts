@@ -558,6 +558,32 @@ suite('Extension Test Suite', () => {
       );
     });
 
+    // Topology: PDF card header ✎ -> #omni-pdf-edit-input -> saveEdit() -> pdfSaveComments; active card -> elbow connector
+    // Expected: PDF comments/replies are editable and only the focused/hovered comment gets a Google Docs-style elbow link.
+    test('PDF viewer supports editing comments and Docs-style single elbow connector', () => {
+      const extensionPath = path.resolve(__dirname, '..', '..', '..');
+      const pdfJs = fs.readFileSync(
+        path.join(extensionPath, 'media', 'pdf-viewer', 'omniPdfAnnotations.js'),
+        'utf-8'
+      );
+      const pdfCss = fs.readFileSync(
+        path.join(extensionPath, 'media', 'pdf-viewer', 'omniPdfAnnotations.css'),
+        'utf-8'
+      );
+      assert.ok(
+        pdfJs.includes('data-action="edit"') &&
+          pdfJs.includes("case 'save-edit'") &&
+          pdfJs.includes('omni-pdf-edit-input') &&
+          pdfJs.includes('updatedAt'),
+        'PDF cards must expose an edit action that saves updated content'
+      );
+      assert.ok(
+        pdfJs.includes('shouldLinkCard') && pdfJs.includes('buildElbowPath') && !pdfJs.includes("' C '"),
+        'PDF connectors must be single orthogonal elbow lines for the active comment, not Bezier curves for all'
+      );
+      assert.ok(!pdfCss.includes('stroke-dasharray'), 'PDF connector must be a solid thin line');
+    });
+
     // Topology: Numbered list item with bold + link -> 1st comment ("cannot read VMEM") + 2nd comment ending at link label
     // Expected: Both anchors resolve to line 2 without unclosed '[' brackets, and omniAnnotations.js normalizes list blocks & occurrences.
     test('Numbered list supports multiple comments including partial link selections and repeated tokens', () => {

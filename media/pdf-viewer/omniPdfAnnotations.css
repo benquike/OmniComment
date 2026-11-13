@@ -256,24 +256,33 @@ body.omni-pdf-panel-hidden #viewerContainer {
 }
 .omni-pdf-connector-line {
   fill: none;
-  stroke: rgba(245, 158, 11, 0.42);
-  stroke-width: 1.5px;
-  stroke-dasharray: 4 3;
-  transition: stroke 0.12s ease, stroke-width 0.12s ease;
+  stroke: #f5a623;
+  stroke-width: 1.25px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  shape-rendering: geometricPrecision;
 }
 .omni-pdf-connector-line.is-focused {
-  stroke: #f59e0b;
-  stroke-width: 2.2px;
-  stroke-dasharray: none;
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35));
+  stroke: #f5a623;
 }
-.omni-pdf-connector-dot {
-  fill: rgba(245, 158, 11, 0.65);
+
+/* Google Docs-style active card: lifts and slides toward the document */
+.omni-pdf-card.is-focused {
+  margin-left: -6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(245, 166, 35, 0.6);
 }
-.omni-pdf-connector-dot.is-focused {
-  fill: #f59e0b;
-  stroke: var(--vscode-editorWidget-background, #252526);
-  stroke-width: 1px;
+.omni-pdf-card.is-hovered:not(.is-focused) {
+  border-color: rgba(245, 166, 35, 0.7);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+.omni-pdf-hl.is-hovered {
+  background: rgba(255, 190, 0, 0.5);
+}
+.omni-pdf-hl.is-focused {
+  box-shadow: 0 1px 0 0 rgba(245, 166, 35, 0.95);
+}
+.omni-pdf-composer.is-edit textarea {
+  margin-top: 4px;
 }
 
 .omni-pdf-chip {
