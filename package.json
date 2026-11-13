@@ -497,6 +497,7 @@
     "pretest": "npm run compile",
     "test": "node ./out/test/runTest.js",
     "test:e2e:pdf": "node test/e2e/pdf/runPdfE2E.js",
+    "test:unit": "npm run compile && node --test --test-reporter=spec 'test/unit/*.test.mjs'",
     "test:watch": "npm run compile && npm run test",
     "build:vscode": "npm run compile && npx --yes @vscode/vsce package --allow-missing-repository",
     "build:web": "node scripts/build-web-and-chrome.js --target=web",

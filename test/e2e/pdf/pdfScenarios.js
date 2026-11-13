@@ -297,6 +297,288 @@
       const saved = lastSavedComments().find(c => c.id === HOST_ID);
       check(saved.replies.length === 2 && saved.replies[1].content === 'second reply', 'reply not saved');
     });
+
+    await runRegressionScenarios(spans);
+  }
+
+  // ---------- regression scenarios (each starts from a fresh host payload) ----------
+  function makeComment(id, spanIdx, content, extra) {
+    const span = textSpans()[spanIdx];
+    return {
+      id,
+      anchor: { text: span.textContent, startLine: 0, startChar: 0, endLine: 0, endChar: 0, pdf: { page: 1, kind: 'text', rects: [relRect(span)] } },
+      content,
+      author: 'alice',
+      createdAt: new Date().toISOString(),
+      ...(extra || {})
+    };
+  }
+
+  async function hostLoad(comments, uri) {
+    window.postMessage({ type: 'omniSetComments', content: { uri: uri || DOC_URI, author: 'tester', comments } }, '*');
+    await sleep(200);
+  }
+
+  function pressOnPage(key, opts) {
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...(opts || {}) }));
+  }
+
+  function unresolvedCountLabel() {
+    return ($('.omni-pdf-count')?.textContent || '').trim();
+  }
+
+  async function runRegressionScenarios(spans) {
+    await scenario('comment content is HTML-escaped but keeps **bold** and `code` formatting', async () => {
+      window.__omniXss = 0;
+      await hostLoad([makeComment('x1', 0, '<img src=x onerror="window.__omniXss=1"> **bold** and `code`')]);
+      const text = card('x1').querySelector('.omni-pdf-text');
+      check(!text.querySelector('img'), 'raw <img> from comment content was injected into the DOM');
+      check(text.textContent.includes('<img src=x'), 'escaped markup text not shown');
+      check(text.querySelector('strong')?.textContent === 'bold', '**bold** not rendered');
+      check(text.querySelector('code')?.textContent === 'code', '`code` not rendered');
+      await sleep(100);
+      check(window.__omniXss === 0, 'onerror handler from comment content executed');
+    });
+
+    await scenario('omniSetComments for a different document URI is ignored', async () => {
+      await hostLoad([makeComment('keep', 0, 'mine')]);
+      await hostLoad([makeComment('other', 1, 'not mine')], 'file:///some/other.pdf');
+      check(card('keep') && !card('other'), 'comments from another document replaced this document\'s comments');
+    });
+
+    await scenario('host omniFocusComment focuses and expands a collapsed card', async () => {
+      await hostLoad([makeComment('f1', 0, 'first'), makeComment('f2', 2, 'second')]);
+      card('f2').querySelector('[data-action="collapse"]').click();
+      await sleep(80);
+      window.postMessage({ type: 'omniFocusComment', content: { uri: DOC_URI, commentId: 'f2' } }, '*');
+      await sleep(200);
+      check(card('f2').classList.contains('is-focused'), 'card not focused by omniFocusComment');
+      check(!card('f2').classList.contains('is-collapsed'), 'card not expanded by omniFocusComment');
+      check(connectorIds().join() === 'f2', 'focused card not linked');
+    });
+
+    await scenario('resolve hides the highlight and updates the count; reopen restores it', async () => {
+      await hostLoad([makeComment('r1', 0, 'to resolve'), makeComment('r2', 2, 'stays open')]);
+      check(unresolvedCountLabel() === '(2)', 'initial count wrong: ' + unresolvedCountLabel());
+      card('r1').querySelector('[data-action="resolve"]').click();
+      await sleep(120);
+      check(card('r1').classList.contains('is-resolved'), 'card not marked resolved');
+      check(!highlightOf('r1'), 'resolved comment still highlighted');
+      check(unresolvedCountLabel() === '(1)', 'count not updated after resolve: ' + unresolvedCountLabel());
+      check(lastSavedComments().find(c => c.id === 'r1').resolved === true, 'resolve not saved');
+      card('r1').querySelector('[data-action="resolve"]').click();
+      await sleep(120);
+      check(highlightOf('r1') && !card('r1').classList.contains('is-resolved'), 'reopen did not restore highlight');
+      check(lastSavedComments().find(c => c.id === 'r1').resolved === false, 'reopen not saved');
+    });
+
+    await scenario('replying to a specific reply records inReplyTo and shows the quote', async () => {
+      await hostLoad([
+        makeComment('t1', 0, 'root', { replies: [{ id: 'tr1', content: 'use a mutex', author: 'bob', createdAt: new Date().toISOString() }] })
+      ]);
+      card('t1').querySelector('[data-action="reply"][data-reply-to="tr1"]').click();
+      await sleep(120);
+      check(card('t1').querySelector('.omni-pdf-composer .omni-pdf-reply-quote')?.textContent.includes('@bob'), 'composer does not show the reply target');
+      const input = $('#omni-pdf-reply-input');
+      input.value = 'agreed';
+      pressInPanel(input, 'Enter', { ctrlKey: true });
+      await sleep(150);
+      const saved = lastSavedComments().find(c => c.id === 't1');
+      check(saved.replies[1].inReplyTo === 'tr1', 'inReplyTo not saved: ' + JSON.stringify(saved.replies[1]));
+      check(card('t1').querySelectorAll('.omni-pdf-reply .omni-pdf-reply-quote').length === 1, 'answered reply does not show quote');
+    });
+
+    await scenario('clearing the reply target sends a whole-thread reply', async () => {
+      card('t1').querySelector('[data-action="reply"][data-reply-to="tr1"]').click();
+      await sleep(100);
+      card('t1').querySelector('[data-action="clear-target"]').click();
+      await sleep(100);
+      const input = $('#omni-pdf-reply-input');
+      input.value = 'whole thread';
+      pressInPanel(input, 'Enter', { ctrlKey: true });
+      await sleep(150);
+      const r = lastSavedComments().find(c => c.id === 't1').replies.pop();
+      check(r.content === 'whole thread' && !r.inReplyTo, 'reply still targeted after clearing: ' + JSON.stringify(r));
+    });
+
+    await scenario('Esc in the reply box collapses the card but keeps the typed reply', async () => {
+      card('t1').querySelector('.omni-pdf-reply-trigger').click();
+      await sleep(100);
+      const input = $('#omni-pdf-reply-input');
+      input.value = 'half-written';
+      pressInPanel(input, 'Escape');
+      await sleep(100);
+      check(card('t1').classList.contains('is-collapsed'), 'card not collapsed on Esc');
+      card('t1').querySelector('.omni-pdf-card__head').click();
+      await sleep(120);
+      check($('#omni-pdf-reply-input')?.value === 'half-written', 'typed reply lost after Esc');
+      $('[data-action="cancel-reply"]').click();
+      await sleep(80);
+    });
+
+    await scenario('Esc on a non-empty draft hides it; Ctrl+Enter brings it back with text', async () => {
+      await hostLoad([]);
+      selectSpanText(spans[4], 12);
+      await sleep(150);
+      pressOnPage('Enter', { ctrlKey: true });
+      await sleep(200);
+      const input = $('#omni-pdf-draft-input');
+      check(input, 'Ctrl+Enter with a selection did not open a draft');
+      input.value = 'keep me';
+      pressInPanel(input, 'Escape');
+      await sleep(120);
+      check(state().hasHiddenDraft && state().draftText === 'keep me', 'draft not hidden with text preserved');
+      check(!$('#omni-pdf-draft-input'), 'draft card still shown after Esc');
+      pressOnPage('Enter', { ctrlKey: true });
+      await sleep(200);
+      check($('#omni-pdf-draft-input')?.value === 'keep me', 'Ctrl+Enter did not restore hidden draft text');
+      $('[data-action="cancel-draft"]').click();
+      await sleep(100);
+      check(!state().hasDraft && !state().hasHiddenDraft, 'cancel did not discard the draft');
+    });
+
+    await scenario('Esc on an empty draft discards it', async () => {
+      selectSpanText(spans[4], 12);
+      await sleep(150);
+      pressOnPage('m', { ctrlKey: true, shiftKey: true, code: 'KeyM' });
+      await sleep(200);
+      const input = $('#omni-pdf-draft-input');
+      check(input, 'Ctrl+Shift+M with a selection did not open a draft');
+      pressInPanel(input, 'Escape');
+      await sleep(120);
+      check(!state().hasDraft && !state().hasHiddenDraft, 'empty draft not discarded');
+    });
+
+    await scenario('host omniTriggerAddComment opens a draft for the current selection', async () => {
+      selectSpanText(spans[5], 10);
+      await sleep(150);
+      window.postMessage({ type: 'omniTriggerAddComment', content: { uri: DOC_URI } }, '*');
+      await sleep(200);
+      check($('#omni-pdf-draft-input'), 'omniTriggerAddComment did not open a draft');
+      $('[data-action="cancel-draft"]').click();
+      await sleep(80);
+    });
+
+    await scenario('Alt+drag creates a region comment that saves as kind=region', async () => {
+      const pr = page1().getBoundingClientRect();
+      const x0 = pr.left + pr.width * 0.15, y0 = pr.top + pr.height * 0.55;
+      const x1 = pr.left + pr.width * 0.45, y1 = pr.top + pr.height * 0.65;
+      page1().dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, altKey: true, clientX: x0, clientY: y0 }));
+      document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: x1, clientY: y1 }));
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: x1, clientY: y1 }));
+      await sleep(200);
+      const input = $('#omni-pdf-draft-input');
+      check(input, 'region draft not opened');
+      check(input.closest('.omni-pdf-card').querySelector('.omni-pdf-quote').textContent.includes('Region on page 1'), 'draft quote is not a region');
+      input.value = 'region note';
+      $('[data-action="submit-draft"]').click();
+      await sleep(150);
+      const saved = lastSavedComments().find(c => c.content === 'region note');
+      check(saved && saved.anchor.pdf.kind === 'region', 'region comment not saved as kind=region');
+      const r = saved.anchor.pdf.rects[0];
+      check(Math.abs(r.x - 0.15) < 0.02 && Math.abs(r.w - 0.3) < 0.02, 'region rect wrong: ' + JSON.stringify(r));
+      check(highlightOf(saved.id)?.classList.contains('is-region'), 'region highlight not drawn');
+    });
+
+    await scenario('▭ Region toggle enables region mode and Esc leaves it', async () => {
+      $('[data-action="toggle-region"]').click();
+      await sleep(100);
+      check(state().regionMode && $('.omni-pdf-overlay.is-region-mode'), 'region mode not enabled');
+      pressOnPage('Escape');
+      await sleep(100);
+      check(!state().regionMode && !$('.omni-pdf-overlay.is-region-mode'), 'Esc did not exit region mode');
+    });
+
+    await scenario('▾ All collapses every card, then expands them again', async () => {
+      await hostLoad([makeComment('a1', 0, 'one'), makeComment('a2', 2, 'two'), makeComment('a3', 4, 'three')]);
+      $('[data-action="toggle-collapse-all"]').click();
+      await sleep(100);
+      check($$('.omni-pdf-card:not(.is-collapsed)').length === 0, 'some cards not collapsed');
+      check($('[data-action="toggle-collapse-all"]').textContent.includes('▸'), 'button label not updated');
+      $('[data-action="toggle-collapse-all"]').click();
+      await sleep(100);
+      check($$('.omni-pdf-card.is-collapsed').length === 0, 'some cards still collapsed');
+    });
+
+    await scenario('cards for nearby comments stack without overlapping', async () => {
+      // Use the layout target (translateY + height), not getBoundingClientRect: cards animate `transform`,
+      // and mid-transition rects reflect the animation, not the final stacking.
+      const boxes = ['a1', 'a2', 'a3']
+        .map(id => {
+          const el = card(id);
+          const y = parseFloat((el.style.transform.match(/translateY\(([-\d.]+)px\)/) || [])[1]);
+          return { top: y, bottom: y + el.offsetHeight };
+        })
+        .sort((a, b) => a.top - b.top);
+      for (let i = 1; i < boxes.length; i++) {
+        check(boxes[i].top >= boxes[i - 1].bottom, 'cards overlap: ' + JSON.stringify(boxes));
+      }
+    });
+
+    await scenario('deleting a reply and a thread updates UI and saves', async () => {
+      await hostLoad([
+        makeComment('d1', 0, 'thread', { replies: [{ id: 'dr1', content: 'gone soon', author: 'bob', createdAt: new Date().toISOString() }] }),
+        makeComment('d2', 2, 'other thread')
+      ]);
+      card('d1').querySelector('[data-action="delete-reply"][data-reply-id="dr1"]').click();
+      await sleep(120);
+      check(!card('d1').querySelector('[data-reply-id="dr1"]'), 'reply still shown');
+      check((lastSavedComments().find(c => c.id === 'd1').replies || []).length === 0, 'reply delete not saved');
+      card('d1').querySelector('[data-action="delete"]').click();
+      await sleep(120);
+      check(!card('d1') && !highlightOf('d1'), 'deleted thread still rendered');
+      check(lastSavedComments().map(c => c.id).join() === 'd2', 'thread delete not saved correctly');
+    });
+
+    await scenario('an open edit survives a host refresh without losing typed text', async () => {
+      card('d2').querySelector('[data-action="edit"]').click();
+      await sleep(120);
+      $('#omni-pdf-edit-input').value = 'typing in progress';
+      await hostLoad([makeComment('d2', 2, 'other thread')]);
+      check($('#omni-pdf-edit-input')?.value === 'typing in progress', 'host refresh discarded the open edit');
+      $('[data-action="cancel-edit"]').click();
+      await sleep(80);
+    });
+
+    await scenario('opening edit closes an open reply composer (one composer per card)', async () => {
+      card('d2').querySelector('.omni-pdf-reply-trigger').click();
+      await sleep(100);
+      card('d2').querySelector('[data-action="edit"]').click();
+      await sleep(120);
+      check($('#omni-pdf-edit-input') && !$('#omni-pdf-reply-input'), 'edit and reply composers open together');
+      $('[data-action="cancel-edit"]').click();
+      await sleep(80);
+    });
+
+    await scenario('highlights stay aligned with the text after zooming', async () => {
+      const app = window.PDFViewerApplication;
+      check(app && app.pdfViewer, 'PDFViewerApplication not available');
+      await hostLoad([makeComment('z1', 1, 'zoom me')]);
+      app.pdfViewer.currentScale = app.pdfViewer.currentScale * 1.5;
+      for (let i = 0; i < 20; i++) {
+        await sleep(150);
+        if (textSpans().length >= 4 && highlightOf('z1')) break;
+      }
+      const hl = highlightOf('z1');
+      check(hl, 'highlight missing after zoom');
+      const h = hl.getBoundingClientRect();
+      const s = textSpans()[1].getBoundingClientRect();
+      const cx = h.left + h.width / 2, cy = h.top + h.height / 2;
+      check(cx >= s.left - 2 && cx <= s.right + 2 && cy >= s.top - 2 && cy <= s.bottom + 2, 'highlight drifted off its text after zoom');
+    });
+
+    await scenario('⇥ hides the comment panel and its connectors; toggling restores them', async () => {
+      clickHighlight('z1');
+      await sleep(120);
+      check(connectorIds().length === 1, 'precondition: focused comment should be linked');
+      $('[data-action="toggle-panel"]').click();
+      await sleep(250);
+      check($('#omni-pdf-panel').classList.contains('is-hidden'), 'panel not hidden');
+      check(connectorIds().length === 0, 'connectors still drawn with hidden panel');
+      $('[data-action="toggle-panel"]').click();
+      await sleep(250);
+      check(!$('#omni-pdf-panel').classList.contains('is-hidden'), 'panel not shown again');
+    });
   }
 
   window.addEventListener('load', () =>
