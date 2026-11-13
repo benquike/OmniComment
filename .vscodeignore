@@ -21,3 +21,6 @@ dist/**
 scripts/**
 servers/**
 examples/**
+
+# E2E harnesses (run from the repo, not shipped)
+test/**
