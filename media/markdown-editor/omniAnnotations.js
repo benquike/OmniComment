@@ -2957,6 +2957,21 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
     return findPartialDomMatch(normDomLower, searchNorm, comment, searchableMd, normMdMap);
   }
 
+  // Invariant: Records block and gutter-chip counts for every active comment, including resolved ones.
+  // Why: Resolved comments still render inline cards; omitting them from gutterTargetsMap removes their 💬 chip so they cannot be hidden/reopened from the gutter.
+  // Example: recordBlockAndGutterCounts(blockCounts, gutterTargetsMap, blockEl, gutterTargetEl) increments both maps.
+  function recordBlockAndGutterCounts(blockCounts, gutterTargetsMap, blockEl, gutterTargetEl) {
+    if (blockEl) {
+      blockCounts.set(blockEl, (blockCounts.get(blockEl) || 0) + 1);
+    }
+    if (gutterTargetEl) {
+      gutterTargetsMap.set(
+        gutterTargetEl,
+        (gutterTargetsMap.get(gutterTargetEl) || 0) + 1
+      );
+    }
+  }
+
   function refreshHighlights(markdownContent) {
     const root = document.getElementById('vditor');
     const contentRoot = getContentRoot();
@@ -3029,6 +3044,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
                 resolveBlockElement(startPos.node, contentRoot) || fallbackBlock;
               const gutterTargetEl = resolveGutterTargetElement(range, blockEl);
               commentRanges.push({ comment, range, blockEl, gutterTargetEl });
+              recordBlockAndGutterCounts(blockCounts, gutterTargetsMap, blockEl, gutterTargetEl);
 
               // Only highlight text for unresolved comments; when resolved, clear highlight
               if (!comment.resolved) {
@@ -3051,16 +3067,6 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
                     isFocused ? 'focused' : 'normal'
                   );
                 }
-
-                if (blockEl) {
-                  blockCounts.set(blockEl, (blockCounts.get(blockEl) || 0) + 1);
-                }
-                if (gutterTargetEl) {
-                  gutterTargetsMap.set(
-                    gutterTargetEl,
-                    (gutterTargetsMap.get(gutterTargetEl) || 0) + 1
-                  );
-                }
               }
               continue;
             } catch {
@@ -3077,16 +3083,12 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
             blockEl: fallbackBlock,
             gutterTargetEl
           });
-          if (!comment.resolved) {
-            blockCounts.set(
-              fallbackBlock,
-              (blockCounts.get(fallbackBlock) || 0) + 1
-            );
-            gutterTargetsMap.set(
-              gutterTargetEl,
-              (gutterTargetsMap.get(gutterTargetEl) || 0) + 1
-            );
-          }
+          recordBlockAndGutterCounts(
+            blockCounts,
+            gutterTargetsMap,
+            fallbackBlock,
+            gutterTargetEl
+          );
         }
       }
 

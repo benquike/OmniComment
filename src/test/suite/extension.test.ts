@@ -461,9 +461,9 @@ suite('Extension Test Suite', () => {
 
       const indexCss = fs.readFileSync(path.join(mdDir, 'index.css'), 'utf-8');
 
-      assert.ok(indexHtml.includes('index.js?v=0.3.19'), 'index.html should cache-bust index.js');
+      assert.ok(indexHtml.includes('index.js?v=0.3.22'), 'index.html should cache-bust index.js');
       assert.ok(
-        indexJs.includes('omniAnnotations.js?v=0.3.19') && indexJs.includes('getVditor:'),
+        indexJs.includes('omniAnnotations.js?v=0.3.22') && indexJs.includes('getVditor:'),
         'index.js should cache-bust omniAnnotations.js and pass getVditor'
       );
       assert.ok(
@@ -626,8 +626,9 @@ suite('Extension Test Suite', () => {
       assert.ok(
         omniJs.includes('normalizeListBlockElement') &&
           omniJs.includes('findBestDomMatchIndex') &&
-          omniJs.includes('hasUnmatchedLinkBrackets'),
-        'omniAnnotations.js should normalize list item blocks, disambiguate occurrences, and reject unmatched link brackets'
+          omniJs.includes('hasUnmatchedLinkBrackets') &&
+          omniJs.includes('recordBlockAndGutterCounts'),
+        'omniAnnotations.js should normalize list item blocks, disambiguate occurrences, reject unmatched link brackets, and track gutter chips for resolved comments'
       );
     });
   });
