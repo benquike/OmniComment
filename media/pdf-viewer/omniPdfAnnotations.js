@@ -1362,7 +1362,8 @@
         document.querySelectorAll('.omni-pdf-overlay').forEach(o => o.classList.toggle('is-pen-mode', penMode));
         return;
       case 'set-hl-color': {
-        const c = comments.find(x => x.id === commentId);
+        const cid = btn.getAttribute('data-comment-id');
+        const c = comments.find(x => x.id === cid);
         const col = btn.getAttribute('data-color');
         if (c && col) {
           c.highlightColor = col;

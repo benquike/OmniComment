@@ -677,6 +677,41 @@
       const cardEl = card('m1');
       check(cardEl && cardEl.querySelector('.omni-math-inline') && cardEl.querySelector('.omni-math-frac'), 'LaTeX math did not render in PDF comment');
     });
+
+    await scenario('margin note with LaTeX, color-dot switching, and Pen toggle work in PDF', async () => {
+      await hostLoad([]);
+      selectSpanText(textSpans()[0], 10);
+      await sleep(120);
+      const noteBtn = Array.from(document.querySelectorAll('.omni-pdf-chip-action')).find(b => b.textContent.includes('Note'));
+      check(noteBtn, 'Note button missing in PDF chip bar');
+      noteBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      await sleep(100);
+      $('#omni-pdf-draft-input').value = 'Check $\\sqrt{x}$';
+      $('[data-action="submit-draft"]').click();
+      await sleep(120);
+      const noteSaved = lastSavedComments()[0];
+      check(noteSaved && noteSaved.kind === 'note', 'margin note did not save as kind=note');
+      const noteCard = card(noteSaved.id);
+      check(noteCard && noteCard.querySelector('.omni-pdf-kind-badge.is-note') && noteCard.querySelector('.omni-math-sqrt'), 'note badge or sqrt math missing');
+      check(!noteCard.querySelector('.omni-pdf-reply-trigger'), 'margin note should not show reply trigger');
+
+      noteCard.querySelector('.omni-pdf-color-dot.is-blue').click();
+      await sleep(100);
+      check(lastSavedComments()[0].highlightColor === 'blue' && $('.omni-pdf-hl[data-hl-color="blue"]'), 'color-dot switch to blue did not persist');
+
+      const penBtn = $('[data-action="toggle-pen"]');
+      penBtn.click();
+      await sleep(80);
+      check(penBtn.classList.contains('is-active') && $('.omni-pdf-overlay.is-pen-mode'), 'Pen mode did not activate');
+      const page = document.querySelector('#viewer .page[data-page-number="1"]');
+      const pr = page.getBoundingClientRect();
+      page.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0, pointerId: 9, clientX: pr.left + 20, clientY: pr.top + 20 }));
+      document.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', pointerId: 9, clientX: pr.left + 60, clientY: pr.top + 40 }));
+      document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse', pointerId: 9 }));
+      await sleep(100);
+      check(lastSavedComments().length === 2 && lastSavedComments()[1].kind === 'ink', 'Pen mode mouse fallback did not save ink stroke');
+      penBtn.click();
+    });
   }
 
   window.addEventListener('load', () =>

@@ -371,6 +371,53 @@
       await sleep(120);
       check($('.omni-inline-item__text .omni-math-inline .omni-math-frac') && $('.omni-inline-item__text .omni-math-block'), 'posted LaTeX math did not render in comment card');
     });
+
+    await scenario('handwriting math undo/clear/edit, code-span immunity, and quick bookmark in Markdown', async () => {
+      const selOk = selectTextInDom('Architecture Overview');
+      check(selOk, 'failed to select text for hw/code test');
+      $('.omni-selection-chip').click();
+      await sleep(100);
+      const input = $('#omni-inline-new-comment-input');
+      $('[data-action="toggle-handwrite-math"]').click();
+      await sleep(60);
+      const pad = $('#omni-hw-pad');
+      const r = pad.getBoundingClientRect();
+      pad.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'pen', pointerId: 1, clientX: r.left + r.width * 0.2, clientY: r.top + r.height * 0.5 }));
+      pad.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'pen', pointerId: 1, clientX: r.left + r.width * 0.7, clientY: r.top + r.height * 0.5 }));
+      pad.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'pen', pointerId: 1 }));
+      await sleep(50);
+      check($('#omni-hw-latex').value === '-', 'expected - from horizontal stroke');
+      $('[data-action="hw-undo"]').click();
+      await sleep(40);
+      check($('#omni-hw-latex').value === '', 'hw-undo did not clear single stroke');
+
+      $('#omni-hw-latex').value = '\\sqrt{a^2 + b^2}';
+      $('#omni-hw-latex').dispatchEvent(new Event('input', { bubbles: true }));
+      await sleep(40);
+      check($('#omni-hw-preview') && !$('#omni-hw-preview').hidden && $('#omni-hw-preview .omni-math-sqrt'), 'edited hw LaTeX preview did not render sqrt');
+      $('[data-action="hw-clear"]').click();
+      await sleep(40);
+      check($('#omni-hw-latex').value === '' && $('#omni-hw-preview').hidden, 'hw-clear did not reset pad');
+
+      input.value = 'Code `$notMath$` and $15 vs $a^2 + b^2 = c^2$';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      $('[data-action="submit-new-comment"]').click();
+      await sleep(120);
+      const matchingBody = Array.from(document.querySelectorAll('.omni-inline-item__text')).find(
+        el => el.innerHTML.includes('<code class="omni-comment-inline-code">$notMath$</code>')
+      );
+      check(matchingBody, 'inline code $notMath$ was mangled');
+      check(matchingBody.innerHTML.includes('$15') && matchingBody.innerHTML.includes('omni-math-inline'), 'currency $15 or inline math missing');
+
+      const selOk2 = selectTextInDom('HloBuffer');
+      check(selOk2, 'failed to select text for quick bookmark');
+      document.dispatchEvent(new Event('mouseup'));
+      await sleep(80);
+      $('[data-omni-quick-mark="1"]').click();
+      await sleep(120);
+      check(lastSavedComments().some(c => c.kind === 'bookmark'), 'quick bookmark did not save in Markdown');
+      check($('.omni-inline-status-badge.is-bookmark'), 'bookmark badge not rendered');
+    });
   }
 
   window.addEventListener('load', () =>

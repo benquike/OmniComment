@@ -194,6 +194,104 @@ test('SDK: out/sdk/index.js loads cleanly without vscode dependency', () => {
   const eq1 = { color: '#000', width: 2, points: [{ x: 0.2, y: 0.4 }, { x: 0.5, y: 0.4 }] };
   const eq2 = { color: '#000', width: 2, points: [{ x: 0.2, y: 0.6 }, { x: 0.5, y: 0.6 }] };
   assert.equal(sdk.recognizeSymbolFromStrokes([eq1, eq2]), '=');
+
+  // Additional LaTeX grammar constructs
+  const advMath = sdk.renderLatexMath(
+    '\\sum_{i=1}^{n} \\binom{n}{k} + \\hat{y} - \\bar{x} + \\vec{v} + \\overline{AB} + \\left( \\frac{a}{b} \\right) \\text{ where } x \\ge 0',
+    true
+  );
+  assert.ok(advMath.includes('∑') && advMath.includes('omni-math-frac is-binom') && advMath.includes('omni-math-overline') && advMath.includes('≥'));
+
+  const pmat = sdk.renderLatexMath('\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix} + \\langle x, y \\rangle', false);
+  assert.ok(pmat.includes('omni-math-matrix') && pmat.includes('⟨') && pmat.includes('⟩'));
+
+  const ph2 = [];
+  const ex2 = sdk.extractLatexSegments('Price \\$5 and $12.50 vs \\[\\int_0^\\infty e^{-x} dx = 1\\]', ph2);
+  assert.ok(ex2.includes('$12.50') && ph2.length === 1 && ph2[0].includes('∫') && ph2[0].includes('∞'));
+
+  // Additional handwritten stylus symbols & spatial layout
+  const horiz = { color: '#000', width: 2, points: [{ x: 0.2, y: 0.5 }, { x: 0.5, y: 0.5 }] };
+  const vert = { color: '#000', width: 2, points: [{ x: 0.35, y: 0.3 }, { x: 0.35, y: 0.7 }] };
+  assert.equal(sdk.recognizeSymbolFromStrokes([horiz]), '-');
+  assert.equal(sdk.recognizeSymbolFromStrokes([horiz, vert]), '+');
+
+  const lt = { color: '#000', width: 2, points: [{ x: 0.5, y: 0.2 }, { x: 0.2, y: 0.5 }, { x: 0.5, y: 0.8 }] };
+  const gt = { color: '#000', width: 2, points: [{ x: 0.2, y: 0.2 }, { x: 0.5, y: 0.5 }, { x: 0.2, y: 0.8 }] };
+  assert.equal(sdk.recognizeSymbolFromStrokes([lt]), '<');
+  assert.equal(sdk.recognizeSymbolFromStrokes([gt]), '>');
+
+  const loop = {
+    color: '#000',
+    width: 2,
+    points: [
+      { x: 0.4, y: 0.2 },
+      { x: 0.6, y: 0.4 },
+      { x: 0.4, y: 0.8 },
+      { x: 0.2, y: 0.4 },
+      { x: 0.42, y: 0.21 }
+    ]
+  };
+  assert.equal(sdk.recognizeSymbolFromStrokes([loop]), '0');
+
+  // Superscript & subscript spatial layout
+  const base1 = { color: '#000', width: 2, points: [{ x: 0.1, y: 0.3 }, { x: 0.1, y: 0.8 }] };
+  const sup1 = { color: '#000', width: 2, points: [{ x: 0.25, y: 0.1 }, { x: 0.25, y: 0.3 }] };
+  const sub1 = { color: '#000', width: 2, points: [{ x: 0.4, y: 0.65 }, { x: 0.4, y: 0.85 }] };
+  assert.equal(sdk.recognizeMathStrokesToLatex([base1, sup1]), '1^{1}');
+  assert.equal(sdk.recognizeMathStrokesToLatex([base1, sub1]), '1_{1}');
+
+  // Stylus edge cases: clamping, tap path, empty bbox, allowAllPointers + dispose
+  const clamped = sdk.normalizePointerPoint(-20, 500, { left: 0, top: 0, width: 100, height: 100 });
+  assert.deepEqual(clamped, { x: 0, y: 1 });
+  assert.ok(sdk.inkStrokeToSvgPath({ color: '#000', width: 2, points: [{ x: 0.5, y: 0.5 }] }, 100, 100).startsWith('M 50.0 50.0 L '));
+  assert.equal(sdk.computeInkBoundingRect([]), null);
+
+  let mouseDone = null;
+  const ls2 = {};
+  const rec2 = sdk.createStylusStrokeRecorder({
+    target: {
+      addEventListener: (t, fn) => { ls2[t] = fn; },
+      removeEventListener: (t) => { delete ls2[t]; },
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 })
+    },
+    allowAllPointers: true,
+    onStrokeComplete: s => { mouseDone = s; }
+  });
+  ls2.pointerdown({ pointerType: 'mouse', pointerId: 3, button: 0, clientX: 10, clientY: 10 });
+  ls2.pointercancel({ pointerType: 'mouse', pointerId: 3 });
+  assert.equal(mouseDone.points.length, 1);
+  rec2.dispose();
+  assert.equal(Object.keys(ls2).length, 0);
+
+  // Markdown webview renderCommentMarkdown with LaTeX & code-span immunity
+  const web = loadMarkdownWebviewHelpers();
+  const mdMath = web.renderCommentMarkdown('Code `$notMath$` vs $x < y$ and $$\\frac{1}{2}$$');
+  assert.ok(mdMath.includes('<code class="omni-comment-inline-code">$notMath$</code>'));
+  assert.ok(mdMath.includes('omni-math-inline') && mdMath.includes('&lt;') && mdMath.includes('omni-math-block'));
+});
+
+test('customizerHtml & customStyle: sanitizes invalid CSS and escapes author XSS', () => {
+  const clean = normalizeCustomStyle({
+    backgroundColor: 'red',
+    borderColor: '#00ff00',
+    accentColor: 'javascript:alert(1)',
+    textColor: '#ffffff',
+    shadow: 'preset',
+    padding: 'compact'
+  });
+  assert.deepEqual(clean, { borderColor: '#00ff00', textColor: '#ffffff', padding: 'compact' });
+  const vars = resolveCustomStyleCssVars(clean);
+  assert.equal(vars['--omni-custom-border'], '#00ff00');
+  assert.equal(vars['--omni-custom-text'], '#ffffff');
+  assert.equal(vars['--omni-custom-padding'], '4px 8px');
+  assert.equal(vars['--omni-custom-bg'], undefined);
+
+  const html = buildCustomizerHtml(
+    { ...DEFAULT_COMMENT_BOX_CONFIG, defaultAuthor: '<img src=x onerror=alert(1)>', customStyle: clean },
+    'index.css'
+  );
+  assert.ok(!html.includes('<img src=x'));
+  assert.ok(html.includes('&lt;img src=x'));
 });
 
 test('Presets: lookup falls back to default and every preset is listed', () => {
