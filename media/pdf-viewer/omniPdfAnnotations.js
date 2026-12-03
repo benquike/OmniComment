@@ -112,6 +112,30 @@
   let hostConnected = false;
   const collapsed = new Set();
   let customStyle = {};
+  let widthMode = (() => {
+    try {
+      const saved = localStorage.getItem('omnicomment.pdf.widthMode');
+      return ['compact', 'standard', 'wide'].includes(saved) ? saved : 'standard';
+    } catch {
+      return 'standard';
+    }
+  })();
+  let fontSize = (() => {
+    try {
+      const saved = Number(localStorage.getItem('omnicomment.pdf.fontSize'));
+      return saved >= 10 && saved <= 18 ? saved : 12;
+    } catch {
+      return 12;
+    }
+  })();
+  let showAvatars = (() => {
+    try {
+      return localStorage.getItem('omnicomment.pdf.showAvatars') !== '0';
+    } catch {
+      return true;
+    }
+  })();
+  let configOpen = false;
   let kindFilter = 'all'; // 'all' | 'comment' | 'highlight' | 'note' | 'bookmark' | 'ink'
   const PDF_PLACEMENTS = ['margin-right', 'margin-left', 'floating', 'sidebar'];
   let placement = (() => {
@@ -717,11 +741,12 @@
     '<button type="button" class="omni-pdf-btn" data-action="toggle-resolved" title="Show or hide resolved comments">✓</button>' +
     '<button type="button" class="omni-pdf-btn" data-action="cycle-style" title="Cycle comment box UI style preset">◐</button>' +
     '<button type="button" class="omni-pdf-btn" data-action="cycle-placement" title="Cycle comment panel placement (Right / Left / Floating / Sidebar)">◫</button>' +
+    '<button type="button" class="omni-pdf-btn" data-action="toggle-config" title="Configure PDF comment box UI">⚙</button>' +
     '<button type="button" class="omni-pdf-btn" data-action="toggle-collapse-all" title="Collapse or expand all comment cards">▾ All</button>' +
     '<button type="button" class="omni-pdf-btn" data-action="toggle-region" title="Comment on a rectangular region (or Alt+drag on a page)">▭ Region</button>' +
     '<button type="button" class="omni-pdf-btn" data-action="toggle-pen" title="Draw with stylus / pen on page">✒ Pen</button>' +
     '<button type="button" class="omni-pdf-btn" data-action="toggle-panel" title="Hide/show the comment margin">⇥</button>' +
-    '</div><div class="omni-pdf-warning">⚠ OmniComment is not connected yet. Restart VS Code once (fully quit and reopen) so comments on this PDF can be saved.</div>' +
+    '</div><div id="omni-pdf-config-popover" class="omni-pdf-config-popover" hidden></div><div class="omni-pdf-warning">⚠ OmniComment is not connected yet. Restart VS Code once (fully quit and reopen) so comments on this PDF can be saved.</div>' +
     '<div class="omni-pdf-panel__cards"></div>';
   document.body.appendChild(panel);
   const cardsEl = panel.querySelector('.omni-pdf-panel__cards');
@@ -1210,6 +1235,11 @@
     }
     panel.setAttribute('data-omni-style', uiStyle);
     panel.setAttribute('data-omni-placement', placement);
+    const panelWidthPx = widthMode === 'compact' ? 260 : widthMode === 'wide' ? 380 : 300;
+    document.documentElement.style.setProperty('--omni-pdf-panel-width', panelWidthPx + 'px');
+    panel.style.fontSize = fontSize + 'px';
+    panel.classList.toggle('no-avatars', !showAvatars);
+    renderConfigPopover();
     const shadowMap = {
       none: 'none',
       subtle: '0 1px 4px rgba(0, 0, 0, 0.10)',
@@ -1356,6 +1386,37 @@
     const id = btn.getAttribute('data-comment-id');
     const c = comments.find(x => x.id === id);
     switch (action) {
+      case 'toggle-config':
+        configOpen = !configOpen;
+        renderConfigPopover();
+        return;
+      case 'open-ui-customizer':
+        configOpen = false;
+        renderConfigPopover();
+        send('omnicomment.openUiCustomizer');
+        return;
+      case 'cfg-set': {
+        const key = btn.getAttribute('data-cfg-key');
+        const val = btn.getAttribute('data-cfg-val');
+        if (key === 'placement' && PDF_PLACEMENTS.includes(val)) {
+          placement = val;
+          saveConfigPartial({ placement: val });
+        } else if (key === 'uiStyle' && PDF_UI_STYLES.includes(val)) {
+          uiStyle = val;
+          saveConfigPartial({ uiStyle: val });
+        } else if (key === 'widthMode' && ['compact', 'standard', 'wide'].includes(val)) {
+          widthMode = val;
+          saveConfigPartial({ widthMode: val });
+        } else if (key === 'fontSize') {
+          const sz = Number(val);
+          if (sz >= 10 && sz <= 18) {
+            fontSize = sz;
+            saveConfigPartial({ fontSize: sz });
+          }
+        }
+        render();
+        return;
+      }
       case 'cycle-kind-filter': {
         const order = ['all', 'comment', 'highlight', 'note', 'bookmark', 'ink'];
         kindFilter = order[(order.indexOf(kindFilter) + 1) % order.length];
@@ -1506,6 +1567,21 @@
       case 'submit-draft':
         submitDraft();
         return;
+    }
+  });
+
+  panel.addEventListener('change', e => {
+    const t = e.target;
+    if (!t || t.getAttribute('data-action') !== 'cfg-toggle') return;
+    const key = t.getAttribute('data-cfg-key');
+    if (key === 'showAvatars') {
+      showAvatars = Boolean(t.checked);
+      saveConfigPartial({ showAvatars });
+      render();
+    } else if (key === 'showResolved') {
+      showResolved = Boolean(t.checked);
+      saveConfigPartial({ showResolved });
+      render();
     }
   });
 
@@ -1681,6 +1757,65 @@
   }
 
   // ---------- host messages ----------
+  function renderConfigPopover() {
+    const pop = panel.querySelector('#omni-pdf-config-popover');
+    if (!pop) return;
+    pop.hidden = !configOpen;
+    const cfgBtn = panel.querySelector('[data-action="toggle-config"]');
+    if (cfgBtn) cfgBtn.classList.toggle('is-active', configOpen);
+    if (!configOpen) return;
+    const styleOpts = [
+      ['default', 'Default'], ['google-docs', 'Docs'], ['notion', 'Notion'],
+      ['github', 'GitHub'], ['sticky-note', 'Sticky'], ['glass', 'Glass'],
+      ['minimal', 'Minimal'], ['bordered', 'Bordered'], ['high-contrast', 'Contrast']
+    ];
+    const placeOpts = [
+      ['margin-right', 'Right'], ['margin-left', 'Left'], ['floating', 'Float'], ['sidebar', 'Sidebar']
+    ];
+    pop.innerHTML =
+      '<div class="omni-pdf-cfg-sec"><div class="omni-pdf-cfg-lbl">Placement</div><div class="omni-pdf-cfg-seg">' +
+      placeOpts.map(([v, l]) => '<button type="button" class="omni-pdf-cfg-btn' + (placement === v ? ' is-active' : '') + '" data-action="cfg-set" data-cfg-key="placement" data-cfg-val="' + v + '">' + l + '</button>').join('') +
+      '</div></div>' +
+      '<div class="omni-pdf-cfg-sec"><div class="omni-pdf-cfg-lbl">UI Style</div><div class="omni-pdf-cfg-seg">' +
+      styleOpts.map(([v, l]) => '<button type="button" class="omni-pdf-cfg-btn' + (uiStyle === v ? ' is-active' : '') + '" data-action="cfg-set" data-cfg-key="uiStyle" data-cfg-val="' + v + '">' + l + '</button>').join('') +
+      '</div></div>' +
+      '<div class="omni-pdf-cfg-sec"><div class="omni-pdf-cfg-lbl">Panel Width</div><div class="omni-pdf-cfg-seg">' +
+      [['compact', 'Compact'], ['standard', 'Standard'], ['wide', 'Wide']].map(([v, l]) => '<button type="button" class="omni-pdf-cfg-btn' + (widthMode === v ? ' is-active' : '') + '" data-action="cfg-set" data-cfg-key="widthMode" data-cfg-val="' + v + '">' + l + '</button>').join('') +
+      '</div></div>' +
+      '<div class="omni-pdf-cfg-sec"><div class="omni-pdf-cfg-lbl">Font Size</div><div class="omni-pdf-cfg-seg">' +
+      [11, 12, 14].map(sz => '<button type="button" class="omni-pdf-cfg-btn' + (fontSize === sz ? ' is-active' : '') + '" data-action="cfg-set" data-cfg-key="fontSize" data-cfg-val="' + sz + '">' + sz + 'px</button>').join('') +
+      '</div></div>' +
+      '<div class="omni-pdf-cfg-sec omni-pdf-cfg-row">' +
+      '<label><input type="checkbox" data-action="cfg-toggle" data-cfg-key="showAvatars"' + (showAvatars ? ' checked' : '') + ' /> Avatars</label>' +
+      '<label><input type="checkbox" data-action="cfg-toggle" data-cfg-key="showResolved"' + (showResolved ? ' checked' : '') + ' /> Resolved</label>' +
+      '</div>' +
+      '<div class="omni-pdf-cfg-footer">' +
+      '<button type="button" class="omni-pdf-btn is-primary" data-action="open-ui-customizer">🎨 Customize UI...</button>' +
+      '<button type="button" class="omni-pdf-btn" data-action="toggle-config">Done</button>' +
+      '</div>';
+  }
+
+  function applyCommentBoxConfig(cfg) {
+    if (!cfg || typeof cfg !== 'object') return;
+    if (PDF_UI_STYLES.includes(cfg.uiStyle)) uiStyle = cfg.uiStyle;
+    if (PDF_PLACEMENTS.includes(cfg.placement)) placement = cfg.placement;
+    if (['compact', 'standard', 'wide'].includes(cfg.widthMode)) widthMode = cfg.widthMode;
+    if (typeof cfg.fontSize === 'number' && cfg.fontSize >= 10 && cfg.fontSize <= 18) fontSize = cfg.fontSize;
+    if (typeof cfg.showAvatars === 'boolean') showAvatars = cfg.showAvatars;
+    if (typeof cfg.showResolved === 'boolean') showResolved = cfg.showResolved;
+    if (cfg.customStyle && typeof cfg.customStyle === 'object') customStyle = cfg.customStyle;
+  }
+
+  function saveConfigPartial(partial) {
+    if (partial.uiStyle !== undefined) { try { localStorage.setItem('omnicomment.pdf.uiStyle', partial.uiStyle); } catch {} }
+    if (partial.placement !== undefined) { try { localStorage.setItem('omnicomment.pdf.placement', partial.placement); } catch {} }
+    if (partial.widthMode !== undefined) { try { localStorage.setItem('omnicomment.pdf.widthMode', partial.widthMode); } catch {} }
+    if (partial.fontSize !== undefined) { try { localStorage.setItem('omnicomment.pdf.fontSize', String(partial.fontSize)); } catch {} }
+    if (partial.showAvatars !== undefined) { try { localStorage.setItem('omnicomment.pdf.showAvatars', partial.showAvatars ? '1' : '0'); } catch {} }
+    if (partial.showResolved !== undefined) { try { localStorage.setItem('omnicomment.pdf.showResolved', partial.showResolved ? '1' : '0'); } catch {} }
+    send('omnicomment.saveCommentBoxConfig', partial);
+  }
+
   function onSetComments(payload) {
     if (!payload) return;
     const mine = payload.webviewId
@@ -1692,14 +1827,8 @@
     panel.classList.remove('is-disconnected');
     if (payload.uri) documentUri = payload.uri;
     if (payload.author) author = payload.author;
-    if (payload.commentBoxConfig && PDF_UI_STYLES.includes(payload.commentBoxConfig.uiStyle)) {
-      uiStyle = payload.commentBoxConfig.uiStyle;
-    }
-    if (payload.commentBoxConfig && PDF_PLACEMENTS.includes(payload.commentBoxConfig.placement)) {
-      placement = payload.commentBoxConfig.placement;
-    }
-    if (payload.commentBoxConfig && payload.commentBoxConfig.customStyle && typeof payload.commentBoxConfig.customStyle === 'object') {
-      customStyle = payload.commentBoxConfig.customStyle;
+    if (payload.commentBoxConfig) {
+      applyCommentBoxConfig(payload.commentBoxConfig);
     }
     comments = Array.isArray(payload.comments) ? payload.comments.filter(c => c.anchor && c.anchor.pdf) : [];
     render();
@@ -1769,6 +1898,10 @@
         } else if (data.type === 'omniTriggerAddComment') {
           event.stopImmediatePropagation();
           onTriggerAddComment(data.content || data);
+        } else if (data.type === 'omniUpdateCommentBoxConfig') {
+          event.stopImmediatePropagation();
+          applyCommentBoxConfig(data.content || data);
+          render();
         }
       }
     },
@@ -1778,6 +1911,10 @@
     window.vscodeEvent.on('omniSetComments', onSetComments);
     window.vscodeEvent.on('omniFocusComment', onFocusComment);
     window.vscodeEvent.on('omniTriggerAddComment', onTriggerAddComment);
+    window.vscodeEvent.on('omniUpdateCommentBoxConfig', cfg => {
+      applyCommentBoxConfig(cfg);
+      render();
+    });
   }
   // mathematic.vscode-pdf embeds its configuration on <meta id="pdf-view-config" data-config="...">,
   // and tomoki1207.pdf ("Pdf Preview") embeds its configuration on <meta id="pdf-preview-config" data-config="...">.
@@ -1832,6 +1969,11 @@
     regionMode,
     showResolved,
     uiStyle,
+    placement,
+    widthMode,
+    fontSize,
+    showAvatars,
+    configOpen,
     chipVisible: !chip.hidden,
     comments: comments.map(c => ({ id: c.id, text: c.anchor?.text, kind: c.anchor?.pdf?.kind, page: c.anchor?.pdf?.page, replies: (c.replies || []).length, resolved: !!c.resolved, collapsed: collapsed.has(c.id) }))
   });

@@ -743,6 +743,33 @@
       }
       check(seenPlacements.size === 4, 'expected 4 PDF placement modes, got ' + seenPlacements.size);
     });
+
+    await scenario('⚙ PDF config popover & live omniUpdateCommentBoxConfig work', async () => {
+      $('[data-action="toggle-config"]').click();
+      await sleep(80);
+      const pop = $('#omni-pdf-config-popover');
+      check(pop && !pop.hidden && state().configOpen === true, 'PDF config popover did not open');
+
+      $('[data-action="cfg-set"][data-cfg-key="widthMode"][data-cfg-val="wide"]').click();
+      await sleep(60);
+      check(state().widthMode === 'wide' && document.documentElement.style.getPropertyValue('--omni-pdf-panel-width') === '380px', 'PDF wide widthMode not applied');
+
+      $('[data-action="cfg-set"][data-cfg-key="fontSize"][data-cfg-val="14"]').click();
+      await sleep(60);
+      check(state().fontSize === 14 && $('#omni-pdf-panel').style.fontSize === '14px', 'PDF fontSize 14px not applied');
+
+      $('[data-action="cfg-toggle"][data-cfg-key="showAvatars"]').click();
+      await sleep(60);
+      check(state().showAvatars === false && $('#omni-pdf-panel').classList.contains('no-avatars'), 'PDF showAvatars toggle did not hide avatars');
+
+      window.postMessage({
+        type: 'omniUpdateCommentBoxConfig',
+        content: { uiStyle: 'notion', placement: 'margin-right', widthMode: 'standard', fontSize: 12, showAvatars: true }
+      }, '*');
+      await sleep(80);
+      check(state().uiStyle === 'notion' && state().widthMode === 'standard' && state().showAvatars === true, 'omniUpdateCommentBoxConfig did not update PDF state');
+      $('[data-action="toggle-config"]').click();
+    });
   }
 
   window.addEventListener('load', () =>

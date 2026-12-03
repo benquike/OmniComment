@@ -23,6 +23,7 @@ import { agentListCommentedFiles } from './core/AgentAPI';
 import {
   createPdfDocumentAdapter,
   isPdfUri,
+  pushConfigToPdfViewers,
   registerPdfCommentBridge,
   syncPdfViewerIntegration,
   syncTomokiPdfIntegration,
@@ -687,13 +688,18 @@ export function activate(context: vscode.ExtensionContext) {
     })
   );
   registerMarkdownEditorStorageBridge(context);
-  registerPdfCommentBridge(context, commentService, async uri => {
-    // Keep the sidebar in sync with comments edited inside the PDF viewer.
-    const ctx = await getActiveMarkdownContext();
-    if (ctx && ctx.document.uri.toString() === uri.toString()) {
-      await refreshForContext(ctx.document, ctx.editor);
-    }
-  });
+  registerPdfCommentBridge(
+    context,
+    commentService,
+    async uri => {
+      // Keep the sidebar in sync with comments edited inside the PDF viewer.
+      const ctx = await getActiveMarkdownContext();
+      if (ctx && ctx.document.uri.toString() === uri.toString()) {
+        await refreshForContext(ctx.document, ctx.editor);
+      }
+    },
+    getCommentBoxConfig
+  );
   commentDecorator = new CommentDecorator(context.extensionUri);
   inlineCommentController = new InlineCommentController();
   context.subscriptions.push(inlineCommentController);
@@ -2002,6 +2008,11 @@ export async function broadcastCommentBoxConfig(customConfig?: CommentBoxConfig)
     await vscode.commands.executeCommand('office.markdown.updateOmniCommentConfig', cfg);
   } catch {
     // Office extension may not be active; ignore
+  }
+  try {
+    await pushConfigToPdfViewers(cfg);
+  } catch {
+    // No active PDF viewer; ignore
   }
 }
 

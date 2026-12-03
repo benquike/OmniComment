@@ -1,7 +1,10 @@
 /* OmniComment for PDF viewers (vscode-office & vscode-pdf) */
+:root {
+  --omni-pdf-panel-width: 300px;
+}
 #viewerContainer {
-  right: 300px !important;
-  inset-inline-end: 300px !important;
+  right: var(--omni-pdf-panel-width, 300px) !important;
+  inset-inline-end: var(--omni-pdf-panel-width, 300px) !important;
 }
 body.omni-pdf-panel-hidden #viewerContainer {
   right: 34px !important;
@@ -12,7 +15,7 @@ body.omni-pdf-panel-hidden #viewerContainer {
   right: 0;
   bottom: 0;
   top: 32px;
-  width: 300px;
+  width: var(--omni-pdf-panel-width, 300px);
   z-index: 50;
   display: flex;
   flex-direction: column;
@@ -601,6 +604,37 @@ body.vscode-light #omni-pdf-panel[data-omni-style='sticky-note'] .omni-pdf-card 
   border-radius: 10px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
 }
+#omni-pdf-panel.no-avatars .omni-pdf-avatar {
+  display: none !important;
+}
+.omni-pdf-config-popover {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  background: color-mix(in srgb, var(--vscode-foreground, #fff) 4%, var(--vscode-sideBar-background, #1e1e1e));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 11.5px;
+}
+.omni-pdf-config-popover[hidden] { display: none !important; }
+.omni-pdf-cfg-lbl { font-size: 10.5px; font-weight: 700; opacity: 0.72; text-transform: uppercase; margin-bottom: 3px; }
+.omni-pdf-cfg-seg { display: flex; flex-wrap: wrap; gap: 4px; }
+.omni-pdf-cfg-btn {
+  border: 1px solid rgba(128, 128, 128, 0.35);
+  background: transparent;
+  color: inherit;
+  border-radius: 4px;
+  padding: 2px 6px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.omni-pdf-cfg-btn.is-active {
+  background: var(--vscode-button-background, #0e639c);
+  color: var(--vscode-button-foreground, #fff);
+  border-color: transparent;
+}
+.omni-pdf-cfg-row { display: flex; gap: 12px; align-items: center; }
+.omni-pdf-cfg-footer { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
 
 .omni-pdf-hl[data-hl-color='green'] { background: rgba(74, 222, 128, 0.34); }
 .omni-pdf-hl[data-hl-color='blue'] { background: rgba(96, 165, 250, 0.34); }

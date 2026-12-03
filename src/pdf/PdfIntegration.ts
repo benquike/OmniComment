@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import type { Comment } from '../core/types';
+import type { CommentBoxConfig } from '../core/commentBoxConfig';
 import type { CommentService } from '../services/CommentService';
 
 const PDF_ASSETS = ['omniPdfAnnotations.js', 'omniPdfAnnotations.css'];
@@ -324,13 +325,18 @@ function collectOpenPdfUris(): vscode.Uri[] {
   return result;
 }
 
+export async function pushConfigToPdfViewers(config: CommentBoxConfig): Promise<void> {
+  await emitToPdfViewers('omniUpdateCommentBoxConfig', config);
+}
+
 // Invariant: PDF comments always live in the extension store, keyed by the PDF's URI.
 // Why: A PDF cannot carry an in-file comment block, regardless of omnicomment.storage.
 // Example: pdfHello({ uri: 'file:///w/paper.pdf' }) -> omniSetComments({ comments: [...] }).
 export function registerPdfCommentBridge(
   context: vscode.ExtensionContext,
   commentService: CommentService,
-  onPdfCommentsChanged?: (uri: vscode.Uri) => Promise<void>
+  onPdfCommentsChanged?: (uri: vscode.Uri) => Promise<void>,
+  getCommentBoxConfig?: () => CommentBoxConfig
 ): void {
   const pushComments = async (uri: string, webviewId?: string) => {
     const parsed = vscode.Uri.parse(uri);
@@ -338,7 +344,8 @@ export function registerPdfCommentBridge(
       webviewId,
       uri,
       comments: commentService.getCommentsForUri(parsed),
-      author: await commentService.getAuthorForUri(parsed)
+      author: await commentService.getAuthorForUri(parsed),
+      commentBoxConfig: getCommentBoxConfig?.()
     });
   };
 
