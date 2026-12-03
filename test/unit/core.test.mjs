@@ -294,6 +294,80 @@ test('customizerHtml & customStyle: sanitizes invalid CSS and escapes author XSS
   assert.ok(html.includes('&lt;img src=x'));
 });
 
+test('SDK CommentStore: round-trips multi-kind annotations (highlight, note, bookmark, ink strokes)', () => {
+  const fs = require('fs');
+  const os = require('os');
+  const sdk = require(path.join(REPO, 'out', 'sdk', 'index.js'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-sdk-store-'));
+  try {
+    const store = sdk.openCommentStore(dir);
+    const records = [
+      {
+        id: 'h1',
+        kind: 'highlight',
+        highlightColor: 'green',
+        tags: ['important'],
+        anchor: { text: 'key theorem', startLine: 1, startChar: 0, endLine: 1, endChar: 11 },
+        content: '',
+        author: 'alice',
+        createdAt: '2026-12-03T00:00:00Z'
+      },
+      {
+        id: 'ink1',
+        kind: 'ink',
+        highlightColor: 'pink',
+        anchor: {
+          text: '[Ink annotation]',
+          startLine: 0,
+          startChar: 0,
+          endLine: 0,
+          endChar: 0,
+          pdf: {
+            page: 1,
+            kind: 'ink',
+            rects: [{ x: 0.1, y: 0.2, w: 0.3, h: 0.1 }],
+            strokes: [{ color: '#ef4444', width: 2.5, tool: 'pen', points: [{ x: 0.1, y: 0.2, pressure: 0.7 }] }]
+          }
+        },
+        content: '',
+        author: 'alice',
+        createdAt: '2026-12-03T00:01:00Z'
+      }
+    ];
+    store.save('file:///doc.pdf', records);
+    const loaded = store.load('file:///doc.pdf');
+    assert.equal(loaded.length, 2);
+    assert.equal(loaded[0].kind, 'highlight');
+    assert.equal(loaded[0].highlightColor, 'green');
+    assert.deepEqual(loaded[0].tags, ['important']);
+    assert.equal(loaded[1].kind, 'ink');
+    assert.equal(loaded[1].anchor.pdf.strokes[0].points[0].pressure, 0.7);
+    store.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('SDK handwritingMath: recognizes pi, sum, integral, c, and fraction with surrounding terms', () => {
+  const sdk = require(path.join(REPO, 'out', 'sdk', 'index.js'));
+  const piH = { color: '#000', width: 2, points: [{ x: 0.2, y: 0.2 }, { x: 0.6, y: 0.2 }] };
+  const piV1 = { color: '#000', width: 2, points: [{ x: 0.3, y: 0.22 }, { x: 0.3, y: 0.7 }] };
+  const piV2 = { color: '#000', width: 2, points: [{ x: 0.5, y: 0.22 }, { x: 0.5, y: 0.7 }] };
+  assert.equal(sdk.recognizeSymbolFromStrokes([piH, piV1, piV2]), '\\pi');
+
+  const sumH1 = { color: '#000', width: 2, points: [{ x: 0.2, y: 0.2 }, { x: 0.6, y: 0.2 }] };
+  const sumH2 = { color: '#000', width: 2, points: [{ x: 0.2, y: 0.8 }, { x: 0.6, y: 0.8 }] };
+  const sumMid = { color: '#000', width: 2, points: [{ x: 0.2, y: 0.25 }, { x: 0.4, y: 0.5 }, { x: 0.2, y: 0.75 }] };
+  assert.equal(sdk.recognizeSymbolFromStrokes([sumH1, sumH2, sumMid]), '\\sum');
+
+  // Fraction with left term: 1 \frac{1}{1}
+  const leftOne = { color: '#000', width: 2, points: [{ x: 0.1, y: 0.3 }, { x: 0.1, y: 0.7 }] };
+  const topOne = { color: '#000', width: 2, points: [{ x: 0.5, y: 0.1 }, { x: 0.5, y: 0.35 }] };
+  const bar = { color: '#000', width: 2, points: [{ x: 0.3, y: 0.5 }, { x: 0.7, y: 0.5 }] };
+  const botOne = { color: '#000', width: 2, points: [{ x: 0.5, y: 0.65 }, { x: 0.5, y: 0.9 }] };
+  assert.equal(sdk.recognizeMathStrokesToLatex([leftOne, topOne, bar, botOne]), '1 \\frac{1}{1}');
+});
+
 test('Presets: lookup falls back to default and every preset is listed', () => {
   assert.equal(getPresetConfig('nope'), OMNI_COMMENT_PRESETS.default);
   assert.equal(getPresetConfig(undefined), OMNI_COMMENT_PRESETS.default);

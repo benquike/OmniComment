@@ -712,6 +712,27 @@
       check(lastSavedComments().length === 2 && lastSavedComments()[1].kind === 'ink', 'Pen mode mouse fallback did not save ink stroke');
       penBtn.click();
     });
+
+    await scenario('customStyle overrides and LaTeX math in replies render in PDF', async () => {
+      window.postMessage({
+        type: 'omniSetComments',
+        uri: DOC_URI,
+        comments: [
+          makeComment('cs1', 0, 'Styled card', {
+            replies: [{ id: 'csr1', content: 'Reply $\\alpha \\neq \\beta$', author: 'bob', createdAt: new Date().toISOString() }]
+          })
+        ],
+        commentBoxConfig: {
+          uiStyle: 'default',
+          customStyle: { borderRadius: 18, backgroundColor: '#112233' }
+        }
+      }, '*');
+      await sleep(140);
+      const panel = $('#omni-pdf-panel');
+      check(panel.getAttribute('data-custom-radius') === '1' && panel.getAttribute('data-custom-bg') === '1', 'customStyle attrs missing on PDF panel');
+      check(getComputedStyle(card('cs1')).borderRadius === '18px', 'custom borderRadius 18px not applied to PDF card');
+      check(card('cs1').querySelector('.omni-pdf-reply .omni-math-inline'), 'LaTeX math did not render in PDF reply');
+    });
   }
 
   window.addEventListener('load', () =>

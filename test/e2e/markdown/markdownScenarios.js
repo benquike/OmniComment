@@ -418,6 +418,29 @@
       check(lastSavedComments().some(c => c.kind === 'bookmark'), 'quick bookmark did not save in Markdown');
       check($('.omni-inline-status-badge.is-bookmark'), 'bookmark badge not rendered');
     });
+
+    await scenario('LaTeX math renders inside Markdown replies and quick note works', async () => {
+      const firstCid = lastSavedComments()[0].id;
+      const replyTrigger = $('[data-action="open-reply"][data-comment-id="' + firstCid + '"]');
+      check(replyTrigger, 'reply trigger missing');
+      replyTrigger.click();
+      await sleep(80);
+      const replyInput = $('#omni-reply-input-' + CSS.escape(firstCid));
+      replyInput.value = 'Reply math $\\alpha \\neq \\beta$';
+      replyInput.dispatchEvent(new Event('input', { bubbles: true }));
+      $('[data-action="submit-reply"]').click();
+      await sleep(120);
+      check($('.omni-inline-item--reply .omni-math-inline'), 'LaTeX math did not render in Markdown reply');
+
+      const selOk = selectTextInDom('Architecture Overview');
+      check(selOk, 'failed to select text for quick note');
+      document.dispatchEvent(new Event('mouseup'));
+      await sleep(80);
+      $('[data-omni-quick-note="1"]').click();
+      await sleep(80);
+      check($('#omni-inline-new-comment-input'), 'quick note did not open composer');
+      $('[data-action="cancel-new-comment"]').click();
+    });
   }
 
   window.addEventListener('load', () =>
