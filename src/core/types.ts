@@ -126,7 +126,7 @@ export interface Reply {
   inReplyTo?: string;
 }
 
-export type AnnotationKind = 'comment' | 'highlight' | 'note' | 'bookmark' | 'ink' | 'voice';
+export type AnnotationKind = 'comment' | 'highlight' | 'note' | 'bookmark' | 'ink';
 export type HighlightColor = 'yellow' | 'green' | 'blue' | 'pink' | 'purple';
 
 export interface VoiceClip {

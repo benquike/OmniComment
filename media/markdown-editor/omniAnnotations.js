@@ -1505,30 +1505,6 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
   });
   selectionChipBar.appendChild(quickMarkBtn);
 
-  const quickVoiceBtn = document.createElement('button');
-  quickVoiceBtn.type = 'button';
-  quickVoiceBtn.className = 'omni-selection-action';
-  quickVoiceBtn.textContent = '🎙 Voice';
-  quickVoiceBtn.setAttribute('data-omni-quick-voice', '1');
-  quickVoiceBtn.addEventListener('mousedown', e => {
-    e.preventDefault();
-    e.stopPropagation();
-  });
-  quickVoiceBtn.addEventListener('click', e => {
-    e.preventDefault();
-    e.stopPropagation();
-    const info = getEditorSelectionInfo();
-    selectionChipBar.hidden = true;
-    openAddCommentComposer(info.text, info.blockEl);
-    if (newCommentDraft) newCommentDraft.kind = 'voice';
-    const vPanel = zonesLayer.querySelector('#omni-new-voice-panel');
-    if (vPanel) {
-      vPanel.hidden = false;
-      syncZonePositions();
-    }
-  });
-  selectionChipBar.appendChild(quickVoiceBtn);
-
   document.body.appendChild(selectionChipBar);
 
   function ensureToolbarCommentButton() {
@@ -2351,9 +2327,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
                   ? '<span class="omni-inline-status-badge is-note">📝 Note</span>'
                   : comment.kind === 'bookmark'
                     ? '<span class="omni-inline-status-badge is-bookmark">🔖 Mark</span>'
-                    : comment.kind === 'voice' || comment.voice
-                      ? '<span class="omni-inline-status-badge is-voice">🎙 Voice</span>'
-                      : ''
+                    : ''
             }
             ${
               comment.resolved
@@ -2610,20 +2584,13 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
             </div>
             <div class="omni-math-preview" id="omni-hw-preview" hidden></div>
           </div>
-          <div class="omni-handwrite-panel" id="omni-new-voice-panel" hidden>
-            <div class="omni-handwrite-head">
-              <span>🎙 Voice Comment / Note</span>
-              <span id="omni-voice-timer">0:00</span>
-            </div>
-            <div class="omni-handwrite-result">
-              <button type="button" class="omni-inline-btn is-primary" data-action="voice-toggle-rec">● Record</button>
-              <button type="button" class="omni-inline-btn" data-action="voice-clear">Clear</button>
-            </div>
-            <audio id="omni-voice-preview-audio" class="omni-voice-player" controls hidden></audio>
+          <div class="omni-voice-card" id="omni-new-voice-preview" ${draft.voice ? '' : 'hidden'}>
+            <span class="omni-voice-dur" id="omni-voice-timer">0:00</span>
+            <audio id="omni-voice-preview-audio" class="omni-voice-player" controls ${draft.voice ? `src="${escapeHtml(draft.voice.audioUrl)}"` : ''}></audio>
           </div>
           <div class="omni-inline-form-actions">
             <button type="button" class="omni-inline-btn is-secondary" data-action="toggle-handwrite-math" title="Handwrite math equation with stylus">✒ Math</button>
-            <button type="button" class="omni-inline-btn is-secondary" data-action="toggle-voice-recorder" title="Record a voice comment or note">🎙 Voice</button>
+            <button type="button" class="omni-inline-btn is-secondary" data-action="voice-toggle-rec" title="Record voice for this comment/note">🎙</button>
             <button type="button" class="omni-inline-btn is-secondary" data-action="cancel-new-comment">Cancel</button>
             <button type="button" class="omni-inline-btn is-primary" data-action="submit-new-comment">Comment</button>
           </div>
@@ -2861,14 +2828,6 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
             }
             break;
           }
-          case 'toggle-voice-recorder': {
-            const vPanel = zonesLayer.querySelector('#omni-new-voice-panel');
-            if (vPanel) {
-              vPanel.hidden = !vPanel.hidden;
-              syncZonePositions();
-            }
-            break;
-          }
           case 'submit-new-comment': {
             const anchorEl = zonesLayer.querySelector('#omni-inline-new-comment-anchor');
             const contentEl = zonesLayer.querySelector('#omni-inline-new-comment-input');
@@ -2879,7 +2838,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
             const voiceClip = newCommentDraft?.voice;
             if (content || voiceClip) {
               const occurrenceIndex = newCommentDraft?.occurrenceIndex || 0;
-              const kind = voiceClip ? (newCommentDraft?.kind || 'voice') : newCommentDraft?.kind;
+              const kind = newCommentDraft?.kind || 'comment';
               newCommentDraft = null;
               lastKnownSelection = { text: '', blockEl: null, occurrenceIndex: 0 };
               applyLocalCommentAction({
@@ -3134,9 +3093,9 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
         });
       }
 
-      // Voice recorder wiring inside new-comment composer
+      // Inline voice recorder button inside comment/note composer
       const voiceRecBtn = zonesLayer.querySelector('[data-action="voice-toggle-rec"]');
-      const voiceClearBtn = zonesLayer.querySelector('[data-action="voice-clear"]');
+      const voicePreviewBox = zonesLayer.querySelector('#omni-new-voice-preview');
       const voiceAudioEl = zonesLayer.querySelector('#omni-voice-preview-audio');
       const voiceTimerEl = zonesLayer.querySelector('#omni-voice-timer');
       if (voiceRecBtn) {
@@ -3146,10 +3105,6 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
         let recStart = 0;
         let recTimer = null;
         const formatDur = s => `${Math.floor(s / 60)}:${s % 60 < 10 ? '0' : ''}${s % 60}`;
-        if (newCommentDraft?.voice && voiceAudioEl) {
-          voiceAudioEl.src = newCommentDraft.voice.audioUrl;
-          voiceAudioEl.hidden = false;
-        }
         voiceRecBtn.addEventListener('click', async () => {
           if (mediaRec && mediaRec.state !== 'inactive') {
             mediaRec.stop();
@@ -3175,27 +3130,21 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
               if (newCommentDraft) {
                 newCommentDraft.voice = { audioUrl, mimeType, durationSec };
               }
-              if (voiceAudioEl) {
-                voiceAudioEl.src = audioUrl;
-                voiceAudioEl.hidden = false;
-              }
-              voiceRecBtn.textContent = '● Record';
+              if (voicePreviewBox) voicePreviewBox.hidden = false;
+              if (voiceAudioEl) voiceAudioEl.src = audioUrl;
+              voiceRecBtn.textContent = '🎙';
               syncZonePositions();
             };
             mediaRec.start();
-            voiceRecBtn.textContent = '⏹ Stop';
+            voiceRecBtn.textContent = '⏹';
+            if (voicePreviewBox) voicePreviewBox.hidden = false;
             recTimer = setInterval(() => {
               if (voiceTimerEl) voiceTimerEl.textContent = formatDur(Math.floor((Date.now() - recStart) / 1000));
             }, 250);
           } catch {
+            if (voicePreviewBox) voicePreviewBox.hidden = false;
             if (voiceTimerEl) voiceTimerEl.textContent = 'Mic unavailable';
           }
-        });
-        voiceClearBtn?.addEventListener('click', () => {
-          if (newCommentDraft) delete newCommentDraft.voice;
-          if (voiceAudioEl) { voiceAudioEl.removeAttribute('src'); voiceAudioEl.hidden = true; }
-          if (voiceTimerEl) voiceTimerEl.textContent = '0:00';
-          syncZonePositions();
         });
       }
       newCommentInput.addEventListener('keydown', e => {

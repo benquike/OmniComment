@@ -409,7 +409,7 @@ test('SDK voice: duration formatting, URL validation, MediaRecorder wrapper, and
     const store = sdk.openCommentStore(dir);
     store.save('file:///v.md', [{
       id: 'v1',
-      kind: 'voice',
+      kind: 'note',
       anchor: { text: 'intro', startLine: 0, startChar: 0, endLine: 0, endChar: 5 },
       content: '',
       voice: { audioUrl: 'data:audio/webm;base64,AAAA', mimeType: 'audio/webm', durationSec: 4, transcript: 'Check edge case' },
@@ -417,7 +417,7 @@ test('SDK voice: duration formatting, URL validation, MediaRecorder wrapper, and
       createdAt: '2026-12-03T00:00:00Z'
     }]);
     const loaded = store.load('file:///v.md');
-    assert.equal(loaded[0].kind, 'voice');
+    assert.equal(loaded[0].kind, 'note');
     assert.equal(loaded[0].voice.transcript, 'Check edge case');
     store.close();
   } finally {

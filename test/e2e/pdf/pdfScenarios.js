@@ -644,8 +644,6 @@
       filterBtn.click(); // -> ink (0)
       await sleep(80);
       check(state().cardCount === 0, 'ink filter should show 0 cards');
-      filterBtn.click(); // -> voice (0)
-      await sleep(80);
       filterBtn.click(); // -> all (2)
       await sleep(80);
       check(state().cardCount === 2, 'all filter should show 2 cards');
@@ -773,25 +771,23 @@
       $('[data-action="toggle-config"]').click();
     });
 
-    await scenario('voice comments and voice notes render in PDF with kind filter & chip', async () => {
+    await scenario('PDF comments and notes support voice attachment & inline mic button', async () => {
       await hostLoad([
-        makeComment('v1', 0, 'Voice summary', {
-          kind: 'voice',
+        makeComment('v1', 0, '', {
+          kind: 'note',
           voice: { audioUrl: 'data:audio/webm;base64,AAAA', mimeType: 'audio/webm', durationSec: 4, transcript: 'Check figure 1' }
         })
       ]);
       const vc = card('v1');
-      check(vc && vc.querySelector('.omni-pdf-kind-badge.is-voice'), 'PDF voice badge missing');
+      check(vc && vc.querySelector('.omni-pdf-kind-badge.is-note'), 'PDF note badge missing');
       check(vc.querySelector('.omni-pdf-voice-player') && vc.querySelector('.omni-pdf-voice-dur')?.textContent.includes('0:04'), 'PDF voice player or duration missing');
       check(vc.querySelector('.omni-pdf-voice-tr')?.textContent.includes('Check figure 1'), 'PDF voice transcript missing');
 
       selectSpanText(textSpans()[0], 8);
       await sleep(100);
-      const voiceChip = Array.from(document.querySelectorAll('.omni-pdf-chip-action')).find(b => b.textContent.includes('Voice'));
-      check(voiceChip, 'Voice button missing in PDF selection bar');
-      voiceChip.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      $('.omni-pdf-chip').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
       await sleep(100);
-      check($('[data-action="pdf-voice-rec"]'), 'PDF voice record button missing in draft');
+      check($('[data-action="pdf-voice-rec"]'), 'PDF inline voice record button missing in draft');
       $('[data-action="cancel-draft"]').click();
     });
   }

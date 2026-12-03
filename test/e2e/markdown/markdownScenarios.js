@@ -449,31 +449,29 @@
       $('[data-action="cancel-new-comment"]').click();
     });
 
-    await scenario('voice comment & voice note render player and recorder panel opens', async () => {
+    await scenario('comment and note support inline voice recording & playback', async () => {
       const selOk = selectTextInDom('Architecture Overview');
       check(selOk, 'failed to select text for voice');
       document.dispatchEvent(new Event('mouseup'));
       await sleep(80);
-      const voiceChip = $('[data-omni-quick-voice="1"]');
-      check(voiceChip, 'voice quick button missing in selection bar');
-      voiceChip.click();
+      $('.omni-selection-chip').click();
       await sleep(80);
-      check($('#omni-new-voice-panel') && !$('#omni-new-voice-panel').hidden, 'voice recorder panel did not open');
+      check($('[data-action="voice-toggle-rec"]'), 'inline mic button missing in comment composer');
       $('[data-action="cancel-new-comment"]').click();
 
       const cur = lastSavedComments().slice();
       cur.push({
         id: 'voice-md-1',
-        kind: 'voice',
+        kind: 'note',
         anchor: cur[0].anchor,
-        content: 'Voice note',
+        content: '',
         voice: { audioUrl: 'data:audio/webm;base64,AAAA', mimeType: 'audio/webm', durationSec: 5, transcript: 'Spoken note' },
         author: 'alice',
         createdAt: new Date().toISOString()
       });
       await hostLoad(cur);
       await sleep(100);
-      check($('.omni-inline-status-badge.is-voice'), 'voice badge not rendered in Markdown');
+      check($('.omni-inline-status-badge.is-note'), 'note badge missing for voice note');
       check($('.omni-voice-player') && $('.omni-voice-transcript')?.textContent.includes('Spoken note'), 'voice player or transcript missing in Markdown');
     });
   }

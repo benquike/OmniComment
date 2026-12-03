@@ -523,20 +523,6 @@
   });
   chipBar.appendChild(markBtn);
 
-  const voiceChipBtn = document.createElement('button');
-  voiceChipBtn.type = 'button';
-  voiceChipBtn.className = 'omni-pdf-chip-action';
-  voiceChipBtn.textContent = '🎙 Voice';
-  voiceChipBtn.title = 'Add voice comment or note';
-  voiceChipBtn.addEventListener('mousedown', e => {
-    e.preventDefault();
-    e.stopPropagation();
-    const anchor = selectionToAnchor();
-    chipBar.hidden = true;
-    if (anchor) startDraft(anchor, 'voice');
-  });
-  chipBar.appendChild(voiceChipBtn);
-
   document.body.appendChild(chipBar);
 
   function updateChip() {
@@ -933,9 +919,7 @@
             ? '<span class="omni-pdf-kind-badge is-bookmark">🔖 Mark</span>'
             : kind === 'ink'
               ? '<span class="omni-pdf-kind-badge is-ink">✒ Ink</span>'
-              : kind === 'voice' || c.voice
-                ? '<span class="omni-pdf-kind-badge is-voice">🎙 Voice</span>'
-                : '';
+              : '';
     return (
       '<div class="omni-pdf-card' + (c.id === focusedId ? ' is-focused' : '') + (c.resolved ? ' is-resolved' : '') +
       (isCollapsed ? ' is-collapsed' : '') + '" data-kind="' + escapeHtml(kind) + '" data-hl-color="' + escapeHtml(hlColor) + '" data-comment-id="' + escapeHtml(c.id) + '"' + styleAttr + '>' +
@@ -1329,7 +1313,7 @@
     const pageIndex = draft.page - 1;
     const c = {
       id: generateId(),
-      kind: draft.voice ? (draft.annotationKind || 'voice') : (draft.annotationKind || 'comment'),
+      kind: draft.annotationKind || 'comment',
       highlightColor: draft.annotationKind === 'note' ? 'green' : 'yellow',
       ...(draft.voice ? { voice: draft.voice } : {}),
       anchor: {
@@ -1460,11 +1444,11 @@
         return;
       }
       case 'cycle-kind-filter': {
-        const order = ['all', 'comment', 'highlight', 'note', 'bookmark', 'ink', 'voice'];
+        const order = ['all', 'comment', 'highlight', 'note', 'bookmark', 'ink'];
         kindFilter = order[(order.indexOf(kindFilter) + 1) % order.length];
         const filterBtn = panel.querySelector('[data-action="cycle-kind-filter"]');
         if (filterBtn) {
-          const labels = { all: 'All', comment: '💬', highlight: '🖍', note: '📝', bookmark: '🔖', ink: '✒', voice: '🎙' };
+          const labels = { all: 'All', comment: '💬', highlight: '🖍', note: '📝', bookmark: '🔖', ink: '✒' };
           filterBtn.textContent = labels[kindFilter] || 'All';
         }
         render();
