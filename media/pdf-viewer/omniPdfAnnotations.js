@@ -1008,7 +1008,7 @@
       '<textarea id="omni-pdf-draft-input" rows="3" placeholder="Add a comment… (Ctrl+Enter to save, Esc to cancel)"></textarea>' +
       (draft.voice ? renderPdfVoiceHtml(draft.voice) : '') +
       '<div class="omni-pdf-composer__actions">' +
-      (voiceEnabled ? '<button type="button" class="omni-pdf-btn" data-action="pdf-voice-rec">' + (pdfMediaRec ? '⏹ Stop' : '🎙 Record') + '</button>' : '') +
+      (voiceEnabled ? '<button type="button" class="omni-pdf-btn" data-action="pdf-voice-rec">' + (pdfMediaRec || pdfHostRecording ? '⏹ Stop' : '🎙 Record') + '</button>' : '') +
       '<button class="omni-pdf-btn" data-action="cancel-draft">Cancel</button>' +
       '<button class="omni-pdf-btn is-primary" data-action="submit-draft">Comment</button></div></div>'
     );
@@ -1314,6 +1314,7 @@
   }
 
   let pdfMediaRec = null;
+  let pdfHostRecording = false;
   let pdfRecStream = null;
   let pdfRecChunks = [];
   let pdfRecStart = 0;
@@ -1467,13 +1468,24 @@
         return;
       }
       case 'pdf-voice-rec': {
+        if (pdfHostRecording) {
+          send('omnicomment.hostVoiceRecord', { action: 'stop', target: 'pdf', webviewId, uri: documentUri });
+          return;
+        }
         if (pdfMediaRec && pdfMediaRec.state !== 'inactive') {
           pdfMediaRec.stop();
           return;
         }
-        navigator.mediaDevices?.getUserMedia?.({ audio: true }).then(stream => {
+        const startHostRec = () => {
+          send('omnicomment.hostVoiceRecord', { action: 'start', target: 'pdf', webviewId, uri: documentUri });
+        };
+        if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+          startHostRec();
+          return;
+        }
+        navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => {
           pdfRecStream = stream;
-          const mimeType = typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported?.('audio/webm') ? 'audio/webm' : 'audio/ogg';
+          const mimeType = MediaRecorder.isTypeSupported?.('audio/webm') ? 'audio/webm' : 'audio/ogg';
           pdfRecChunks = [];
           pdfRecStart = Date.now();
           pdfMediaRec = new MediaRecorder(stream, { mimeType });
@@ -1494,7 +1506,7 @@
           };
           pdfMediaRec.start();
           render();
-        }).catch(() => {});
+        }).catch(startHostRec);
         return;
       }
       case 'toggle-pen':
@@ -1894,6 +1906,20 @@
       ? payload.webviewId === webviewId
       : !documentUri || payload.uri === documentUri;
     if (!mine) return;
+    if (payload.hostVoiceEvent) {
+      const ev = payload.hostVoiceEvent;
+      if (ev.status === 'recording') {
+        pdfHostRecording = true;
+        render();
+      } else {
+        pdfHostRecording = false;
+        if (ev.status === 'stopped' && ev.clip && draft) {
+          draft.voice = ev.clip;
+        }
+        render();
+      }
+      return;
+    }
     hostConnected = true;
     clearInterval(helloTimer);
     panel.classList.remove('is-disconnected');

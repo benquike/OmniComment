@@ -329,6 +329,19 @@ export async function pushConfigToPdfViewers(config: CommentBoxConfig): Promise<
   await emitToPdfViewers('omniUpdateCommentBoxConfig', config);
 }
 
+export async function emitHostVoiceEventToPdf(payload: {
+  webviewId?: string;
+  uri?: string;
+  hostVoiceEvent: {
+    status: 'recording' | 'stopped' | 'error';
+    via?: 'os' | 'browser';
+    clip?: import('../core/types').VoiceClip;
+    error?: string;
+  };
+}): Promise<void> {
+  await emitToPdfViewers('omniSetComments', payload);
+}
+
 // Invariant: PDF comments always live in the extension store, keyed by the PDF's URI.
 // Why: A PDF cannot carry an in-file comment block, regardless of omnicomment.storage.
 // Example: pdfHello({ uri: 'file:///w/paper.pdf' }) -> omniSetComments({ comments: [...] }).

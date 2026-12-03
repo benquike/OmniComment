@@ -22,6 +22,7 @@ import {
 import { agentListCommentedFiles } from './core/AgentAPI';
 import {
   createPdfDocumentAdapter,
+  emitHostVoiceEventToPdf,
   isPdfUri,
   pushConfigToPdfViewers,
   registerPdfCommentBridge,
@@ -29,6 +30,7 @@ import {
   syncTomokiPdfIntegration,
   syncVscodePdfIntegration
 } from './pdf/PdfIntegration';
+import { HostVoiceRecorder } from './audio/HostVoiceRecorder';
 import { CommentStorageMode } from './services/CommentService';
 import { CustomCommentBoxStyle, normalizeCustomStyle } from './core/commentBoxConfig';
 import { openUiCustomizerPanel } from './ui/commentBoxCustomizerPanel';
@@ -2711,7 +2713,81 @@ function registerMarkdownEditorStorageBridge(context: vscode.ExtensionContext): 
       if (document) {
         await pushCommentsToMarkdownEditor(document);
       }
-    })
+    }),
+    registerHostVoiceRecordCommand()
+  );
+}
+
+const hostVoiceRecorder = new HostVoiceRecorder();
+
+// Invariant: Provides host-side microphone capture when VS Code webview sandboxes block getUserMedia.
+// Why: Electron webview iframes lack allow="microphone"; falling back to arecord/ffmpeg or localhost browser capture makes recording work everywhere.
+// Example: webview -> omnicomment.hostVoiceRecord({ action: 'start' | 'stop', target: 'markdown' | 'pdf', webviewId, uri }).
+function registerHostVoiceRecordCommand(): vscode.Disposable {
+  const pushVoiceEvent = async (
+    target: 'markdown' | 'pdf' | undefined,
+    webviewId: string | undefined,
+    uri: string | undefined,
+    hostVoiceEvent: {
+      status: 'recording' | 'stopped' | 'error';
+      via?: 'os' | 'browser';
+      clip?: import('./core/types').VoiceClip;
+      error?: string;
+    }
+  ) => {
+    const payload = { webviewId, uri, hostVoiceEvent };
+    if (target === 'pdf') {
+      await emitHostVoiceEventToPdf(payload);
+    } else {
+      await vscode.commands
+        .executeCommand('office.markdown.setOmniComments', payload)
+        .then(undefined, () => undefined);
+    }
+  };
+
+  return vscode.commands.registerCommand(
+    'omnicomment.hostVoiceRecord',
+    async (payload?: {
+      action?: 'start' | 'stop';
+      target?: 'markdown' | 'pdf';
+      webviewId?: string;
+      uri?: string;
+    }) => {
+      const action = payload?.action || 'start';
+      const target = payload?.target;
+      const webviewId = payload?.webviewId;
+      const uri = payload?.uri;
+
+      if (action === 'stop') {
+        try {
+          const clip = await hostVoiceRecorder.stopOsRecording();
+          await pushVoiceEvent(target, webviewId, uri, { status: 'stopped', clip });
+        } catch (err) {
+          await pushVoiceEvent(target, webviewId, uri, { status: 'error', error: String(err) });
+        }
+        return;
+      }
+
+      const osRes = await hostVoiceRecorder.startOsRecording();
+      if (osRes.ok) {
+        await pushVoiceEvent(target, webviewId, uri, { status: 'recording', via: 'os' });
+        return;
+      }
+
+      // Remote/headless fallback: open a localhost secure-context recorder in the user's browser.
+      const bridge = hostVoiceRecorder.startBrowserBridge();
+      try {
+        const localUrl = await bridge.externalUrlPromise;
+        const externalUri = await vscode.env.asExternalUri(vscode.Uri.parse(localUrl));
+        await vscode.env.openExternal(externalUri);
+        await pushVoiceEvent(target, webviewId, uri, { status: 'recording', via: 'browser' });
+        const clip = await bridge.clipPromise;
+        await pushVoiceEvent(target, webviewId, uri, { status: 'stopped', clip });
+      } catch (err) {
+        bridge.close();
+        await pushVoiceEvent(target, webviewId, uri, { status: 'error', error: String(err) });
+      }
+    }
   );
 }
 

@@ -522,3 +522,29 @@ test('VoiceStorage: persists and hydrates across filesystem, database BLOB, and 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('HostVoiceRecorder: browser bridge receives posted audio clip', async () => {
+  const { HostVoiceRecorder } = require(path.join(REPO, 'out', 'audio', 'HostVoiceRecorder.js'));
+  const recorder = new HostVoiceRecorder();
+  const bridge = recorder.startBrowserBridge();
+  try {
+    const url = await bridge.externalUrlPromise;
+    const htmlRes = await fetch(url);
+    assert.equal(htmlRes.status, 200);
+    const submitRes = await fetch(`${url}submit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        audioUrl: 'data:audio/webm;base64,AAAA',
+        mimeType: 'audio/webm',
+        durationSec: 2.5
+      })
+    });
+    assert.equal(submitRes.status, 200);
+    const clip = await bridge.clipPromise;
+    assert.equal(clip.audioUrl, 'data:audio/webm;base64,AAAA');
+    assert.equal(clip.durationSec, 2.5);
+  } finally {
+    bridge.close();
+  }
+});

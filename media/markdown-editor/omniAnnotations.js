@@ -1027,6 +1027,10 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
     const isDirectMatch = Boolean(payload.webviewId && payload.webviewId === webviewId);
     const isUriMatch = Boolean(!payload.webviewId && myUri && payload.uri === myUri);
     if (!isDirectMatch && !isUriMatch) return;
+    if (payload.hostVoiceEvent) {
+      handleHostVoiceEvent(payload.hostVoiceEvent);
+      return;
+    }
     hostConnected = true;
     if (helloTimer) {
       clearInterval(helloTimer);
@@ -1048,6 +1052,50 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
       } catch {}
     }
     refreshHighlights();
+  }
+
+  let hostVoiceRecording = false;
+  let hostVoiceTimer = null;
+  let hostVoiceStart = 0;
+
+  function handleHostVoiceEvent(ev) {
+    const voiceRecBtn = zonesLayer.querySelector('[data-action="voice-toggle-rec"]');
+    const voicePreviewBox = zonesLayer.querySelector('#omni-new-voice-preview');
+    const voiceAudioEl = zonesLayer.querySelector('#omni-voice-preview-audio');
+    const voiceTimerEl = zonesLayer.querySelector('#omni-voice-timer');
+    const formatDur = s => `${Math.floor(s / 60)}:${s % 60 < 10 ? '0' : ''}${s % 60}`;
+    if (ev.status === 'recording') {
+      hostVoiceRecording = true;
+      hostVoiceStart = Date.now();
+      if (voiceRecBtn) voiceRecBtn.textContent = '⏹';
+      if (voicePreviewBox) voicePreviewBox.hidden = false;
+      if (voiceTimerEl) voiceTimerEl.textContent = ev.via === 'browser' ? 'Browser Mic...' : '0:00';
+      clearInterval(hostVoiceTimer);
+      if (ev.via !== 'browser') {
+        hostVoiceTimer = setInterval(() => {
+          if (voiceTimerEl) voiceTimerEl.textContent = formatDur(Math.floor((Date.now() - hostVoiceStart) / 1000));
+        }, 250);
+      }
+      syncZonePositions();
+      return;
+    }
+    hostVoiceRecording = false;
+    clearInterval(hostVoiceTimer);
+    if (voiceRecBtn) voiceRecBtn.textContent = '🎙';
+    if (ev.status === 'stopped' && ev.clip) {
+      if (newCommentDraft) {
+        newCommentDraft.voice = ev.clip;
+      }
+      if (voicePreviewBox) voicePreviewBox.hidden = false;
+      if (voiceAudioEl) voiceAudioEl.src = ev.clip.audioUrl;
+      if (voiceTimerEl) voiceTimerEl.textContent = formatDur(Math.round(ev.clip.durationSec || 0));
+      syncZonePositions();
+      return;
+    }
+    if (ev.status === 'error') {
+      if (voicePreviewBox) voicePreviewBox.hidden = false;
+      if (voiceTimerEl) voiceTimerEl.textContent = 'Mic unavailable';
+    }
   }
 
   // Invariant: Retries webviewHello until OmniComment responds with setExternalComments.
@@ -3115,13 +3163,23 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
         let recTimer = null;
         const formatDur = s => `${Math.floor(s / 60)}:${s % 60 < 10 ? '0' : ''}${s % 60}`;
         voiceRecBtn.addEventListener('click', async () => {
+          if (hostVoiceRecording) {
+            window.vscodeEvent?.emit('command', [
+              'omnicomment.hostVoiceRecord',
+              { action: 'stop', target: 'markdown', webviewId, uri: externalStore?.uri || documentUri }
+            ]);
+            return;
+          }
           if (mediaRec && mediaRec.state !== 'inactive') {
             mediaRec.stop();
             return;
           }
           try {
+            if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+              throw new Error('Webview microphone unavailable');
+            }
             recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-            const mimeType = typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported?.('audio/webm') ? 'audio/webm' : 'audio/ogg';
+            const mimeType = MediaRecorder.isTypeSupported?.('audio/webm') ? 'audio/webm' : 'audio/ogg';
             recChunks = [];
             recStart = Date.now();
             mediaRec = new MediaRecorder(recStream, { mimeType });
@@ -3151,8 +3209,17 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
               if (voiceTimerEl) voiceTimerEl.textContent = formatDur(Math.floor((Date.now() - recStart) / 1000));
             }, 250);
           } catch {
-            if (voicePreviewBox) voicePreviewBox.hidden = false;
-            if (voiceTimerEl) voiceTimerEl.textContent = 'Mic unavailable';
+            if (window.vscodeEvent) {
+              if (voicePreviewBox) voicePreviewBox.hidden = false;
+              if (voiceTimerEl) voiceTimerEl.textContent = 'Starting mic...';
+              window.vscodeEvent.emit('command', [
+                'omnicomment.hostVoiceRecord',
+                { action: 'start', target: 'markdown', webviewId, uri: externalStore?.uri || documentUri }
+              ]);
+            } else {
+              if (voicePreviewBox) voicePreviewBox.hidden = false;
+              if (voiceTimerEl) voiceTimerEl.textContent = 'Mic unavailable';
+            }
           }
         });
       }
