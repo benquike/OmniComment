@@ -1837,6 +1837,10 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
           <div class="omni-config-segmented omni-config-segmented--wrap">
             <button type="button" class="omni-config-seg-btn ${uiStyle === 'default' ? 'is-active' : ''}" data-config-set="uiStyle" data-config-val="default">Default</button>
             <button type="button" class="omni-config-seg-btn ${uiStyle === 'google-docs' ? 'is-active' : ''}" data-config-set="uiStyle" data-config-val="google-docs">Docs</button>
+            <button type="button" class="omni-config-seg-btn ${uiStyle === 'notion' ? 'is-active' : ''}" data-config-set="uiStyle" data-config-val="notion">Notion</button>
+            <button type="button" class="omni-config-seg-btn ${uiStyle === 'github' ? 'is-active' : ''}" data-config-set="uiStyle" data-config-val="github">GitHub</button>
+            <button type="button" class="omni-config-seg-btn ${uiStyle === 'sticky-note' ? 'is-active' : ''}" data-config-set="uiStyle" data-config-val="sticky-note">Sticky</button>
+            <button type="button" class="omni-config-seg-btn ${uiStyle === 'glass' ? 'is-active' : ''}" data-config-set="uiStyle" data-config-val="glass">Glass</button>
             <button type="button" class="omni-config-seg-btn ${uiStyle === 'minimal' ? 'is-active' : ''}" data-config-set="uiStyle" data-config-val="minimal">Minimal</button>
             <button type="button" class="omni-config-seg-btn ${uiStyle === 'bordered' ? 'is-active' : ''}" data-config-set="uiStyle" data-config-val="bordered">Bordered</button>
             <button type="button" class="omni-config-seg-btn ${uiStyle === 'high-contrast' ? 'is-active' : ''}" data-config-set="uiStyle" data-config-val="high-contrast">Contrast</button>

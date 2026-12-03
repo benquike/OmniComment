@@ -2069,7 +2069,11 @@ async function configureAuthorSetting(config: vscode.WorkspaceConfiguration, cur
 async function configureUiStyleSetting(config: vscode.WorkspaceConfiguration): Promise<void> {
   const stylePick = await vscode.window.showQuickPick([
     { label: 'Default', description: 'Standard VS Code editor widget card', uiStyle: 'default' },
-    { label: 'Google Docs', description: 'Rounded elevated card with warm accent', uiStyle: 'google-docs' },
+    { label: 'Google Docs', description: 'Rounded elevated card with seamless header and pill buttons', uiStyle: 'google-docs' },
+    { label: 'Notion', description: 'Airy flat card with hairline border and subtle chrome', uiStyle: 'notion' },
+    { label: 'GitHub PR', description: 'Structured review card with tinted header and green CTA', uiStyle: 'github' },
+    { label: 'Sticky Note', description: 'Warm amber post-it note card', uiStyle: 'sticky-note' },
+    { label: 'Glass', description: 'Translucent frosted-glass card with backdrop blur', uiStyle: 'glass' },
     { label: 'Minimal', description: 'Flat, borderless inline card', uiStyle: 'minimal' },
     { label: 'Bordered', description: 'Crisp left accent stripe', uiStyle: 'bordered' },
     { label: 'High Contrast', description: 'Bold borders and high-legibility separation', uiStyle: 'high-contrast' }

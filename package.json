@@ -428,13 +428,21 @@
           "enum": [
             "default",
             "google-docs",
+            "notion",
+            "github",
+            "sticky-note",
+            "glass",
             "minimal",
             "bordered",
             "high-contrast"
           ],
           "enumDescriptions": [
             "VS Code Native: standard editor widget surface and subtle border",
-            "Google Docs: rounded elevated card with warm accent highlight",
+            "Google Docs: rounded elevated card with seamless header, circular avatars, and pill buttons",
+            "Notion: airy flat card with hairline border and understated inline chrome",
+            "GitHub PR: structured review thread with tinted header bar and green primary action",
+            "Sticky Note: warm butter-amber note card with soft drop shadow",
+            "Glass: translucent frosted-glass card with backdrop blur and luminous border",
             "Minimal: flat, borderless inline card with compact chrome",
             "Bordered: crisp left accent stripe and structured framing",
             "High Contrast: bold borders and high-legibility header separation"

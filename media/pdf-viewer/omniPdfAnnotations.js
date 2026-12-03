@@ -90,7 +90,17 @@
       return true;
     }
   })();
-  const PDF_UI_STYLES = ['default', 'google-docs', 'minimal', 'bordered', 'high-contrast'];
+  const PDF_UI_STYLES = [
+    'default',
+    'google-docs',
+    'notion',
+    'github',
+    'sticky-note',
+    'glass',
+    'minimal',
+    'bordered',
+    'high-contrast'
+  ];
   let uiStyle = (() => {
     try {
       const saved = localStorage.getItem('omnicomment.pdf.uiStyle');

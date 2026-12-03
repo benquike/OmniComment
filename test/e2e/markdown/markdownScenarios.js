@@ -270,7 +270,17 @@
       await sleep(100);
       check(state().commentBoxConfig.widthMode === 'compact', 'widthMode did not switch to compact');
 
-      for (const preset of ['google-docs', 'minimal', 'bordered', 'high-contrast', 'default']) {
+      for (const preset of [
+        'google-docs',
+        'notion',
+        'github',
+        'sticky-note',
+        'glass',
+        'minimal',
+        'bordered',
+        'high-contrast',
+        'default'
+      ]) {
         $('[data-config-set="uiStyle"][data-config-val="' + preset + '"]').click();
         await sleep(80);
         check(state().commentBoxConfig.uiStyle === preset, 'uiStyle did not update to ' + preset);

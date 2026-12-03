@@ -2,7 +2,16 @@
  * Configuration options for the OmniComment in-editor and sidebar comment boxes.
  */
 export type CommentBoxWidthMode = 'compact' | 'standard' | 'wide' | 'custom';
-export type CommentBoxStylePreset = 'default' | 'google-docs' | 'minimal' | 'bordered' | 'high-contrast';
+export type CommentBoxStylePreset =
+  | 'default'
+  | 'google-docs'
+  | 'notion'
+  | 'github'
+  | 'sticky-note'
+  | 'glass'
+  | 'minimal'
+  | 'bordered'
+  | 'high-contrast';
 
 export interface CommentBoxConfig {
   widthMode: CommentBoxWidthMode;

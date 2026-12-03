@@ -596,15 +596,19 @@
     });
 
     await scenario('◐ button in PDF header cycles UI style presets', async () => {
-      const initial = state().uiStyle;
-      $('[data-action="cycle-style"]').click();
-      await sleep(100);
-      const next = state().uiStyle;
-      check(next !== initial && $('#omni-pdf-panel').getAttribute('data-omni-style') === next, 'uiStyle did not cycle');
-      if (next === 'google-docs') {
-        const cardEl = $('.omni-pdf-card');
-        check(getComputedStyle(cardEl).borderRadius === '12px', 'google-docs PDF card borderRadius not 12px');
+      const seen = new Set();
+      for (let i = 0; i < 9; i++) {
+        $('[data-action="cycle-style"]').click();
+        await sleep(60);
+        const cur = state().uiStyle;
+        check($('#omni-pdf-panel').getAttribute('data-omni-style') === cur, 'data-omni-style mismatch for ' + cur);
+        seen.add(cur);
+        if (cur === 'google-docs') {
+          const cardEl = $('.omni-pdf-card');
+          check(getComputedStyle(cardEl).borderRadius === '12px', 'google-docs PDF card borderRadius not 12px');
+        }
       }
+      check(seen.size === 9, 'expected 9 unique PDF UI style presets, got ' + seen.size);
     });
   }
 
