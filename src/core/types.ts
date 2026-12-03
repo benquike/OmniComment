@@ -126,8 +126,17 @@ export interface Reply {
   inReplyTo?: string;
 }
 
-export type AnnotationKind = 'comment' | 'highlight' | 'note' | 'bookmark' | 'ink';
+export type AnnotationKind = 'comment' | 'highlight' | 'note' | 'bookmark' | 'ink' | 'voice';
 export type HighlightColor = 'yellow' | 'green' | 'blue' | 'pink' | 'purple';
+
+export interface VoiceClip {
+  /** Base64 data URL (e.g. 'data:audio/webm;base64,...') or safe relative/https audio path */
+  audioUrl: string;
+  mimeType: string;
+  durationSec: number;
+  /** Optional speech-to-text transcript */
+  transcript?: string;
+}
 
 export interface Comment {
   id: string;
@@ -144,6 +153,8 @@ export interface Comment {
   highlightColor?: HighlightColor;
   /** Optional user-defined tags for filtering and export across tools. */
   tags?: string[];
+  /** Optional recorded voice clip attached to a comment or voice note. */
+  voice?: VoiceClip;
   thumbsUp?: string[];
   replies?: Reply[];
   selector?: W3CTextQuoteSelector | W3CTextPositionSelector;

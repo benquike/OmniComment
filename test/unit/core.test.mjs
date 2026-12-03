@@ -369,6 +369,62 @@ test('SDK handwritingMath: recognizes pi, sum, integral, c, and fraction with su
   assert.equal(sdk.recognizeMathStrokesToLatex([leftOne, topOne, bar, botOne]), '1 \\frac{1}{1}');
 });
 
+test('SDK voice: duration formatting, URL validation, MediaRecorder wrapper, and CommentStore persistence', async () => {
+  const fs = require('fs');
+  const os = require('os');
+  const sdk = require(path.join(REPO, 'out', 'sdk', 'index.js'));
+
+  assert.equal(sdk.formatAudioDuration(0), '0:00');
+  assert.equal(sdk.formatAudioDuration(65), '1:05');
+  assert.equal(sdk.formatAudioDuration(-5), '0:00');
+
+  assert.equal(sdk.isValidVoiceClip({ audioUrl: 'data:audio/webm;base64,AAAA', mimeType: 'audio/webm', durationSec: 2.5 }), true);
+  assert.equal(sdk.isValidVoiceClip({ audioUrl: 'javascript:alert(1)', mimeType: 'audio/webm', durationSec: 2 }), false);
+  assert.equal(sdk.isValidVoiceClip({ audioUrl: 'data:text/html;base64,AAAA', mimeType: 'text/html', durationSec: 2 }), false);
+
+  let stoppedClip = null;
+  let trackStopped = false;
+  class MockMediaRecorder {
+    constructor() { this.state = 'inactive'; }
+    start() { this.state = 'recording'; }
+    stop() {
+      this.state = 'inactive';
+      this.ondataavailable?.({ data: { size: 4 } });
+      this.onstop?.();
+    }
+  }
+  const rec = sdk.createVoiceRecorder({
+    getStream: async () => ({ getTracks: () => [{ stop: () => { trackStopped = true; } }] }),
+    MediaRecorderCtor: MockMediaRecorder,
+    onStop: clip => { stoppedClip = clip; }
+  });
+  await rec.start();
+  rec.stop();
+  await new Promise(r => setTimeout(r, 10));
+  assert.ok(stoppedClip && stoppedClip.mimeType === 'audio/webm' && trackStopped);
+  rec.dispose();
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-voice-store-'));
+  try {
+    const store = sdk.openCommentStore(dir);
+    store.save('file:///v.md', [{
+      id: 'v1',
+      kind: 'voice',
+      anchor: { text: 'intro', startLine: 0, startChar: 0, endLine: 0, endChar: 5 },
+      content: '',
+      voice: { audioUrl: 'data:audio/webm;base64,AAAA', mimeType: 'audio/webm', durationSec: 4, transcript: 'Check edge case' },
+      author: 'alice',
+      createdAt: '2026-12-03T00:00:00Z'
+    }]);
+    const loaded = store.load('file:///v.md');
+    assert.equal(loaded[0].kind, 'voice');
+    assert.equal(loaded[0].voice.transcript, 'Check edge case');
+    store.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('Presets: lookup falls back to default and every preset is listed', () => {
   assert.equal(getPresetConfig('nope'), OMNI_COMMENT_PRESETS.default);
   assert.equal(getPresetConfig(undefined), OMNI_COMMENT_PRESETS.default);

@@ -34,7 +34,8 @@ export {
   PdfCommentAnchor,
   PdfRect,
   Reply,
-  StoredFileComments
+  StoredFileComments,
+  VoiceClip
 } from '../core/types';
 export {
   computeInkBoundingRect,
@@ -57,6 +58,12 @@ export {
   StrokeBox,
   StrokeGroup
 } from './handwritingMath';
+export {
+  createVoiceRecorder,
+  formatAudioDuration,
+  isValidVoiceClip,
+  VoiceRecorderOptions
+} from './voice';
 export { ICommentStore, openCommentStore } from '../storage/CommentStore';
 
 /**

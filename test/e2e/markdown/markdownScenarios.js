@@ -448,6 +448,34 @@
       check($('#omni-inline-new-comment-input'), 'quick note did not open composer');
       $('[data-action="cancel-new-comment"]').click();
     });
+
+    await scenario('voice comment & voice note render player and recorder panel opens', async () => {
+      const selOk = selectTextInDom('Architecture Overview');
+      check(selOk, 'failed to select text for voice');
+      document.dispatchEvent(new Event('mouseup'));
+      await sleep(80);
+      const voiceChip = $('[data-omni-quick-voice="1"]');
+      check(voiceChip, 'voice quick button missing in selection bar');
+      voiceChip.click();
+      await sleep(80);
+      check($('#omni-new-voice-panel') && !$('#omni-new-voice-panel').hidden, 'voice recorder panel did not open');
+      $('[data-action="cancel-new-comment"]').click();
+
+      const cur = lastSavedComments().slice();
+      cur.push({
+        id: 'voice-md-1',
+        kind: 'voice',
+        anchor: cur[0].anchor,
+        content: 'Voice note',
+        voice: { audioUrl: 'data:audio/webm;base64,AAAA', mimeType: 'audio/webm', durationSec: 5, transcript: 'Spoken note' },
+        author: 'alice',
+        createdAt: new Date().toISOString()
+      });
+      await hostLoad(cur);
+      await sleep(100);
+      check($('.omni-inline-status-badge.is-voice'), 'voice badge not rendered in Markdown');
+      check($('.omni-voice-player') && $('.omni-voice-transcript')?.textContent.includes('Spoken note'), 'voice player or transcript missing in Markdown');
+    });
   }
 
   window.addEventListener('load', () =>

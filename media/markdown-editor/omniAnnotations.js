@@ -830,6 +830,17 @@ function renderLatexTokens(tex) {
   return out;
 }
 
+function renderVoicePlayerHtml(voice) {
+  if (!voice || typeof voice !== 'object' || typeof voice.audioUrl !== 'string') return '';
+  const url = voice.audioUrl.trim();
+  const safe = /^data:audio\/[a-zA-Z0-9.+-]+;base64,/i.test(url) || /^https:\/\//i.test(url) || /^(?:\.?\/|assets\/)/.test(url);
+  if (!safe) return '';
+  const sec = Math.max(0, Math.round(Number(voice.durationSec) || 0));
+  const dur = `${Math.floor(sec / 60)}:${sec % 60 < 10 ? '0' : ''}${sec % 60}`;
+  const tr = voice.transcript ? `<div class="omni-voice-transcript">${escapeHtml(voice.transcript)}</div>` : '';
+  return `<div class="omni-voice-card"><span class="omni-voice-dur">🎙 ${dur}</span><audio controls preload="metadata" class="omni-voice-player" src="${escapeHtml(url)}"></audio>${tr}</div>`;
+}
+
 function renderLatexMath(tex, displayMode) {
   const clean = String(tex || '').trim();
   if (!clean) return '';
@@ -1207,7 +1218,8 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
       case 'addComment': {
         const kind = actionPayload.kind || 'comment';
         const content = (actionPayload.content || '').trim();
-        if (!content && kind !== 'highlight' && kind !== 'bookmark') return;
+        const hasVoice = Boolean(actionPayload.voice && actionPayload.voice.audioUrl);
+        if (!content && kind !== 'highlight' && kind !== 'bookmark' && !hasVoice) return;
         const anchor = findAnchorInMarkdown(
           currentMd,
           actionPayload.anchorText || '',
@@ -1225,6 +1237,9 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
         }
         if (actionPayload.highlightColor) {
           newComment.highlightColor = actionPayload.highlightColor;
+        }
+        if (hasVoice) {
+          newComment.voice = actionPayload.voice;
         }
         comments.push(newComment);
         focusedCommentId = newComment.id;
@@ -1489,6 +1504,30 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
     }
   });
   selectionChipBar.appendChild(quickMarkBtn);
+
+  const quickVoiceBtn = document.createElement('button');
+  quickVoiceBtn.type = 'button';
+  quickVoiceBtn.className = 'omni-selection-action';
+  quickVoiceBtn.textContent = '🎙 Voice';
+  quickVoiceBtn.setAttribute('data-omni-quick-voice', '1');
+  quickVoiceBtn.addEventListener('mousedown', e => {
+    e.preventDefault();
+    e.stopPropagation();
+  });
+  quickVoiceBtn.addEventListener('click', e => {
+    e.preventDefault();
+    e.stopPropagation();
+    const info = getEditorSelectionInfo();
+    selectionChipBar.hidden = true;
+    openAddCommentComposer(info.text, info.blockEl);
+    if (newCommentDraft) newCommentDraft.kind = 'voice';
+    const vPanel = zonesLayer.querySelector('#omni-new-voice-panel');
+    if (vPanel) {
+      vPanel.hidden = false;
+      syncZonePositions();
+    }
+  });
+  selectionChipBar.appendChild(quickVoiceBtn);
 
   document.body.appendChild(selectionChipBar);
 
@@ -2312,7 +2351,9 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
                   ? '<span class="omni-inline-status-badge is-note">📝 Note</span>'
                   : comment.kind === 'bookmark'
                     ? '<span class="omni-inline-status-badge is-bookmark">🔖 Mark</span>'
-                    : ''
+                    : comment.kind === 'voice' || comment.voice
+                      ? '<span class="omni-inline-status-badge is-voice">🎙 Voice</span>'
+                      : ''
             }
             ${
               comment.resolved
@@ -2391,7 +2432,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
                       commentBoxConfig.enableMarkdown
                         ? renderCommentMarkdown(comment.content)
                         : escapeHtml(comment.content).replace(/\n/g, '<br>')
-                    }</div>`
+                    }</div>${renderVoicePlayerHtml(comment.voice)}`
               }
             </div>
 
@@ -2569,8 +2610,20 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
             </div>
             <div class="omni-math-preview" id="omni-hw-preview" hidden></div>
           </div>
+          <div class="omni-handwrite-panel" id="omni-new-voice-panel" hidden>
+            <div class="omni-handwrite-head">
+              <span>🎙 Voice Comment / Note</span>
+              <span id="omni-voice-timer">0:00</span>
+            </div>
+            <div class="omni-handwrite-result">
+              <button type="button" class="omni-inline-btn is-primary" data-action="voice-toggle-rec">● Record</button>
+              <button type="button" class="omni-inline-btn" data-action="voice-clear">Clear</button>
+            </div>
+            <audio id="omni-voice-preview-audio" class="omni-voice-player" controls hidden></audio>
+          </div>
           <div class="omni-inline-form-actions">
             <button type="button" class="omni-inline-btn is-secondary" data-action="toggle-handwrite-math" title="Handwrite math equation with stylus">✒ Math</button>
+            <button type="button" class="omni-inline-btn is-secondary" data-action="toggle-voice-recorder" title="Record a voice comment or note">🎙 Voice</button>
             <button type="button" class="omni-inline-btn is-secondary" data-action="cancel-new-comment">Cancel</button>
             <button type="button" class="omni-inline-btn is-primary" data-action="submit-new-comment">Comment</button>
           </div>
@@ -2808,6 +2861,14 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
             }
             break;
           }
+          case 'toggle-voice-recorder': {
+            const vPanel = zonesLayer.querySelector('#omni-new-voice-panel');
+            if (vPanel) {
+              vPanel.hidden = !vPanel.hidden;
+              syncZonePositions();
+            }
+            break;
+          }
           case 'submit-new-comment': {
             const anchorEl = zonesLayer.querySelector('#omni-inline-new-comment-anchor');
             const contentEl = zonesLayer.querySelector('#omni-inline-new-comment-input');
@@ -2815,12 +2876,16 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
               ? anchorEl.value.trim()
               : newCommentDraft?.anchorText || '';
             const content = contentEl ? contentEl.value.trim() : '';
-            if (content) {
+            const voiceClip = newCommentDraft?.voice;
+            if (content || voiceClip) {
               const occurrenceIndex = newCommentDraft?.occurrenceIndex || 0;
+              const kind = voiceClip ? (newCommentDraft?.kind || 'voice') : newCommentDraft?.kind;
               newCommentDraft = null;
               lastKnownSelection = { text: '', blockEl: null, occurrenceIndex: 0 };
               applyLocalCommentAction({
                 type: 'addComment',
+                kind,
+                voice: voiceClip,
                 anchorText,
                 content,
                 occurrenceIndex
@@ -3065,6 +3130,71 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
           updateMathPreview();
           const hwPanel = zonesLayer.querySelector('#omni-new-handwrite-panel');
           if (hwPanel) hwPanel.hidden = true;
+          syncZonePositions();
+        });
+      }
+
+      // Voice recorder wiring inside new-comment composer
+      const voiceRecBtn = zonesLayer.querySelector('[data-action="voice-toggle-rec"]');
+      const voiceClearBtn = zonesLayer.querySelector('[data-action="voice-clear"]');
+      const voiceAudioEl = zonesLayer.querySelector('#omni-voice-preview-audio');
+      const voiceTimerEl = zonesLayer.querySelector('#omni-voice-timer');
+      if (voiceRecBtn) {
+        let mediaRec = null;
+        let recStream = null;
+        let recChunks = [];
+        let recStart = 0;
+        let recTimer = null;
+        const formatDur = s => `${Math.floor(s / 60)}:${s % 60 < 10 ? '0' : ''}${s % 60}`;
+        if (newCommentDraft?.voice && voiceAudioEl) {
+          voiceAudioEl.src = newCommentDraft.voice.audioUrl;
+          voiceAudioEl.hidden = false;
+        }
+        voiceRecBtn.addEventListener('click', async () => {
+          if (mediaRec && mediaRec.state !== 'inactive') {
+            mediaRec.stop();
+            return;
+          }
+          try {
+            recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            const mimeType = typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported?.('audio/webm') ? 'audio/webm' : 'audio/ogg';
+            recChunks = [];
+            recStart = Date.now();
+            mediaRec = new MediaRecorder(recStream, { mimeType });
+            mediaRec.ondataavailable = ev => { if (ev.data && ev.data.size > 0) recChunks.push(ev.data); };
+            mediaRec.onstop = async () => {
+              clearInterval(recTimer);
+              if (recStream) recStream.getTracks().forEach(t => t.stop());
+              const durationSec = Math.max(0.1, Number(((Date.now() - recStart) / 1000).toFixed(1)));
+              const blob = new Blob(recChunks, { type: mimeType });
+              const audioUrl = await new Promise(res => {
+                const fr = new FileReader();
+                fr.onloadend = () => res(String(fr.result || ''));
+                fr.readAsDataURL(blob);
+              });
+              if (newCommentDraft) {
+                newCommentDraft.voice = { audioUrl, mimeType, durationSec };
+              }
+              if (voiceAudioEl) {
+                voiceAudioEl.src = audioUrl;
+                voiceAudioEl.hidden = false;
+              }
+              voiceRecBtn.textContent = '● Record';
+              syncZonePositions();
+            };
+            mediaRec.start();
+            voiceRecBtn.textContent = '⏹ Stop';
+            recTimer = setInterval(() => {
+              if (voiceTimerEl) voiceTimerEl.textContent = formatDur(Math.floor((Date.now() - recStart) / 1000));
+            }, 250);
+          } catch {
+            if (voiceTimerEl) voiceTimerEl.textContent = 'Mic unavailable';
+          }
+        });
+        voiceClearBtn?.addEventListener('click', () => {
+          if (newCommentDraft) delete newCommentDraft.voice;
+          if (voiceAudioEl) { voiceAudioEl.removeAttribute('src'); voiceAudioEl.hidden = true; }
+          if (voiceTimerEl) voiceTimerEl.textContent = '0:00';
           syncZonePositions();
         });
       }

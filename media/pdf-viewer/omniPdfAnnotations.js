@@ -270,6 +270,22 @@
     html = html.replace(/%%PDFMATH_(\d+)%%/g, (_m, i) => mathSpans[Number(i)] || '');
     return html;
   }
+  function renderPdfVoiceHtml(voice) {
+    if (!voice || typeof voice !== 'object' || typeof voice.audioUrl !== 'string') return '';
+    const url = voice.audioUrl.trim();
+    const safe = /^data:audio\/[a-zA-Z0-9.+-]+;base64,/i.test(url) || /^https:\/\//i.test(url) || /^(?:\.?\/|assets\/)/.test(url);
+    if (!safe) return '';
+    const sec = Math.max(0, Math.round(Number(voice.durationSec) || 0));
+    const dur = Math.floor(sec / 60) + ':' + (sec % 60 < 10 ? '0' : '') + (sec % 60);
+    return (
+      '<div class="omni-pdf-voice-card">' +
+      '<span class="omni-pdf-voice-dur">🎙 ' + dur + '</span>' +
+      '<audio controls preload="metadata" class="omni-pdf-voice-player" src="' + escapeHtml(url) + '"></audio>' +
+      (voice.transcript ? '<div class="omni-pdf-voice-tr">' + escapeHtml(voice.transcript) + '</div>' : '') +
+      '</div>'
+    );
+  }
+
   function snippet(s, max) {
     const flat = String(s || '').replace(/\s+/g, ' ').trim();
     const limit = max || 60;
@@ -506,6 +522,20 @@
     if (anchor) createInstantAnnotation(anchor, 'bookmark', 'purple', '');
   });
   chipBar.appendChild(markBtn);
+
+  const voiceChipBtn = document.createElement('button');
+  voiceChipBtn.type = 'button';
+  voiceChipBtn.className = 'omni-pdf-chip-action';
+  voiceChipBtn.textContent = '🎙 Voice';
+  voiceChipBtn.title = 'Add voice comment or note';
+  voiceChipBtn.addEventListener('mousedown', e => {
+    e.preventDefault();
+    e.stopPropagation();
+    const anchor = selectionToAnchor();
+    chipBar.hidden = true;
+    if (anchor) startDraft(anchor, 'voice');
+  });
+  chipBar.appendChild(voiceChipBtn);
 
   document.body.appendChild(chipBar);
 
@@ -903,7 +933,9 @@
             ? '<span class="omni-pdf-kind-badge is-bookmark">🔖 Mark</span>'
             : kind === 'ink'
               ? '<span class="omni-pdf-kind-badge is-ink">✒ Ink</span>'
-              : '';
+              : kind === 'voice' || c.voice
+                ? '<span class="omni-pdf-kind-badge is-voice">🎙 Voice</span>'
+                : '';
     return (
       '<div class="omni-pdf-card' + (c.id === focusedId ? ' is-focused' : '') + (c.resolved ? ' is-resolved' : '') +
       (isCollapsed ? ' is-collapsed' : '') + '" data-kind="' + escapeHtml(kind) + '" data-hl-color="' + escapeHtml(hlColor) + '" data-comment-id="' + escapeHtml(c.id) + '"' + styleAttr + '>' +
@@ -924,6 +956,7 @@
         ? ''
         : '<div class="omni-pdf-quote">' + quote + '</div>' +
           (c.content || isEditingItem(c.id, null) ? bodyOrEditorHtml(c.id, null, c.content) : '') +
+          renderPdfVoiceHtml(c.voice) +
           (kind === 'highlight' || kind === 'note'
             ? '<div class="omni-pdf-color-row">' +
               ['yellow', 'green', 'blue', 'pink', 'purple']
@@ -977,7 +1010,10 @@
       '<div class="omni-pdf-card is-focused is-draft" data-comment-id="__draft"' + styleAttr + '>' +
       '<div class="omni-pdf-quote">' + quote + '</div>' +
       '<textarea id="omni-pdf-draft-input" rows="3" placeholder="Add a comment… (Ctrl+Enter to save, Esc to cancel)"></textarea>' +
-      '<div class="omni-pdf-composer__actions"><button class="omni-pdf-btn" data-action="cancel-draft">Cancel</button>' +
+      (draft.voice ? renderPdfVoiceHtml(draft.voice) : '') +
+      '<div class="omni-pdf-composer__actions">' +
+      '<button type="button" class="omni-pdf-btn" data-action="pdf-voice-rec">' + (pdfMediaRec ? '⏹ Stop' : '🎙 Record') + '</button>' +
+      '<button class="omni-pdf-btn" data-action="cancel-draft">Cancel</button>' +
       '<button class="omni-pdf-btn is-primary" data-action="submit-draft">Comment</button></div></div>'
     );
   }
@@ -1281,15 +1317,21 @@
     send('omnicomment.pdfSaveComments', { uri: documentUri, comments });
   }
 
+  let pdfMediaRec = null;
+  let pdfRecStream = null;
+  let pdfRecChunks = [];
+  let pdfRecStart = 0;
+
   function submitDraft() {
     const input = panel.querySelector('#omni-pdf-draft-input');
     const content = input ? input.value.trim() : '';
-    if (!content || !draft) return;
+    if ((!content && !draft?.voice) || !draft) return;
     const pageIndex = draft.page - 1;
     const c = {
       id: generateId(),
-      kind: draft.annotationKind || 'comment',
+      kind: draft.voice ? (draft.annotationKind || 'voice') : (draft.annotationKind || 'comment'),
       highlightColor: draft.annotationKind === 'note' ? 'green' : 'yellow',
+      ...(draft.voice ? { voice: draft.voice } : {}),
       anchor: {
         text: draft.kind === 'region' ? '[Region on page ' + draft.page + ']' : draft.text,
         startLine: pageIndex,
@@ -1418,14 +1460,45 @@
         return;
       }
       case 'cycle-kind-filter': {
-        const order = ['all', 'comment', 'highlight', 'note', 'bookmark', 'ink'];
+        const order = ['all', 'comment', 'highlight', 'note', 'bookmark', 'ink', 'voice'];
         kindFilter = order[(order.indexOf(kindFilter) + 1) % order.length];
         const filterBtn = panel.querySelector('[data-action="cycle-kind-filter"]');
         if (filterBtn) {
-          const labels = { all: 'All', comment: '💬', highlight: '🖍', note: '📝', bookmark: '🔖', ink: '✒' };
+          const labels = { all: 'All', comment: '💬', highlight: '🖍', note: '📝', bookmark: '🔖', ink: '✒', voice: '🎙' };
           filterBtn.textContent = labels[kindFilter] || 'All';
         }
         render();
+        return;
+      }
+      case 'pdf-voice-rec': {
+        if (pdfMediaRec && pdfMediaRec.state !== 'inactive') {
+          pdfMediaRec.stop();
+          return;
+        }
+        navigator.mediaDevices?.getUserMedia?.({ audio: true }).then(stream => {
+          pdfRecStream = stream;
+          const mimeType = typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported?.('audio/webm') ? 'audio/webm' : 'audio/ogg';
+          pdfRecChunks = [];
+          pdfRecStart = Date.now();
+          pdfMediaRec = new MediaRecorder(stream, { mimeType });
+          pdfMediaRec.ondataavailable = ev => { if (ev.data && ev.data.size > 0) pdfRecChunks.push(ev.data); };
+          pdfMediaRec.onstop = () => {
+            if (pdfRecStream) pdfRecStream.getTracks().forEach(t => t.stop());
+            const durationSec = Math.max(0.1, Number(((Date.now() - pdfRecStart) / 1000).toFixed(1)));
+            const blob = new Blob(pdfRecChunks, { type: mimeType });
+            pdfMediaRec = null;
+            const fr = new FileReader();
+            fr.onloadend = () => {
+              if (draft) {
+                draft.voice = { audioUrl: String(fr.result || ''), mimeType, durationSec };
+                render();
+              }
+            };
+            fr.readAsDataURL(blob);
+          };
+          pdfMediaRec.start();
+          render();
+        }).catch(() => {});
         return;
       }
       case 'toggle-pen':
