@@ -121,6 +121,13 @@ function buildScenarioScript() {
       $('#btn-reset-custom').click();
       check(!zone.hasAttribute('data-custom-radius') && !zone.hasAttribute('data-custom-shadow'), 'reset did not clear custom attrs');
       check($('#val-radius').textContent === 'Preset', 'reset did not restore Preset label');
+
+      const placeSel = $('#inp-placement');
+      for (const pl of ['margin-right', 'margin-left', 'sidebar', 'floating', 'inline']) {
+        placeSel.value = pl;
+        placeSel.dispatchEvent(new Event('change', { bubbles: true }));
+        check(zone.getAttribute('data-omni-placement') === pl, 'placement did not update to ' + pl);
+      }
     });
 
     const pre = document.createElement('pre');

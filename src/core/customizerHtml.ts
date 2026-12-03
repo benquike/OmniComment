@@ -383,7 +383,17 @@ export function buildCustomizerHtml(config: CommentBoxConfig, markdownCssHref: s
       </div>
 
       <div class="omni-cust-group">
-        <div class="omni-cust-group__title">Size &amp; Typography</div>
+        <div class="omni-cust-group__title">Placement &amp; Size</div>
+        <div class="omni-cust-row">
+          <label for="inp-placement">Box Placement</label>
+          <select id="inp-placement">
+            <option value="inline" ${config.placement === 'inline' ? 'selected' : ''}>Inline (Below Block)</option>
+            <option value="margin-right" ${config.placement === 'margin-right' ? 'selected' : ''}>Right Margin</option>
+            <option value="margin-left" ${config.placement === 'margin-left' ? 'selected' : ''}>Left Margin</option>
+            <option value="sidebar" ${config.placement === 'sidebar' ? 'selected' : ''}>Sidebar Panel</option>
+            <option value="floating" ${config.placement === 'floating' ? 'selected' : ''}>Floating Card</option>
+          </select>
+        </div>
         <div class="omni-cust-row">
           <label for="inp-width-mode">Width Preset</label>
           <select id="inp-width-mode">
@@ -438,6 +448,7 @@ export function buildCustomizerHtml(config: CommentBoxConfig, markdownCssHref: s
         <div id="preview-zone"
              class="omni-inline-zone omni-cust-preview-zone ${config.showAvatars ? '' : 'no-avatars'} ${config.showThreadGuide ? '' : 'no-thread-guide'}"
              data-omni-style="${escapeHtml(config.uiStyle)}"
+             data-omni-placement="${escapeHtml(config.placement || 'inline')}"
              style="--omni-comment-min-width:${dims.minWidth}px;--omni-comment-max-width:${dims.maxWidth}px;--omni-comment-font-size:${dims.fontSize}px;${escapeHtml(inlineStyleVars)}">
           <div class="omni-inline-zone__arrow"></div>
           <div class="omni-inline-zone__stack">
@@ -520,6 +531,7 @@ export function buildCustomizerHtml(config: CommentBoxConfig, markdownCssHref: s
       function renderPreview() {
         const dims = computeDims();
         zone.setAttribute('data-omni-style', state.uiStyle || 'default');
+        zone.setAttribute('data-omni-placement', state.placement || 'inline');
         zone.classList.toggle('no-avatars', !state.showAvatars);
         zone.classList.toggle('no-thread-guide', !state.showThreadGuide);
         zone.style.setProperty('--omni-comment-min-width', dims.min + 'px');
@@ -596,6 +608,10 @@ export function buildCustomizerHtml(config: CommentBoxConfig, markdownCssHref: s
       document.getElementById('inp-padding').addEventListener('change', e => {
         if (e.target.value === 'preset') delete state.customStyle.padding;
         else state.customStyle.padding = e.target.value;
+        renderPreview();
+      });
+      document.getElementById('inp-placement').addEventListener('change', e => {
+        state.placement = e.target.value;
         renderPreview();
       });
       document.getElementById('inp-width-mode').addEventListener('change', e => {

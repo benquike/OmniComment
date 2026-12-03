@@ -2,6 +2,7 @@
  * Configuration options for the OmniComment in-editor and sidebar comment boxes.
  */
 export type CommentBoxWidthMode = 'compact' | 'standard' | 'wide' | 'custom';
+export type CommentBoxPlacement = 'inline' | 'margin-right' | 'margin-left' | 'sidebar' | 'floating';
 export type CommentBoxStylePreset =
   | 'default'
   | 'google-docs'
@@ -29,6 +30,7 @@ export interface CustomCommentBoxStyle {
 
 export interface CommentBoxConfig {
   widthMode: CommentBoxWidthMode;
+  placement: CommentBoxPlacement;
   uiStyle: CommentBoxStylePreset;
   minWidth: number;
   maxWidth: number;
@@ -43,6 +45,7 @@ export interface CommentBoxConfig {
 
 export const DEFAULT_COMMENT_BOX_CONFIG: CommentBoxConfig = {
   widthMode: 'standard',
+  placement: 'inline',
   uiStyle: 'default',
   minWidth: 320,
   maxWidth: 460,

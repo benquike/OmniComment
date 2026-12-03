@@ -1067,6 +1067,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
   // Configurable comment box state
   let commentBoxConfig = {
     widthMode: 'standard',
+    placement: 'inline',
     uiStyle: 'default',
     minWidth: 320,
     maxWidth: 460,
@@ -2004,10 +2005,20 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
     const clipBottom = Math.max(0, window.innerHeight - viewportRect.bottom);
     const clipLeft = Math.max(0, viewportRect.left);
     const clipRight = Math.max(0, window.innerWidth - viewportRect.right);
-    zonesLayer.style.clipPath = `inset(${clipTop}px ${clipRight}px ${clipBottom}px ${clipLeft}px)`;
+    const placement = commentBoxConfig.placement || 'inline';
+    if (zonesLayer) {
+      zonesLayer.setAttribute('data-omni-placement', placement);
+    }
+    zonesLayer.style.clipPath =
+      placement === 'sidebar'
+        ? 'none'
+        : `inset(${clipTop}px ${clipRight}px ${clipBottom}px ${clipLeft}px)`;
 
     const cssRules = [];
     for (const zone of activeZones) {
+      if (placement !== 'inline') {
+        continue;
+      }
       const { zoneId, blockEl, zoneEl } = zone;
       if (!blockEl || !blockEl.isConnected || !zoneEl || !zoneEl.isConnected) {
         continue;
@@ -2039,15 +2050,31 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
         continue;
       }
       const blockRect = blockEl.getBoundingClientRect();
-      const top = Math.round(blockRect.bottom + 2);
-      const left = Math.round(blockRect.left);
+      const dims = resolveEffectiveDimensions();
+
+      zoneEl.setAttribute('data-omni-placement', placement);
+      zoneEl.style.bottom = '';
+      if (placement === 'sidebar') {
+        zoneEl.style.top = '';
+        zoneEl.style.left = '';
+      } else if (placement === 'margin-right') {
+        zoneEl.style.top = `${Math.max(44, Math.round(blockRect.top))}px`;
+        zoneEl.style.left = `${Math.max(Math.round(blockRect.right + 16), window.innerWidth - dims.maxWidth - 20)}px`;
+      } else if (placement === 'margin-left') {
+        zoneEl.style.top = `${Math.max(44, Math.round(blockRect.top))}px`;
+        zoneEl.style.left = '12px';
+      } else if (placement === 'floating') {
+        zoneEl.style.top = 'auto';
+        zoneEl.style.bottom = '18px';
+        zoneEl.style.left = `${Math.max(12, window.innerWidth - dims.maxWidth - 20)}px`;
+      } else {
+        zoneEl.style.top = `${Math.round(blockRect.bottom + 2)}px`;
+        zoneEl.style.left = `${Math.round(blockRect.left)}px`;
+      }
 
       // Invariant: Apply configured width boundaries and typography parameters to the inline comment card.
       // Why: Respects user-configured density (compact, standard, wide, custom) and visual toggles.
       // Example: zoneEl styled with minWidth 280px, maxWidth 360px, fontSize 11px in compact mode.
-      const dims = resolveEffectiveDimensions();
-      zoneEl.style.top = `${top}px`;
-      zoneEl.style.left = `${left}px`;
       zoneEl.style.width = 'fit-content';
       zoneEl.style.maxWidth = `${dims.maxWidth}px`;
       zoneEl.style.minWidth = `${dims.minWidth}px`;
@@ -2142,6 +2169,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
   function renderConfigPopoverHtml(targetId) {
     const dims = resolveEffectiveDimensions();
     const mode = commentBoxConfig.widthMode || 'standard';
+    const placement = commentBoxConfig.placement || 'inline';
     const uiStyle = commentBoxConfig.uiStyle || 'default';
     const fs = dims.fontSize;
 
@@ -2152,6 +2180,16 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
           <button type="button" class="omni-config-popover__close" data-action="close-config-popover" title="Close">
             <i class="codicon codicon-close"></i>
           </button>
+        </div>
+        <div class="omni-config-popover__section">
+          <label class="omni-config-popover__label">Placement</label>
+          <div class="omni-config-segmented omni-config-segmented--wrap">
+            <button type="button" class="omni-config-seg-btn ${placement === 'inline' ? 'is-active' : ''}" data-config-set="placement" data-config-val="inline">Inline</button>
+            <button type="button" class="omni-config-seg-btn ${placement === 'margin-right' ? 'is-active' : ''}" data-config-set="placement" data-config-val="margin-right">Right</button>
+            <button type="button" class="omni-config-seg-btn ${placement === 'margin-left' ? 'is-active' : ''}" data-config-set="placement" data-config-val="margin-left">Left</button>
+            <button type="button" class="omni-config-seg-btn ${placement === 'sidebar' ? 'is-active' : ''}" data-config-set="placement" data-config-val="sidebar">Sidebar</button>
+            <button type="button" class="omni-config-seg-btn ${placement === 'floating' ? 'is-active' : ''}" data-config-set="placement" data-config-val="floating">Float</button>
+          </div>
         </div>
         <div class="omni-config-popover__section">
           <label class="omni-config-popover__label">UI Style</label>

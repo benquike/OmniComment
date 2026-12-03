@@ -113,6 +113,15 @@
   const collapsed = new Set();
   let customStyle = {};
   let kindFilter = 'all'; // 'all' | 'comment' | 'highlight' | 'note' | 'bookmark' | 'ink'
+  const PDF_PLACEMENTS = ['margin-right', 'margin-left', 'floating', 'sidebar'];
+  let placement = (() => {
+    try {
+      const saved = localStorage.getItem('omnicomment.pdf.placement');
+      return PDF_PLACEMENTS.includes(saved) ? saved : 'margin-right';
+    } catch {
+      return 'margin-right';
+    }
+  })();
   let penMode = false;
   const draftReplies = new Map(); // commentId -> { text, targetId }
   const cardHeights = new Map();
@@ -707,6 +716,7 @@
     '<button type="button" class="omni-pdf-btn" data-action="cycle-kind-filter" title="Filter by kind (All / Comments / Highlights / Notes / Marks)">All</button>' +
     '<button type="button" class="omni-pdf-btn" data-action="toggle-resolved" title="Show or hide resolved comments">✓</button>' +
     '<button type="button" class="omni-pdf-btn" data-action="cycle-style" title="Cycle comment box UI style preset">◐</button>' +
+    '<button type="button" class="omni-pdf-btn" data-action="cycle-placement" title="Cycle comment panel placement (Right / Left / Floating / Sidebar)">◫</button>' +
     '<button type="button" class="omni-pdf-btn" data-action="toggle-collapse-all" title="Collapse or expand all comment cards">▾ All</button>' +
     '<button type="button" class="omni-pdf-btn" data-action="toggle-region" title="Comment on a rectangular region (or Alt+drag on a page)">▭ Region</button>' +
     '<button type="button" class="omni-pdf-btn" data-action="toggle-pen" title="Draw with stylus / pen on page">✒ Pen</button>' +
@@ -1199,6 +1209,7 @@
       resolvedBtn.title = showResolved ? 'Hide resolved comments' : 'Show resolved comments';
     }
     panel.setAttribute('data-omni-style', uiStyle);
+    panel.setAttribute('data-omni-placement', placement);
     const shadowMap = {
       none: 'none',
       subtle: '0 1px 4px rgba(0, 0, 0, 0.10)',
@@ -1384,6 +1395,15 @@
         uiStyle = PDF_UI_STYLES[nextIdx];
         try {
           localStorage.setItem('omnicomment.pdf.uiStyle', uiStyle);
+        } catch {}
+        render();
+        return;
+      }
+      case 'cycle-placement': {
+        const nextIdx = (PDF_PLACEMENTS.indexOf(placement) + 1) % PDF_PLACEMENTS.length;
+        placement = PDF_PLACEMENTS[nextIdx];
+        try {
+          localStorage.setItem('omnicomment.pdf.placement', placement);
         } catch {}
         render();
         return;
@@ -1674,6 +1694,9 @@
     if (payload.author) author = payload.author;
     if (payload.commentBoxConfig && PDF_UI_STYLES.includes(payload.commentBoxConfig.uiStyle)) {
       uiStyle = payload.commentBoxConfig.uiStyle;
+    }
+    if (payload.commentBoxConfig && PDF_PLACEMENTS.includes(payload.commentBoxConfig.placement)) {
+      placement = payload.commentBoxConfig.placement;
     }
     if (payload.commentBoxConfig && payload.commentBoxConfig.customStyle && typeof payload.commentBoxConfig.customStyle === 'object') {
       customStyle = payload.commentBoxConfig.customStyle;

@@ -1973,6 +1973,7 @@ export function getCommentBoxConfig(): CommentBoxConfig {
   const config = vscode.workspace.getConfiguration('omnicomment');
   return {
     widthMode: config.get<CommentBoxWidthMode>('commentBox.widthMode', 'standard'),
+    placement: config.get<CommentBoxConfig['placement']>('commentBox.placement', 'inline'),
     uiStyle: config.get<CommentBoxConfig['uiStyle']>('commentBox.uiStyle', 'default'),
     minWidth: config.get<number>('commentBox.minWidth', 320),
     maxWidth: config.get<number>('commentBox.maxWidth', 460),
@@ -2072,6 +2073,19 @@ async function configureAuthorSetting(config: vscode.WorkspaceConfiguration, cur
   }
 }
 
+async function configurePlacementSetting(config: vscode.WorkspaceConfiguration): Promise<void> {
+  const placePick = await vscode.window.showQuickPick([
+    { label: 'Inline', description: 'Directly below the anchored text or block', placement: 'inline' },
+    { label: 'Right Margin', description: 'Google Docs-style right margin beside the document', placement: 'margin-right' },
+    { label: 'Left Margin', description: 'Left margin beside the document', placement: 'margin-left' },
+    { label: 'Sidebar', description: 'Docked full-height side panel on the right', placement: 'sidebar' },
+    { label: 'Floating', description: 'Compact floating card at the bottom-right corner', placement: 'floating' }
+  ], { placeHolder: 'Select comment box placement:' });
+  if (!placePick) return;
+  await config.update('commentBox.placement', placePick.placement, vscode.ConfigurationTarget.Global);
+  vscode.window.showInformationMessage(`Comment box placement set to: ${placePick.label}`);
+}
+
 async function configureUiStyleSetting(config: vscode.WorkspaceConfiguration): Promise<void> {
   const stylePick = await vscode.window.showQuickPick([
     { label: 'Default', description: 'Standard VS Code editor widget card', uiStyle: 'default' },
@@ -2108,6 +2122,12 @@ export async function configureCommentBoxHandler(): Promise<void> {
       description: `Min ${dims.minWidth}px, Max ${dims.maxWidth}px`,
       detail: 'Switch between Compact (280-360px), Standard (320-460px), Wide (420-640px), or Custom width',
       action: 'width'
+    },
+    {
+      label: `$(layout) Placement: ${current.placement}`,
+      description: 'Inline, Right Margin, Left Margin, Sidebar, or Floating',
+      detail: 'Choose where comment boxes appear relative to the document',
+      action: 'placement'
     },
     {
       label: `$(paintcan) UI Style: ${current.uiStyle}`,
@@ -2171,6 +2191,8 @@ export async function configureCommentBoxHandler(): Promise<void> {
     return;
   } else if (picked.action === 'width') {
     await configureWidthSetting(config, current);
+  } else if (picked.action === 'placement') {
+    await configurePlacementSetting(config);
   } else if (picked.action === 'uiStyle') {
     await configureUiStyleSetting(config);
   } else if (picked.action === 'fontSize') {
@@ -2209,6 +2231,9 @@ export async function saveCommentBoxConfigHandler(newConfig: Partial<CommentBoxC
   const config = vscode.workspace.getConfiguration('omnicomment');
   if (newConfig.widthMode !== undefined) {
     await config.update('commentBox.widthMode', newConfig.widthMode, vscode.ConfigurationTarget.Global);
+  }
+  if (newConfig.placement !== undefined) {
+    await config.update('commentBox.placement', newConfig.placement, vscode.ConfigurationTarget.Global);
   }
   if (newConfig.uiStyle !== undefined) {
     await config.update('commentBox.uiStyle', newConfig.uiStyle, vscode.ConfigurationTarget.Global);

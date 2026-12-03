@@ -732,6 +732,16 @@
       check(panel.getAttribute('data-custom-radius') === '1' && panel.getAttribute('data-custom-bg') === '1', 'customStyle attrs missing on PDF panel');
       check(getComputedStyle(card('cs1')).borderRadius === '18px', 'custom borderRadius 18px not applied to PDF card');
       check(card('cs1').querySelector('.omni-pdf-reply .omni-math-inline'), 'LaTeX math did not render in PDF reply');
+
+      const placeBtn = $('[data-action="cycle-placement"]');
+      check(placeBtn, 'cycle-placement button missing');
+      const seenPlacements = new Set();
+      for (let i = 0; i < 4; i++) {
+        placeBtn.click();
+        await sleep(50);
+        seenPlacements.add($('#omni-pdf-panel').getAttribute('data-omni-placement'));
+      }
+      check(seenPlacements.size === 4, 'expected 4 PDF placement modes, got ' + seenPlacements.size);
     });
   }
 

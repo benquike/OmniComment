@@ -430,6 +430,25 @@
           "default": "standard",
           "description": "Width density preset for inline comment cards: compact (280-360px), standard (320-460px), wide (420-640px), or custom"
         },
+        "omnicomment.commentBox.placement": {
+          "type": "string",
+          "enum": [
+            "inline",
+            "margin-right",
+            "margin-left",
+            "sidebar",
+            "floating"
+          ],
+          "enumDescriptions": [
+            "Inline: directly below the anchored text or block",
+            "Right Margin: Google Docs-style right margin beside the document",
+            "Left Margin: left margin beside the document",
+            "Sidebar: docked full-height side panel",
+            "Floating: compact floating card at the bottom-right corner"
+          ],
+          "default": "inline",
+          "description": "Where comment boxes are placed relative to the document"
+        },
         "omnicomment.commentBox.uiStyle": {
           "type": "string",
           "enum": [

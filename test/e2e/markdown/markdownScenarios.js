@@ -295,6 +295,13 @@
         }
       }
 
+      for (const pl of ['margin-right', 'margin-left', 'sidebar', 'floating', 'inline']) {
+        $('[data-config-set="placement"][data-config-val="' + pl + '"]').click();
+        await sleep(60);
+        check(state().commentBoxConfig.placement === pl, 'placement did not update to ' + pl);
+        check($('.omni-inline-zone[data-omni-placement="' + pl + '"]'), 'zone missing data-omni-placement=' + pl);
+      }
+
       const showResolvedToggle = $('[data-config-toggle="showResolved"]');
       check(showResolvedToggle && showResolvedToggle.checked === true, 'showResolved checkbox missing or not checked by default');
       showResolvedToggle.click();

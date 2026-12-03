@@ -586,6 +586,22 @@ body.vscode-light #omni-pdf-panel[data-omni-style='sticky-note'] .omni-pdf-card 
 .omni-math-sqrt__rad { font-size: 1.15em; margin-right: 1px; }
 .omni-math-sqrt__body { border-top: 1px solid currentColor; padding: 0 2px; }
 
+/* Comment panel placement modes */
+#omni-pdf-panel[data-omni-placement='margin-left'] {
+  left: 0 !important;
+  right: auto !important;
+  border-left: none;
+  border-right: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+}
+#omni-pdf-panel[data-omni-placement='floating'] {
+  top: auto !important;
+  bottom: 16px !important;
+  right: 16px !important;
+  height: 55vh !important;
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
 .omni-pdf-hl[data-hl-color='green'] { background: rgba(74, 222, 128, 0.34); }
 .omni-pdf-hl[data-hl-color='blue'] { background: rgba(96, 165, 250, 0.34); }
 .omni-pdf-hl[data-hl-color='pink'] { background: rgba(244, 114, 182, 0.34); }
