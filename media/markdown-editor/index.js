@@ -1,11 +1,11 @@
 import { createReadAloud } from './readAloud.js';
-import { getToolbar, bindShortcut, createContextMenu, setAIAvailable, openToolbarExport } from "./util.js?v=0.3.22";
-import { observeWorkspaceAbsoluteImages, createMarkdownValueReader, restoreWorkspaceBaseUrls, } from "./imagePath.js?v=0.3.22";
+import { getToolbar, bindShortcut, createContextMenu, setAIAvailable, openToolbarExport } from "./util.js?v=0.3.23";
+import { observeWorkspaceAbsoluteImages, createMarkdownValueReader, restoreWorkspaceBaseUrls, } from "./imagePath.js?v=0.3.23";
 import { mapVscodeLanguageToVditorLang } from "./lang.js";
 import { bindLinkErrors } from "./linkError.js";
 import { refreshExportDialogProState } from "./exportDialog.js";
 import { toggleMarkmapView, refreshMarkmapProLock } from "./markmapView.js";
-import { initOmniAnnotations } from "./omniAnnotations.js?v=0.3.22";
+import { initOmniAnnotations } from "./omniAnnotations.js?v=0.3.23";
 
 
 const removeLockedDecorations = (root) => {

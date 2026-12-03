@@ -28,6 +28,8 @@ body.omni-pdf-panel-hidden #viewerContainer {
 #omni-pdf-panel.is-hidden .omni-pdf-panel__cards,
 #omni-pdf-panel.is-hidden .omni-pdf-panel__title,
 #omni-pdf-panel.is-hidden [data-action='toggle-region'],
+#omni-pdf-panel.is-hidden [data-action='toggle-resolved'],
+#omni-pdf-panel.is-hidden [data-action='cycle-style'],
 #omni-pdf-panel.is-hidden [data-action='toggle-collapse-all'] {
   display: none;
 }
@@ -283,6 +285,25 @@ body.omni-pdf-panel-hidden #viewerContainer {
 }
 .omni-pdf-composer.is-edit textarea {
   margin-top: 4px;
+}
+
+/* Preset UI styles for PDF comment cards */
+#omni-pdf-panel[data-omni-style='google-docs'] .omni-pdf-card {
+  border-radius: 10px;
+  border-color: rgba(245, 166, 35, 0.45);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.25);
+}
+#omni-pdf-panel[data-omni-style='minimal'] .omni-pdf-card {
+  border: none;
+  border-radius: 4px;
+  box-shadow: none;
+}
+#omni-pdf-panel[data-omni-style='bordered'] .omni-pdf-card {
+  border-radius: 4px;
+  border-left: 3px solid var(--vscode-textLink-foreground, #3794ff);
+}
+#omni-pdf-panel[data-omni-style='high-contrast'] .omni-pdf-card {
+  border: 2px solid var(--vscode-contrastBorder, var(--vscode-focusBorder, #f5a623));
 }
 
 .omni-pdf-chip {

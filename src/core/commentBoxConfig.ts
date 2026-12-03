@@ -2,26 +2,31 @@
  * Configuration options for the OmniComment in-editor and sidebar comment boxes.
  */
 export type CommentBoxWidthMode = 'compact' | 'standard' | 'wide' | 'custom';
+export type CommentBoxStylePreset = 'default' | 'google-docs' | 'minimal' | 'bordered' | 'high-contrast';
 
 export interface CommentBoxConfig {
   widthMode: CommentBoxWidthMode;
+  uiStyle: CommentBoxStylePreset;
   minWidth: number;
   maxWidth: number;
   fontSize: number;
   enableMarkdown: boolean;
   showAvatars: boolean;
   showThreadGuide: boolean;
+  showResolved: boolean;
   defaultAuthor?: string;
 }
 
 export const DEFAULT_COMMENT_BOX_CONFIG: CommentBoxConfig = {
   widthMode: 'standard',
+  uiStyle: 'default',
   minWidth: 320,
   maxWidth: 460,
   fontSize: 12,
   enableMarkdown: true,
   showAvatars: true,
   showThreadGuide: true,
+  showResolved: true,
   defaultAuthor: ''
 };
 

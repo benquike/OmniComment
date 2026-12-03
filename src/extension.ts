@@ -1968,12 +1968,14 @@ export function getCommentBoxConfig(): CommentBoxConfig {
   const config = vscode.workspace.getConfiguration('omnicomment');
   return {
     widthMode: config.get<CommentBoxWidthMode>('commentBox.widthMode', 'standard'),
+    uiStyle: config.get<CommentBoxConfig['uiStyle']>('commentBox.uiStyle', 'default'),
     minWidth: config.get<number>('commentBox.minWidth', 320),
     maxWidth: config.get<number>('commentBox.maxWidth', 460),
     fontSize: config.get<number>('commentBox.fontSize', 12),
     enableMarkdown: config.get<boolean>('commentBox.enableMarkdown', true),
     showAvatars: config.get<boolean>('commentBox.showAvatars', true),
     showThreadGuide: config.get<boolean>('commentBox.showThreadGuide', true),
+    showResolved: config.get<boolean>('commentBox.showResolved', true),
     defaultAuthor: config.get<string>('commentBox.defaultAuthor', '')
   };
 }
@@ -2064,6 +2066,19 @@ async function configureAuthorSetting(config: vscode.WorkspaceConfiguration, cur
   }
 }
 
+async function configureUiStyleSetting(config: vscode.WorkspaceConfiguration): Promise<void> {
+  const stylePick = await vscode.window.showQuickPick([
+    { label: 'Default', description: 'Standard VS Code editor widget card', uiStyle: 'default' },
+    { label: 'Google Docs', description: 'Rounded elevated card with warm accent', uiStyle: 'google-docs' },
+    { label: 'Minimal', description: 'Flat, borderless inline card', uiStyle: 'minimal' },
+    { label: 'Bordered', description: 'Crisp left accent stripe', uiStyle: 'bordered' },
+    { label: 'High Contrast', description: 'Bold borders and high-legibility separation', uiStyle: 'high-contrast' }
+  ], { placeHolder: 'Select comment box UI style preset:' });
+  if (!stylePick) return;
+  await config.update('commentBox.uiStyle', stylePick.uiStyle, vscode.ConfigurationTarget.Global);
+  vscode.window.showInformationMessage(`Comment box UI style set to: ${stylePick.label}`);
+}
+
 // Invariant: Presents an interactive QuickPick allowing users to configure comment box dimensions, typography, and features.
 // Why: Gives users a direct, frictionless way to configure the comment box without manual JSON editing.
 // Example: user selects "Width / Density" to configure card size.
@@ -2077,6 +2092,12 @@ export async function configureCommentBoxHandler(): Promise<void> {
       description: `Min ${dims.minWidth}px, Max ${dims.maxWidth}px`,
       detail: 'Switch between Compact (280-360px), Standard (320-460px), Wide (420-640px), or Custom width',
       action: 'width'
+    },
+    {
+      label: `$(paintcan) UI Style: ${current.uiStyle}`,
+      description: 'Visual preset (Default, Google Docs, Minimal, Bordered, High Contrast)',
+      detail: 'Switch comment box visual theme and card framing',
+      action: 'uiStyle'
     },
     {
       label: `$(text-size) Font Size: ${dims.fontSize}px`,
@@ -2103,6 +2124,12 @@ export async function configureCommentBoxHandler(): Promise<void> {
       action: 'threadGuide'
     },
     {
+      label: `$(check) Resolved Comments: ${current.showResolved ? 'Shown' : 'Hidden'}`,
+      description: current.showResolved ? 'Resolved comment boxes visible' : 'Hidden',
+      detail: 'Show or hide resolved comments in the editor',
+      action: 'showResolved'
+    },
+    {
       label: `$(person) Default Author Name: ${current.defaultAuthor ? current.defaultAuthor : '(Git / OS username)'}`,
       description: 'Display name attached to your comments and replies',
       detail: 'Customize default author identity',
@@ -2125,6 +2152,8 @@ export async function configureCommentBoxHandler(): Promise<void> {
   const config = vscode.workspace.getConfiguration('omnicomment');
   if (picked.action === 'width') {
     await configureWidthSetting(config, current);
+  } else if (picked.action === 'uiStyle') {
+    await configureUiStyleSetting(config);
   } else if (picked.action === 'fontSize') {
     await configureFontSizeSetting(config);
   } else if (picked.action === 'markdown') {
@@ -2139,6 +2168,10 @@ export async function configureCommentBoxHandler(): Promise<void> {
     const nextVal = !current.showThreadGuide;
     await config.update('commentBox.showThreadGuide', nextVal, vscode.ConfigurationTarget.Global);
     vscode.window.showInformationMessage(`Thread connector guide: ${nextVal ? 'Shown' : 'Hidden'}`);
+  } else if (picked.action === 'showResolved') {
+    const nextVal = !current.showResolved;
+    await config.update('commentBox.showResolved', nextVal, vscode.ConfigurationTarget.Global);
+    vscode.window.showInformationMessage(`Resolved comments: ${nextVal ? 'Shown' : 'Hidden'}`);
   } else if (picked.action === 'author') {
     await configureAuthorSetting(config, current);
   } else if (picked.action === 'settings') {
@@ -2158,6 +2191,9 @@ export async function saveCommentBoxConfigHandler(newConfig: Partial<CommentBoxC
   if (newConfig.widthMode !== undefined) {
     await config.update('commentBox.widthMode', newConfig.widthMode, vscode.ConfigurationTarget.Global);
   }
+  if (newConfig.uiStyle !== undefined) {
+    await config.update('commentBox.uiStyle', newConfig.uiStyle, vscode.ConfigurationTarget.Global);
+  }
   if (newConfig.minWidth !== undefined) {
     await config.update('commentBox.minWidth', newConfig.minWidth, vscode.ConfigurationTarget.Global);
   }
@@ -2175,6 +2211,9 @@ export async function saveCommentBoxConfigHandler(newConfig: Partial<CommentBoxC
   }
   if (newConfig.showThreadGuide !== undefined) {
     await config.update('commentBox.showThreadGuide', newConfig.showThreadGuide, vscode.ConfigurationTarget.Global);
+  }
+  if (newConfig.showResolved !== undefined) {
+    await config.update('commentBox.showResolved', newConfig.showResolved, vscode.ConfigurationTarget.Global);
   }
   if (newConfig.defaultAuthor !== undefined) {
     await config.update('commentBox.defaultAuthor', newConfig.defaultAuthor, vscode.ConfigurationTarget.Global);

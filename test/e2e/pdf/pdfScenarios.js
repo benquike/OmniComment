@@ -579,6 +579,29 @@
       await sleep(250);
       check(!$('#omni-pdf-panel').classList.contains('is-hidden'), 'panel not shown again');
     });
+
+    await scenario('✓ button in PDF header toggles showing and hiding resolved comments', async () => {
+      await hostLoad([
+        makeComment('sr1', 0, 'resolved one', { resolved: true }),
+        makeComment('sr2', 2, 'open one', { resolved: false })
+      ]);
+      check(state().showResolved === true && state().cardCount === 2, 'expected both cards visible initially');
+      $('[data-action="toggle-resolved"]').click();
+      await sleep(120);
+      check(state().showResolved === false && state().cardCount === 1, 'resolved card not hidden: ' + JSON.stringify(state()));
+      check(card('sr2') && !card('sr1'), 'wrong card hidden');
+      $('[data-action="toggle-resolved"]').click();
+      await sleep(120);
+      check(state().showResolved === true && state().cardCount === 2, 'resolved card not restored');
+    });
+
+    await scenario('◐ button in PDF header cycles UI style presets', async () => {
+      const initial = state().uiStyle;
+      $('[data-action="cycle-style"]').click();
+      await sleep(100);
+      const next = state().uiStyle;
+      check(next !== initial && $('#omni-pdf-panel').getAttribute('data-omni-style') === next, 'uiStyle did not cycle');
+    });
   }
 
   window.addEventListener('load', () =>

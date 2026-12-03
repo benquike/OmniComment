@@ -864,12 +864,14 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
   // Configurable comment box state
   let commentBoxConfig = {
     widthMode: 'standard',
+    uiStyle: 'default',
     minWidth: 320,
     maxWidth: 460,
     fontSize: 12,
     enableMarkdown: true,
     showAvatars: true,
     showThreadGuide: true,
+    showResolved: true,
     defaultAuthor: ''
   };
 
@@ -922,10 +924,15 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
   // Example: applyConfig({ widthMode: 'wide' }) immediately broadens cards and saves to localStorage.
   function applyConfig(cfg) {
     if (!cfg || typeof cfg !== 'object') return;
+    const prevShowResolved = commentBoxConfig.showResolved !== false;
     commentBoxConfig = { ...commentBoxConfig, ...cfg };
     try {
       localStorage.setItem('omnicomment.commentBoxConfig', JSON.stringify(commentBoxConfig));
     } catch {}
+    if ((commentBoxConfig.showResolved !== false) !== prevShowResolved) {
+      refreshHighlights();
+      return;
+    }
     syncZonePositions();
     renderInlineZones();
   }
@@ -1727,6 +1734,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
       zoneEl.style.setProperty('--omni-comment-min-width', `${dims.minWidth}px`);
       zoneEl.style.setProperty('--omni-comment-max-width', `${dims.maxWidth}px`);
       zoneEl.style.setProperty('--omni-comment-font-size', `${dims.fontSize}px`);
+      zoneEl.setAttribute('data-omni-style', commentBoxConfig.uiStyle || 'default');
 
       if (!commentBoxConfig.showAvatars) {
         zoneEl.classList.add('no-avatars');
@@ -1813,6 +1821,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
   function renderConfigPopoverHtml(targetId) {
     const dims = resolveEffectiveDimensions();
     const mode = commentBoxConfig.widthMode || 'standard';
+    const uiStyle = commentBoxConfig.uiStyle || 'default';
     const fs = dims.fontSize;
 
     return `
@@ -1822,6 +1831,16 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
           <button type="button" class="omni-config-popover__close" data-action="close-config-popover" title="Close">
             <i class="codicon codicon-close"></i>
           </button>
+        </div>
+        <div class="omni-config-popover__section">
+          <label class="omni-config-popover__label">UI Style</label>
+          <div class="omni-config-segmented omni-config-segmented--wrap">
+            <button type="button" class="omni-config-seg-btn ${uiStyle === 'default' ? 'is-active' : ''}" data-config-set="uiStyle" data-config-val="default">Default</button>
+            <button type="button" class="omni-config-seg-btn ${uiStyle === 'google-docs' ? 'is-active' : ''}" data-config-set="uiStyle" data-config-val="google-docs">Docs</button>
+            <button type="button" class="omni-config-seg-btn ${uiStyle === 'minimal' ? 'is-active' : ''}" data-config-set="uiStyle" data-config-val="minimal">Minimal</button>
+            <button type="button" class="omni-config-seg-btn ${uiStyle === 'bordered' ? 'is-active' : ''}" data-config-set="uiStyle" data-config-val="bordered">Bordered</button>
+            <button type="button" class="omni-config-seg-btn ${uiStyle === 'high-contrast' ? 'is-active' : ''}" data-config-set="uiStyle" data-config-val="high-contrast">Contrast</button>
+          </div>
         </div>
         <div class="omni-config-popover__section">
           <label class="omni-config-popover__label">Size / Width</label>
@@ -1851,6 +1870,10 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
           <label class="omni-config-checkbox-label">
             <input type="checkbox" data-config-toggle="showThreadGuide" ${commentBoxConfig.showThreadGuide ? 'checked' : ''} />
             <span>Thread connector line</span>
+          </label>
+          <label class="omni-config-checkbox-label">
+            <input type="checkbox" data-config-toggle="showResolved" ${commentBoxConfig.showResolved !== false ? 'checked' : ''} />
+            <span>Show resolved comments</span>
           </label>
         </div>
         <div class="omni-config-popover__footer">
@@ -3020,6 +3043,9 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
       const gutterTargetsMap = new Map();
 
       for (const comment of activeComments) {
+        if (comment.resolved && commentBoxConfig.showResolved === false) {
+          continue;
+        }
         const { matchIdx, matchedSearchLen } = resolveCommentDomMatch(
           comment,
           domMap,

@@ -83,6 +83,22 @@
   let replyState = null; // { commentId, targetId, draftText? }
   let editState = null; // { commentId, replyId (null = root comment), draftText }
   let hoveredId = null; // comment whose card or highlight is under the pointer (Docs-style hover link)
+  let showResolved = (() => {
+    try {
+      return localStorage.getItem('omnicomment.pdf.showResolved') !== '0';
+    } catch {
+      return true;
+    }
+  })();
+  const PDF_UI_STYLES = ['default', 'google-docs', 'minimal', 'bordered', 'high-contrast'];
+  let uiStyle = (() => {
+    try {
+      const saved = localStorage.getItem('omnicomment.pdf.uiStyle');
+      return PDF_UI_STYLES.includes(saved) ? saved : 'default';
+    } catch {
+      return 'default';
+    }
+  })();
   let hostConnected = false;
   const collapsed = new Set();
   const draftReplies = new Map(); // commentId -> { text, targetId }
@@ -407,6 +423,8 @@
   panel.innerHTML =
     '<div class="omni-pdf-panel__header">' +
     '<span class="omni-pdf-panel__title">💬 Comments <span class="omni-pdf-count"></span></span>' +
+    '<button type="button" class="omni-pdf-btn" data-action="toggle-resolved" title="Show or hide resolved comments">✓</button>' +
+    '<button type="button" class="omni-pdf-btn" data-action="cycle-style" title="Cycle comment box UI style preset">◐</button>' +
     '<button type="button" class="omni-pdf-btn" data-action="toggle-collapse-all" title="Collapse or expand all comment cards">▾ All</button>' +
     '<button type="button" class="omni-pdf-btn" data-action="toggle-region" title="Comment on a rectangular region (or Alt+drag on a page)">▭ Region</button>' +
     '<button type="button" class="omni-pdf-btn" data-action="toggle-panel" title="Hide/show the comment margin">⇥</button>' +
@@ -794,10 +812,13 @@
   function render() {
     renderHighlights();
     layoutViewer();
-    const visible = comments.slice().sort((a, b) => {
-      const pa = a.anchor?.pdf, pb = b.anchor?.pdf;
-      return (pa?.page || 0) - (pb?.page || 0) || (pa?.rects?.[0]?.y || 0) - (pb?.rects?.[0]?.y || 0);
-    });
+    const visible = comments
+      .filter(c => showResolved || !c.resolved)
+      .slice()
+      .sort((a, b) => {
+        const pa = a.anchor?.pdf, pb = b.anchor?.pdf;
+        return (pa?.page || 0) - (pb?.page || 0) || (pa?.rects?.[0]?.y || 0) - (pb?.rects?.[0]?.y || 0);
+      });
     const draftInput = panel.querySelector('#omni-pdf-draft-input');
     const replyInput = panel.querySelector('#omni-pdf-reply-input');
     const editInput = panel.querySelector('#omni-pdf-edit-input');
@@ -838,6 +859,17 @@
     const unresolvedCount = comments.filter(c => !c.resolved).length;
     panel.querySelector('.omni-pdf-count').textContent = '(' + unresolvedCount + ')';
     panel.querySelector('[data-action="toggle-region"]').classList.toggle('is-active', regionMode);
+    const resolvedBtn = panel.querySelector('[data-action="toggle-resolved"]');
+    if (resolvedBtn) {
+      resolvedBtn.classList.toggle('is-active', showResolved);
+      resolvedBtn.setAttribute('aria-pressed', showResolved ? 'true' : 'false');
+      resolvedBtn.title = showResolved ? 'Hide resolved comments' : 'Show resolved comments';
+    }
+    panel.setAttribute('data-omni-style', uiStyle);
+    const styleBtn = panel.querySelector('[data-action="cycle-style"]');
+    if (styleBtn) {
+      styleBtn.title = 'Comment box style: ' + uiStyle + ' (click to cycle)';
+    }
     const collapseAllBtn = panel.querySelector('[data-action="toggle-collapse-all"]');
     if (collapseAllBtn) {
       const allCollapsed = comments.length > 0 && comments.every(c => collapsed.has(c.id));
@@ -953,6 +985,22 @@
     const id = btn.getAttribute('data-comment-id');
     const c = comments.find(x => x.id === id);
     switch (action) {
+      case 'toggle-resolved':
+        showResolved = !showResolved;
+        try {
+          localStorage.setItem('omnicomment.pdf.showResolved', showResolved ? '1' : '0');
+        } catch {}
+        render();
+        return;
+      case 'cycle-style': {
+        const nextIdx = (PDF_UI_STYLES.indexOf(uiStyle) + 1) % PDF_UI_STYLES.length;
+        uiStyle = PDF_UI_STYLES[nextIdx];
+        try {
+          localStorage.setItem('omnicomment.pdf.uiStyle', uiStyle);
+        } catch {}
+        render();
+        return;
+      }
       case 'toggle-collapse-all': {
         const allCollapsed = comments.length > 0 && comments.every(item => collapsed.has(item.id));
         if (allCollapsed) {
@@ -1237,6 +1285,9 @@
     panel.classList.remove('is-disconnected');
     if (payload.uri) documentUri = payload.uri;
     if (payload.author) author = payload.author;
+    if (payload.commentBoxConfig && PDF_UI_STYLES.includes(payload.commentBoxConfig.uiStyle)) {
+      uiStyle = payload.commentBoxConfig.uiStyle;
+    }
     comments = Array.isArray(payload.comments) ? payload.comments.filter(c => c.anchor && c.anchor.pdf) : [];
     render();
   }
@@ -1366,6 +1417,8 @@
     draftText: draft?.draftText || '',
     hostConnected,
     regionMode,
+    showResolved,
+    uiStyle,
     chipVisible: !chip.hidden,
     comments: comments.map(c => ({ id: c.id, text: c.anchor?.text, kind: c.anchor?.pdf?.kind, page: c.anchor?.pdf?.page, replies: (c.replies || []).length, resolved: !!c.resolved, collapsed: collapsed.has(c.id) }))
   });

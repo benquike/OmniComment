@@ -2,7 +2,7 @@
   "name": "omnicomment",
   "displayName": "OmniComment - Universal Comments & Annotations",
   "description": "Universal commenting and inline annotation system for editors, web, and AI agents",
-  "version": "0.3.22",
+  "version": "0.3.23",
   "bin": {
     "omnicomment": "./bin/omnicomment",
     "omnicomment-mcp": "./bin/omnicomment-mcp"
@@ -423,6 +423,25 @@
           "default": "standard",
           "description": "Width density preset for inline comment cards: compact (280-360px), standard (320-460px), wide (420-640px), or custom"
         },
+        "omnicomment.commentBox.uiStyle": {
+          "type": "string",
+          "enum": [
+            "default",
+            "google-docs",
+            "minimal",
+            "bordered",
+            "high-contrast"
+          ],
+          "enumDescriptions": [
+            "VS Code Native: standard editor widget surface and subtle border",
+            "Google Docs: rounded elevated card with warm accent highlight",
+            "Minimal: flat, borderless inline card with compact chrome",
+            "Bordered: crisp left accent stripe and structured framing",
+            "High Contrast: bold borders and high-legibility header separation"
+          ],
+          "default": "default",
+          "description": "Visual UI style preset for inline comment boxes"
+        },
         "omnicomment.commentBox.minWidth": {
           "type": "number",
           "default": 320,
@@ -458,6 +477,11 @@
           "type": "boolean",
           "default": true,
           "description": "Display a vertical connector guide line for reply discussion threads"
+        },
+        "omnicomment.commentBox.showResolved": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show resolved comments inline in the Markdown editor and PDF viewer"
         },
         "omnicomment.commentBox.defaultAuthor": {
           "type": "string",
@@ -497,6 +521,8 @@
     "pretest": "npm run compile",
     "test": "node ./out/test/runTest.js",
     "test:e2e:pdf": "node test/e2e/pdf/runPdfE2E.js",
+    "test:e2e:markdown": "node test/e2e/markdown/runMarkdownE2E.js",
+    "test:e2e": "npm run test:e2e:pdf && npm run test:e2e:markdown",
     "test:unit": "npm run compile && node --test --test-reporter=spec 'test/unit/*.test.mjs'",
     "test:watch": "npm run compile && npm run test",
     "build:vscode": "npm run compile && npx --yes @vscode/vsce package --allow-missing-repository",

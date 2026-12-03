@@ -79,6 +79,8 @@ test('commentBoxConfig: width presets and custom clamping', () => {
   assert.equal(custom.minWidth, 160, 'custom min width clamps to 160');
   assert.ok(custom.maxWidth >= 100, 'custom max width never below min');
   assert.equal(DEFAULT_COMMENT_BOX_CONFIG.widthMode, 'standard');
+  assert.equal(DEFAULT_COMMENT_BOX_CONFIG.uiStyle, 'default');
+  assert.equal(DEFAULT_COMMENT_BOX_CONFIG.showResolved, true);
 });
 
 test('Presets: lookup falls back to default and every preset is listed', () => {
