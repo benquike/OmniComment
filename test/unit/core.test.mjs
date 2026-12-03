@@ -9,7 +9,13 @@ const require = createRequire(import.meta.url);
 const out = p => require(path.join(REPO, 'out', 'core', p));
 const { AnchorEngine } = out('AnchorEngine.js');
 const { findReplyTarget, formatReplySnippet } = out('replyThreading.js');
-const { resolveCommentBoxDimensions, DEFAULT_COMMENT_BOX_CONFIG } = out('commentBoxConfig.js');
+const {
+  resolveCommentBoxDimensions,
+  DEFAULT_COMMENT_BOX_CONFIG,
+  normalizeCustomStyle,
+  resolveCustomStyleCssVars
+} = out('commentBoxConfig.js');
+const { buildCustomizerHtml } = out('customizerHtml.js');
 const { getPresetConfig, getAllPresets, OMNI_COMMENT_PRESETS } = out('Presets.js');
 
 const LIST = [
@@ -81,6 +87,41 @@ test('commentBoxConfig: width presets and custom clamping', () => {
   assert.equal(DEFAULT_COMMENT_BOX_CONFIG.widthMode, 'standard');
   assert.equal(DEFAULT_COMMENT_BOX_CONFIG.uiStyle, 'default');
   assert.equal(DEFAULT_COMMENT_BOX_CONFIG.showResolved, true);
+
+  const clean = normalizeCustomStyle({
+    backgroundColor: '#123abc',
+    borderColor: 'not-a-color',
+    borderRadius: 99,
+    borderWidth: -2,
+    shadow: 'elevated',
+    padding: 'spacious'
+  });
+  assert.deepEqual(clean, {
+    backgroundColor: '#123abc',
+    borderRadius: 24,
+    borderWidth: 0,
+    shadow: 'elevated',
+    padding: 'spacious'
+  });
+  const vars = resolveCustomStyleCssVars(clean);
+  assert.equal(vars['--omni-custom-bg'], '#123abc');
+  assert.equal(vars['--omni-custom-radius'], '24px');
+  assert.equal(vars['--omni-custom-border-width'], '0px');
+  assert.equal(vars['--omni-custom-padding'], '12px 16px');
+  assert.ok(vars['--omni-custom-shadow']);
+});
+
+test('customizerHtml: renders WYSIWYG preview with all 9 presets and controls', () => {
+  const html = buildCustomizerHtml(
+    { ...DEFAULT_COMMENT_BOX_CONFIG, uiStyle: 'google-docs', customStyle: { borderRadius: 14 } },
+    'index.css'
+  );
+  assert.ok(html.includes('OmniComment WYSIWYG UI Customizer'));
+  assert.ok(html.includes('data-omni-style="google-docs"'));
+  assert.ok(html.includes('--omni-custom-radius:14px'));
+  for (const preset of ['default', 'google-docs', 'notion', 'github', 'sticky-note', 'glass', 'minimal', 'bordered', 'high-contrast']) {
+    assert.ok(html.includes(`data-preset="${preset}"`), `missing preset ${preset}`);
+  }
 });
 
 test('Presets: lookup falls back to default and every preset is listed', () => {

@@ -29,6 +29,8 @@ import {
   syncVscodePdfIntegration
 } from './pdf/PdfIntegration';
 import { CommentStorageMode } from './services/CommentService';
+import { CustomCommentBoxStyle, normalizeCustomStyle } from './core/commentBoxConfig';
+import { openUiCustomizerPanel } from './ui/commentBoxCustomizerPanel';
 import {
   CommentBoxConfig,
   CommentBoxWidthMode,
@@ -1632,6 +1634,9 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand('omnicomment.agent.deleteComment', agentDeleteCommentHandler),
     vscode.commands.registerCommand('omnicomment.applyPreset', applyPresetHandler),
     vscode.commands.registerCommand('omnicomment.configureCommentBox', configureCommentBoxHandler),
+    vscode.commands.registerCommand('omnicomment.openUiCustomizer', () =>
+      openUiCustomizerPanel(context, getCommentBoxConfig, saveCommentBoxConfigHandler)
+    ),
     vscode.commands.registerCommand('omnicomment.saveCommentBoxConfig', saveCommentBoxConfigHandler)
   );
 
@@ -1976,7 +1981,8 @@ export function getCommentBoxConfig(): CommentBoxConfig {
     showAvatars: config.get<boolean>('commentBox.showAvatars', true),
     showThreadGuide: config.get<boolean>('commentBox.showThreadGuide', true),
     showResolved: config.get<boolean>('commentBox.showResolved', true),
-    defaultAuthor: config.get<string>('commentBox.defaultAuthor', '')
+    defaultAuthor: config.get<string>('commentBox.defaultAuthor', ''),
+    customStyle: normalizeCustomStyle(config.get<CustomCommentBoxStyle>('commentBox.customStyle', {}))
   };
 }
 
@@ -2092,6 +2098,12 @@ export async function configureCommentBoxHandler(): Promise<void> {
 
   const options: (vscode.QuickPickItem & { action: string })[] = [
     {
+      label: '$(paintcan) Open WYSIWYG UI Customizer...',
+      description: 'Live visual editor for presets, colors, border radius, and typography',
+      detail: 'Preview and customize comment box appearance in real time',
+      action: 'customizer'
+    },
+    {
       label: `$(symbol-ruler) Width / Density: ${current.widthMode.toUpperCase()}`,
       description: `Min ${dims.minWidth}px, Max ${dims.maxWidth}px`,
       detail: 'Switch between Compact (280-360px), Standard (320-460px), Wide (420-640px), or Custom width',
@@ -2154,7 +2166,10 @@ export async function configureCommentBoxHandler(): Promise<void> {
   if (!picked) return;
 
   const config = vscode.workspace.getConfiguration('omnicomment');
-  if (picked.action === 'width') {
+  if (picked.action === 'customizer') {
+    await vscode.commands.executeCommand('omnicomment.openUiCustomizer');
+    return;
+  } else if (picked.action === 'width') {
     await configureWidthSetting(config, current);
   } else if (picked.action === 'uiStyle') {
     await configureUiStyleSetting(config);
@@ -2221,6 +2236,13 @@ export async function saveCommentBoxConfigHandler(newConfig: Partial<CommentBoxC
   }
   if (newConfig.defaultAuthor !== undefined) {
     await config.update('commentBox.defaultAuthor', newConfig.defaultAuthor, vscode.ConfigurationTarget.Global);
+  }
+  if (newConfig.customStyle !== undefined) {
+    await config.update(
+      'commentBox.customStyle',
+      normalizeCustomStyle(newConfig.customStyle),
+      vscode.ConfigurationTarget.Global
+    );
   }
   await broadcastCommentBoxConfig();
 }

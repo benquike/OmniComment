@@ -111,6 +111,7 @@
   })();
   let hostConnected = false;
   const collapsed = new Set();
+  let customStyle = {};
   const draftReplies = new Map(); // commentId -> { text, targetId }
   const cardHeights = new Map();
 
@@ -876,6 +877,31 @@
       resolvedBtn.title = showResolved ? 'Hide resolved comments' : 'Show resolved comments';
     }
     panel.setAttribute('data-omni-style', uiStyle);
+    const shadowMap = {
+      none: 'none',
+      subtle: '0 1px 4px rgba(0, 0, 0, 0.10)',
+      medium: '0 3px 12px rgba(0, 0, 0, 0.18)',
+      elevated: '0 6px 22px rgba(0, 0, 0, 0.28), 0 2px 6px rgba(0, 0, 0, 0.14)'
+    };
+    const padMap = { compact: '4px 8px', normal: '8px 12px', spacious: '12px 16px' };
+    for (const [attr, cssVar, val] of [
+      ['custom-bg', '--omni-custom-bg', customStyle.backgroundColor],
+      ['custom-border', '--omni-custom-border', customStyle.borderColor],
+      ['custom-accent', '--omni-custom-accent', customStyle.accentColor],
+      ['custom-text', '--omni-custom-text', customStyle.textColor],
+      ['custom-radius', '--omni-custom-radius', typeof customStyle.borderRadius === 'number' ? customStyle.borderRadius + 'px' : ''],
+      ['custom-bw', '--omni-custom-border-width', typeof customStyle.borderWidth === 'number' ? customStyle.borderWidth + 'px' : ''],
+      ['custom-shadow', '--omni-custom-shadow', customStyle.shadow && shadowMap[customStyle.shadow] ? shadowMap[customStyle.shadow] : ''],
+      ['custom-padding', '--omni-custom-padding', customStyle.padding && padMap[customStyle.padding] ? padMap[customStyle.padding] : '']
+    ]) {
+      if (val) {
+        panel.setAttribute('data-' + attr, '1');
+        panel.style.setProperty(cssVar, String(val));
+      } else {
+        panel.removeAttribute('data-' + attr);
+        panel.style.removeProperty(cssVar);
+      }
+    }
     const styleBtn = panel.querySelector('[data-action="cycle-style"]');
     if (styleBtn) {
       styleBtn.title = 'Comment box style: ' + uiStyle + ' (click to cycle)';
@@ -1297,6 +1323,9 @@
     if (payload.author) author = payload.author;
     if (payload.commentBoxConfig && PDF_UI_STYLES.includes(payload.commentBoxConfig.uiStyle)) {
       uiStyle = payload.commentBoxConfig.uiStyle;
+    }
+    if (payload.commentBoxConfig && payload.commentBoxConfig.customStyle && typeof payload.commentBoxConfig.customStyle === 'object') {
+      customStyle = payload.commentBoxConfig.customStyle;
     }
     comments = Array.isArray(payload.comments) ? payload.comments.filter(c => c.anchor && c.anchor.pdf) : [];
     render();

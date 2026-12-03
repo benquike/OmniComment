@@ -429,6 +429,35 @@ body.vscode-light #omni-pdf-panel[data-omni-style='sticky-note'] .omni-pdf-card 
   border: 2px solid var(--vscode-contrastBorder, var(--vscode-focusBorder, #f5a623));
 }
 
+/* Custom WYSIWYG overrides */
+#omni-pdf-panel[data-custom-bg='1'] .omni-pdf-card {
+  background: var(--omni-custom-bg) !important;
+}
+#omni-pdf-panel[data-custom-border='1'] .omni-pdf-card {
+  border-color: var(--omni-custom-border) !important;
+}
+#omni-pdf-panel[data-custom-text='1'] .omni-pdf-card {
+  color: var(--omni-custom-text) !important;
+}
+#omni-pdf-panel[data-custom-radius='1'] .omni-pdf-card {
+  border-radius: var(--omni-custom-radius) !important;
+}
+#omni-pdf-panel[data-custom-bw='1'] .omni-pdf-card {
+  border-width: var(--omni-custom-border-width) !important;
+  border-style: solid;
+}
+#omni-pdf-panel[data-custom-shadow='1'] .omni-pdf-card {
+  box-shadow: var(--omni-custom-shadow) !important;
+}
+#omni-pdf-panel[data-custom-padding='1'] .omni-pdf-card {
+  padding: var(--omni-custom-padding) !important;
+}
+#omni-pdf-panel[data-custom-accent='1'] .omni-pdf-btn.is-primary,
+#omni-pdf-panel[data-custom-accent='1'] .omni-pdf-avatar {
+  background: var(--omni-custom-accent) !important;
+  color: #ffffff !important;
+}
+
 .omni-pdf-chip {
   position: fixed;
   z-index: 60;

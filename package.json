@@ -46,6 +46,7 @@
     "onCommand:omnicomment.pdfTriggerAddComment",
     "onCommand:omnicomment.editorCommentAction",
     "onCommand:omnicomment.configureCommentBox",
+    "onCommand:omnicomment.openUiCustomizer",
     "onCommand:omnicomment.saveCommentBoxConfig",
     "onCommand:omnicomment.editInVSCode",
     "onCommand:omnicomment.toggleCollapseAllComments",
@@ -254,6 +255,12 @@
         "icon": "$(settings-gear)"
       },
       {
+        "command": "omnicomment.openUiCustomizer",
+        "title": "Open WYSIWYG UI Customizer...",
+        "category": "OmniComment",
+        "icon": "$(paintcan)"
+      },
+      {
         "command": "omnicomment.editInVSCode",
         "title": "Edit Markdown in VS Code Text Editor",
         "category": "OmniComment",
@@ -449,6 +456,21 @@
           ],
           "default": "default",
           "description": "Visual UI style preset for inline comment boxes"
+        },
+        "omnicomment.commentBox.customStyle": {
+          "type": "object",
+          "default": {},
+          "description": "Custom visual overrides (colors, border radius, border width, shadow, padding) applied on top of the selected UI style preset",
+          "properties": {
+            "backgroundColor": { "type": "string", "description": "Card background hex color" },
+            "borderColor": { "type": "string", "description": "Card border hex color" },
+            "accentColor": { "type": "string", "description": "Primary button and focus accent hex color" },
+            "textColor": { "type": "string", "description": "Comment text hex color" },
+            "borderRadius": { "type": "number", "minimum": 0, "maximum": 24, "description": "Corner radius in pixels" },
+            "borderWidth": { "type": "number", "minimum": 0, "maximum": 6, "description": "Border thickness in pixels" },
+            "shadow": { "type": "string", "enum": ["preset", "none", "subtle", "medium", "elevated"] },
+            "padding": { "type": "string", "enum": ["preset", "compact", "normal", "spacious"] }
+          }
         },
         "omnicomment.commentBox.minWidth": {
           "type": "number",

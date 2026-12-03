@@ -13,6 +13,20 @@ export type CommentBoxStylePreset =
   | 'bordered'
   | 'high-contrast';
 
+export type CommentBoxShadowLevel = 'preset' | 'none' | 'subtle' | 'medium' | 'elevated';
+export type CommentBoxPaddingLevel = 'preset' | 'compact' | 'normal' | 'spacious';
+
+export interface CustomCommentBoxStyle {
+  backgroundColor?: string;
+  borderColor?: string;
+  accentColor?: string;
+  textColor?: string;
+  borderRadius?: number;
+  borderWidth?: number;
+  shadow?: CommentBoxShadowLevel;
+  padding?: CommentBoxPaddingLevel;
+}
+
 export interface CommentBoxConfig {
   widthMode: CommentBoxWidthMode;
   uiStyle: CommentBoxStylePreset;
@@ -24,6 +38,7 @@ export interface CommentBoxConfig {
   showThreadGuide: boolean;
   showResolved: boolean;
   defaultAuthor?: string;
+  customStyle?: CustomCommentBoxStyle;
 }
 
 export const DEFAULT_COMMENT_BOX_CONFIG: CommentBoxConfig = {
@@ -36,8 +51,74 @@ export const DEFAULT_COMMENT_BOX_CONFIG: CommentBoxConfig = {
   showAvatars: true,
   showThreadGuide: true,
   showResolved: true,
-  defaultAuthor: ''
+  defaultAuthor: '',
+  customStyle: {}
 };
+
+const SHADOW_CSS_MAP: Record<Exclude<CommentBoxShadowLevel, 'preset'>, string> = {
+  none: 'none',
+  subtle: '0 1px 4px rgba(0, 0, 0, 0.10)',
+  medium: '0 3px 12px rgba(0, 0, 0, 0.18)',
+  elevated: '0 6px 22px rgba(0, 0, 0, 0.28), 0 2px 6px rgba(0, 0, 0, 0.14)'
+};
+
+const PADDING_CSS_MAP: Record<Exclude<CommentBoxPaddingLevel, 'preset'>, string> = {
+  compact: '4px 8px',
+  normal: '8px 12px',
+  spacious: '12px 16px'
+};
+
+// Invariant: Sanitizes and clamps user-supplied custom comment box style overrides.
+// Why: Prevents malformed CSS values or extreme dimensions from breaking webview layout.
+// Example: normalizeCustomStyle({ borderRadius: 99, backgroundColor: '#fff' }) -> { borderRadius: 24, backgroundColor: '#fff' }
+export function normalizeCustomStyle(raw?: Partial<CustomCommentBoxStyle>): CustomCommentBoxStyle {
+  if (!raw || typeof raw !== 'object') {
+    return {};
+  }
+  const clean: CustomCommentBoxStyle = {};
+  const colorKeys: ('backgroundColor' | 'borderColor' | 'accentColor' | 'textColor')[] = [
+    'backgroundColor',
+    'borderColor',
+    'accentColor',
+    'textColor'
+  ];
+  for (const key of colorKeys) {
+    const val = raw[key];
+    if (typeof val === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(val.trim())) {
+      clean[key] = val.trim();
+    }
+  }
+  if (typeof raw.borderRadius === 'number' && Number.isFinite(raw.borderRadius)) {
+    clean.borderRadius = Math.max(0, Math.min(24, Math.round(raw.borderRadius)));
+  }
+  if (typeof raw.borderWidth === 'number' && Number.isFinite(raw.borderWidth)) {
+    clean.borderWidth = Math.max(0, Math.min(6, Math.round(raw.borderWidth)));
+  }
+  if (raw.shadow && ['preset', 'none', 'subtle', 'medium', 'elevated'].includes(raw.shadow) && raw.shadow !== 'preset') {
+    clean.shadow = raw.shadow;
+  }
+  if (raw.padding && ['preset', 'compact', 'normal', 'spacious'].includes(raw.padding) && raw.padding !== 'preset') {
+    clean.padding = raw.padding;
+  }
+  return clean;
+}
+
+// Invariant: Converts CustomCommentBoxStyle into CSS custom properties only for explicitly overridden fields.
+// Why: Preserves the underlying preset's defaults for any attribute the user did not override.
+// Example: resolveCustomStyleCssVars({ borderRadius: 16 }) -> { '--omni-custom-radius': '16px' }
+export function resolveCustomStyleCssVars(customStyle?: Partial<CustomCommentBoxStyle>): Record<string, string> {
+  const clean = normalizeCustomStyle(customStyle);
+  const vars: Record<string, string> = {};
+  if (clean.backgroundColor) vars['--omni-custom-bg'] = clean.backgroundColor;
+  if (clean.borderColor) vars['--omni-custom-border'] = clean.borderColor;
+  if (clean.accentColor) vars['--omni-custom-accent'] = clean.accentColor;
+  if (clean.textColor) vars['--omni-custom-text'] = clean.textColor;
+  if (clean.borderRadius !== undefined) vars['--omni-custom-radius'] = `${clean.borderRadius}px`;
+  if (clean.borderWidth !== undefined) vars['--omni-custom-border-width'] = `${clean.borderWidth}px`;
+  if (clean.shadow && clean.shadow !== 'preset') vars['--omni-custom-shadow'] = SHADOW_CSS_MAP[clean.shadow];
+  if (clean.padding && clean.padding !== 'preset') vars['--omni-custom-padding'] = PADDING_CSS_MAP[clean.padding];
+  return vars;
+}
 
 // Invariant: Resolves effective pixel dimensions and font size based on width density preset.
 // Why: Provides predictable, ergonomic footprints across compact, standard, wide, and custom user setups.

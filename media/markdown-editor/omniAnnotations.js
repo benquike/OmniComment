@@ -922,6 +922,37 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
   // Invariant: Merges new configuration updates, persists to localStorage, and updates UI.
   // Why: Guarantees instantaneous visual responsiveness when users adjust comment box settings.
   // Example: applyConfig({ widthMode: 'wide' }) immediately broadens cards and saves to localStorage.
+  function applyCustomStyleOverrides(el, cs) {
+    if (!el) return;
+    const style = cs && typeof cs === 'object' ? cs : {};
+    const shadowMap = {
+      none: 'none',
+      subtle: '0 1px 4px rgba(0, 0, 0, 0.10)',
+      medium: '0 3px 12px rgba(0, 0, 0, 0.18)',
+      elevated: '0 6px 22px rgba(0, 0, 0, 0.28), 0 2px 6px rgba(0, 0, 0, 0.14)'
+    };
+    const padMap = { compact: '4px 8px', normal: '8px 12px', spacious: '12px 16px' };
+    const entries = [
+      ['custom-bg', '--omni-custom-bg', style.backgroundColor],
+      ['custom-border', '--omni-custom-border', style.borderColor],
+      ['custom-accent', '--omni-custom-accent', style.accentColor],
+      ['custom-text', '--omni-custom-text', style.textColor],
+      ['custom-radius', '--omni-custom-radius', typeof style.borderRadius === 'number' ? style.borderRadius + 'px' : ''],
+      ['custom-bw', '--omni-custom-border-width', typeof style.borderWidth === 'number' ? style.borderWidth + 'px' : ''],
+      ['custom-shadow', '--omni-custom-shadow', style.shadow && shadowMap[style.shadow] ? shadowMap[style.shadow] : ''],
+      ['custom-padding', '--omni-custom-padding', style.padding && padMap[style.padding] ? padMap[style.padding] : '']
+    ];
+    for (const [attr, cssVar, val] of entries) {
+      if (val) {
+        el.setAttribute('data-' + attr, '1');
+        el.style.setProperty(cssVar, String(val));
+      } else {
+        el.removeAttribute('data-' + attr);
+        el.style.removeProperty(cssVar);
+      }
+    }
+  }
+
   function applyConfig(cfg) {
     if (!cfg || typeof cfg !== 'object') return;
     const prevShowResolved = commentBoxConfig.showResolved !== false;
@@ -1735,6 +1766,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
       zoneEl.style.setProperty('--omni-comment-max-width', `${dims.maxWidth}px`);
       zoneEl.style.setProperty('--omni-comment-font-size', `${dims.fontSize}px`);
       zoneEl.setAttribute('data-omni-style', commentBoxConfig.uiStyle || 'default');
+      applyCustomStyleOverrides(zoneEl, commentBoxConfig.customStyle);
 
       if (!commentBoxConfig.showAvatars) {
         zoneEl.classList.add('no-avatars');
@@ -1881,6 +1913,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
           </label>
         </div>
         <div class="omni-config-popover__footer">
+          <button type="button" class="omni-config-more-btn" data-action="open-ui-customizer">🎨 Customize UI...</button>
           <button type="button" class="omni-config-more-btn" data-action="open-full-settings">More settings...</button>
         </div>
       </div>
@@ -2399,6 +2432,13 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
           case 'close-config-popover':
             activeConfigPopoverZoneId = null;
             renderInlineZones();
+            break;
+          case 'open-ui-customizer':
+            activeConfigPopoverZoneId = null;
+            renderInlineZones();
+            if (window.vscodeEvent) {
+              window.vscodeEvent.emit('command', 'omnicomment.openUiCustomizer');
+            }
             break;
           case 'open-full-settings':
             activeConfigPopoverZoneId = null;
