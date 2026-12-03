@@ -102,6 +102,9 @@ export interface Reply {
   inReplyTo?: string;
 }
 
+export type AnnotationKind = 'comment' | 'highlight' | 'note' | 'bookmark';
+export type HighlightColor = 'yellow' | 'green' | 'blue' | 'pink' | 'purple';
+
 export interface Comment {
   id: string;
   anchor: CommentAnchor;
@@ -111,6 +114,12 @@ export interface Comment {
   updatedAt?: string;
   resolved?: boolean;
   orphaned?: boolean;
+  /** Annotation kind: threaded 'comment' (default), 1-click 'highlight', margin 'note', or 'bookmark'. */
+  kind?: AnnotationKind;
+  /** Highlight color token for highlights, notes, and anchored spans. */
+  highlightColor?: HighlightColor;
+  /** Optional user-defined tags for filtering and export across tools. */
+  tags?: string[];
   thumbsUp?: string[];
   replies?: Reply[];
   selector?: W3CTextQuoteSelector | W3CTextPositionSelector;
@@ -119,6 +128,9 @@ export interface Comment {
   /** File version metadata recorded when the comment was created or last re-anchored */
   fileVersion?: FileVersionInfo;
 }
+
+/** Alias for generalized annotations (comments, highlights, notes, bookmarks). */
+export type AnnotationRecord = Comment;
 
 export interface CommentData {
   version: number;

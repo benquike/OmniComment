@@ -1001,8 +1001,9 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
 
     switch (actionPayload.type) {
       case 'addComment': {
+        const kind = actionPayload.kind || 'comment';
         const content = (actionPayload.content || '').trim();
-        if (!content) return;
+        if (!content && kind !== 'highlight' && kind !== 'bookmark') return;
         const anchor = findAnchorInMarkdown(
           currentMd,
           actionPayload.anchorText || '',
@@ -1015,6 +1016,12 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
           author: cachedAuthor,
           createdAt: nowIso
         };
+        if (kind !== 'comment') {
+          newComment.kind = kind;
+        }
+        if (actionPayload.highlightColor) {
+          newComment.highlightColor = actionPayload.highlightColor;
+        }
         comments.push(newComment);
         focusedCommentId = newComment.id;
         collapsedComments.delete(newComment.id);
@@ -1182,25 +1189,104 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
     document.body.appendChild(gutterLayer);
   }
 
-  // 3. Floating Selection "💬 Comment" Chip on text selection
+  // 3. Floating Selection Bar (💬 Comment, 1-click Highlight swatches, 📝 Note, 🔖 Mark)
+  const selectionChipBar = document.createElement('div');
+  selectionChipBar.className = 'omni-selection-chip-bar';
+  selectionChipBar.hidden = true;
+
   const selectionChip = document.createElement('button');
   selectionChip.type = 'button';
   selectionChip.className = 'omni-selection-chip';
-  selectionChip.hidden = true;
   selectionChip.innerHTML = '💬 Comment';
   const onChipTrigger = e => {
     e.preventDefault();
     e.stopPropagation();
     const info = getEditorSelectionInfo();
     openAddCommentComposer(info.text, info.blockEl);
-    selectionChip.hidden = true;
+    selectionChipBar.hidden = true;
   };
   selectionChip.addEventListener('mousedown', e => {
     e.preventDefault();
     e.stopPropagation();
   });
   selectionChip.addEventListener('click', onChipTrigger);
-  document.body.appendChild(selectionChip);
+  selectionChipBar.appendChild(selectionChip);
+
+  for (const col of ['yellow', 'green', 'blue', 'pink']) {
+    const sw = document.createElement('button');
+    sw.type = 'button';
+    sw.className = 'omni-selection-swatch is-' + col;
+    sw.title = '1-click ' + col + ' highlight';
+    sw.setAttribute('data-omni-quick-hl', col);
+    sw.addEventListener('mousedown', e => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    sw.addEventListener('click', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      const info = getEditorSelectionInfo();
+      selectionChipBar.hidden = true;
+      if (info.text) {
+        applyLocalCommentAction({
+          type: 'addComment',
+          kind: 'highlight',
+          highlightColor: col,
+          anchorText: info.text,
+          occurrenceIndex: info.occurrenceIndex || 0,
+          content: ''
+        });
+      }
+    });
+    selectionChipBar.appendChild(sw);
+  }
+
+  const quickNoteBtn = document.createElement('button');
+  quickNoteBtn.type = 'button';
+  quickNoteBtn.className = 'omni-selection-action';
+  quickNoteBtn.textContent = '📝 Note';
+  quickNoteBtn.setAttribute('data-omni-quick-note', '1');
+  quickNoteBtn.addEventListener('mousedown', e => {
+    e.preventDefault();
+    e.stopPropagation();
+  });
+  quickNoteBtn.addEventListener('click', e => {
+    e.preventDefault();
+    e.stopPropagation();
+    const info = getEditorSelectionInfo();
+    selectionChipBar.hidden = true;
+    openAddCommentComposer(info.text, info.blockEl, 'note');
+  });
+  selectionChipBar.appendChild(quickNoteBtn);
+
+  const quickMarkBtn = document.createElement('button');
+  quickMarkBtn.type = 'button';
+  quickMarkBtn.className = 'omni-selection-action';
+  quickMarkBtn.textContent = '🔖 Mark';
+  quickMarkBtn.setAttribute('data-omni-quick-mark', '1');
+  quickMarkBtn.addEventListener('mousedown', e => {
+    e.preventDefault();
+    e.stopPropagation();
+  });
+  quickMarkBtn.addEventListener('click', e => {
+    e.preventDefault();
+    e.stopPropagation();
+    const info = getEditorSelectionInfo();
+    selectionChipBar.hidden = true;
+    if (info.text) {
+      applyLocalCommentAction({
+        type: 'addComment',
+        kind: 'bookmark',
+        highlightColor: 'purple',
+        anchorText: info.text,
+        occurrenceIndex: info.occurrenceIndex || 0,
+        content: ''
+      });
+    }
+  });
+  selectionChipBar.appendChild(quickMarkBtn);
+
+  document.body.appendChild(selectionChipBar);
 
   function ensureToolbarCommentButton() {
     const toolbar = document.querySelector('.vditor-toolbar');
@@ -1978,6 +2064,15 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
             <span class="omni-inline-time">${escapeHtml(
               formatCompactTime(comment.createdAt)
             )}</span>
+            ${
+              comment.kind === 'highlight'
+                ? '<span class="omni-inline-status-badge is-highlight">🖍 Highlight</span>'
+                : comment.kind === 'note'
+                  ? '<span class="omni-inline-status-badge is-note">📝 Note</span>'
+                  : comment.kind === 'bookmark'
+                    ? '<span class="omni-inline-status-badge is-bookmark">🔖 Mark</span>'
+                    : ''
+            }
             ${
               comment.resolved
                 ? '<span class="omni-inline-status-badge is-resolved">Resolved</span>'
@@ -3256,7 +3351,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
   // Example: isInsideAnnotationOverlay(zonesLayerChild) => true.
   function isInsideAnnotationOverlay(target) {
     if (!target) return false;
-    if (zonesLayer.contains(target) || selectionChip.contains(target)) {
+    if (zonesLayer.contains(target) || selectionChipBar.contains(target)) {
       return true;
     }
     return Boolean(gutterLayer && gutterLayer.contains(target));
@@ -3370,12 +3465,12 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
     const selection = document.getSelection();
     const contentRoot = getContentRoot();
     if (!hasNonEmptyContentSelection(selection, contentRoot)) {
-      selectionChip.hidden = true;
+      selectionChipBar.hidden = true;
       return;
     }
     const text = extractCleanSelectionText(selection);
     if (!text) {
-      selectionChip.hidden = true;
+      selectionChipBar.hidden = true;
       return;
     }
     const blockEl = resolveBlockElement(selection.anchorNode, contentRoot);
@@ -3390,17 +3485,17 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
       }
     }
     if (!rect || (rect.width === 0 && rect.height === 0)) {
-      selectionChip.hidden = true;
+      selectionChipBar.hidden = true;
       return;
     }
-    selectionChip.hidden = false;
-    const top = Math.max(44, rect.top - 32);
+    selectionChipBar.hidden = false;
+    const top = Math.max(44, rect.top - 36);
     const left = Math.min(
-      window.innerWidth - 130,
+      window.innerWidth - 260,
       Math.max(12, rect.right - 30)
     );
-    selectionChip.style.top = `${top}px`;
-    selectionChip.style.left = `${left}px`;
+    selectionChipBar.style.top = `${top}px`;
+    selectionChipBar.style.left = `${left}px`;
   }
 
   document.addEventListener('mouseup', () => {

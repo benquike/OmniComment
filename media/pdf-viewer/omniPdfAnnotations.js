@@ -112,6 +112,7 @@
   let hostConnected = false;
   const collapsed = new Set();
   let customStyle = {};
+  let kindFilter = 'all'; // 'all' | 'comment' | 'highlight' | 'note' | 'bookmark'
   const draftReplies = new Map(); // commentId -> { text, targetId }
   const cardHeights = new Map();
 
@@ -220,6 +221,7 @@
               (c.id === hoveredId && c.id !== focusedId ? ' is-hovered' : '') +
               (c.id === '__draft' ? ' is-draft' : '');
             hl.dataset.commentId = c.id;
+            hl.dataset.hlColor = c.highlightColor || 'yellow';
             hl.style.left = r.x * 100 + '%';
             hl.style.top = r.y * 100 + '%';
             hl.style.width = r.w * 100 + '%';
@@ -285,37 +287,87 @@
     return out;
   }
 
-  // ---------- selection chip ----------
+  // ---------- selection chip bar (Comment, 1-click Highlight colors, Margin Note, Bookmark) ----------
+  const chipBar = document.createElement('div');
+  chipBar.className = 'omni-pdf-chip-bar';
+  chipBar.hidden = true;
+
   const chip = document.createElement('button');
   chip.type = 'button';
   chip.className = 'omni-pdf-chip';
   chip.textContent = '💬 Comment';
-  chip.hidden = true;
   chip.addEventListener('mousedown', e => {
     e.preventDefault();
     e.stopPropagation();
     const anchor = selectionToAnchor();
-    chip.hidden = true;
-    if (anchor) startDraft(anchor);
+    chipBar.hidden = true;
+    if (anchor) startDraft(anchor, 'comment');
   });
-  document.body.appendChild(chip);
+  chipBar.appendChild(chip);
+
+  for (const color of ['yellow', 'green', 'blue', 'pink']) {
+    const sw = document.createElement('button');
+    sw.type = 'button';
+    sw.className = 'omni-pdf-chip-swatch is-' + color;
+    sw.title = '1-click ' + color + ' highlight';
+    sw.setAttribute('data-action', 'quick-highlight');
+    sw.setAttribute('data-color', color);
+    sw.addEventListener('mousedown', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      const anchor = selectionToAnchor();
+      chipBar.hidden = true;
+      if (anchor) createInstantAnnotation(anchor, 'highlight', color, '');
+    });
+    chipBar.appendChild(sw);
+  }
+
+  const noteBtn = document.createElement('button');
+  noteBtn.type = 'button';
+  noteBtn.className = 'omni-pdf-chip-action';
+  noteBtn.textContent = '📝 Note';
+  noteBtn.title = 'Add margin note';
+  noteBtn.addEventListener('mousedown', e => {
+    e.preventDefault();
+    e.stopPropagation();
+    const anchor = selectionToAnchor();
+    chipBar.hidden = true;
+    if (anchor) startDraft(anchor, 'note');
+  });
+  chipBar.appendChild(noteBtn);
+
+  const markBtn = document.createElement('button');
+  markBtn.type = 'button';
+  markBtn.className = 'omni-pdf-chip-action';
+  markBtn.textContent = '🔖 Mark';
+  markBtn.title = '1-click bookmark';
+  markBtn.addEventListener('mousedown', e => {
+    e.preventDefault();
+    e.stopPropagation();
+    const anchor = selectionToAnchor();
+    chipBar.hidden = true;
+    if (anchor) createInstantAnnotation(anchor, 'bookmark', 'purple', '');
+  });
+  chipBar.appendChild(markBtn);
+
+  document.body.appendChild(chipBar);
 
   function updateChip() {
     const anchor = regionMode ? null : selectionToAnchor();
     if (!anchor) {
-      chip.hidden = true;
+      chipBar.hidden = true;
       return;
     }
     const sel = document.getSelection();
     const rects = Array.from(sel.getRangeAt(0).getClientRects()).filter(r => r.width > 1);
     const last = rects[rects.length - 1];
     if (!last) {
-      chip.hidden = true;
+      chipBar.hidden = true;
       return;
     }
-    chip.hidden = false;
-    chip.style.top = Math.max(4, last.top - 34) + 'px';
-    chip.style.left = Math.min(window.innerWidth - PANEL_WIDTH - 120, Math.max(4, last.right - 40)) + 'px';
+    chipBar.hidden = false;
+    chipBar.style.top = Math.max(4, last.top - 36) + 'px';
+    chipBar.style.left = Math.min(window.innerWidth - PANEL_WIDTH - 240, Math.max(4, last.right - 40)) + 'px';
   }
   let chipTimer = null;
   document.addEventListener('selectionchange', () => {
@@ -434,6 +486,7 @@
   panel.innerHTML =
     '<div class="omni-pdf-panel__header">' +
     '<span class="omni-pdf-panel__title">💬 Comments <span class="omni-pdf-count"></span></span>' +
+    '<button type="button" class="omni-pdf-btn" data-action="cycle-kind-filter" title="Filter by kind (All / Comments / Highlights / Notes / Marks)">All</button>' +
     '<button type="button" class="omni-pdf-btn" data-action="toggle-resolved" title="Show or hide resolved comments">✓</button>' +
     '<button type="button" class="omni-pdf-btn" data-action="cycle-style" title="Cycle comment box UI style preset">◐</button>' +
     '<button type="button" class="omni-pdf-btn" data-action="toggle-collapse-all" title="Collapse or expand all comment cards">▾ All</button>' +
@@ -496,9 +549,37 @@
     panel.style.top = Math.max(0, top) + 'px';
   }
 
-  function startDraft(anchor) {
+  function createInstantAnnotation(anchor, annotationKind, highlightColor, content) {
+    const pageIndex = anchor.page - 1;
+    const c = {
+      id: generateId(),
+      kind: annotationKind,
+      highlightColor: highlightColor || 'yellow',
+      anchor: {
+        text: anchor.kind === 'region' ? '[Region on page ' + anchor.page + ']' : anchor.text,
+        startLine: pageIndex,
+        startChar: 0,
+        endLine: pageIndex,
+        endChar: 0,
+        pdf: { page: anchor.page, kind: anchor.kind, rects: anchor.rects }
+      },
+      content: content || '',
+      author,
+      createdAt: new Date().toISOString()
+    };
+    const sel = document.getSelection();
+    if (sel) sel.removeAllRanges();
+    comments.push(c);
+    focusedId = c.id;
+    render();
+    ensureCardVisibleInPanel(c.id);
+    renderConnectors();
+    save();
+  }
+
+  function startDraft(anchor, annotationKind) {
     const existingText = draft && draft.draftText ? draft.draftText : '';
-    draft = { ...anchor, draftText: existingText, hidden: false };
+    draft = { ...anchor, annotationKind: annotationKind || 'comment', draftText: existingText, hidden: false };
     replyState = null;
     focusedId = '__draft';
     const sel = document.getSelection();
@@ -548,6 +629,8 @@
 
   function threadHtml(c, initialY) {
     const isCollapsed = collapsed.has(c.id);
+    const kind = c.kind || 'comment';
+    const hlColor = c.highlightColor || 'yellow';
     const replies = c.replies || [];
     const quote = c.anchor?.pdf?.kind === 'region'
       ? '▭ Region on page ' + c.anchor.pdf.page
@@ -557,25 +640,41 @@
     const styleAttr = typeof initialY === 'number'
       ? ' style="transform: translateY(' + Math.round(initialY) + 'px);"'
       : '';
+    const kindBadge =
+      kind === 'highlight'
+        ? '<span class="omni-pdf-kind-badge is-highlight">🖍 Highlight</span>'
+        : kind === 'note'
+          ? '<span class="omni-pdf-kind-badge is-note">📝 Note</span>'
+          : kind === 'bookmark'
+            ? '<span class="omni-pdf-kind-badge is-bookmark">🔖 Mark</span>'
+            : '';
     return (
       '<div class="omni-pdf-card' + (c.id === focusedId ? ' is-focused' : '') + (c.resolved ? ' is-resolved' : '') +
-      (isCollapsed ? ' is-collapsed' : '') + '" data-comment-id="' + escapeHtml(c.id) + '"' + styleAttr + '>' +
+      (isCollapsed ? ' is-collapsed' : '') + '" data-kind="' + escapeHtml(kind) + '" data-hl-color="' + escapeHtml(hlColor) + '" data-comment-id="' + escapeHtml(c.id) + '"' + styleAttr + '>' +
       '<div class="omni-pdf-card__head" data-action="focus" data-comment-id="' + escapeHtml(c.id) + '">' +
       '<span class="omni-pdf-avatar">' + escapeHtml(initial(c.author)) + '</span>' +
       '<span class="omni-pdf-author">' + escapeHtml(c.author) + '</span>' +
       '<span class="omni-pdf-time">' + escapeHtml(formatTime(c.createdAt)) + '</span>' +
+      kindBadge +
       (c.resolved ? '<span class="omni-pdf-badge">Resolved</span>' : '') +
       '<span class="omni-pdf-actions">' +
-      '<button class="omni-pdf-icon" data-action="reply" data-comment-id="' + escapeHtml(c.id) + '" title="Reply">↩</button>' +
+      (kind === 'comment' ? '<button class="omni-pdf-icon" data-action="reply" data-comment-id="' + escapeHtml(c.id) + '" title="Reply">↩</button>' : '') +
       editButtonHtml(c.id, null) +
-      '<button class="omni-pdf-icon" data-action="resolve" data-comment-id="' + escapeHtml(c.id) + '" title="' + (c.resolved ? 'Reopen' : 'Resolve') + '">' + (c.resolved ? '↺' : '✓') + '</button>' +
-      '<button class="omni-pdf-icon is-danger" data-action="delete" data-comment-id="' + escapeHtml(c.id) + '" title="Delete thread">🗑</button>' +
+      (kind === 'comment' ? '<button class="omni-pdf-icon" data-action="resolve" data-comment-id="' + escapeHtml(c.id) + '" title="' + (c.resolved ? 'Reopen' : 'Resolve') + '">' + (c.resolved ? '↺' : '✓') + '</button>' : '') +
+      '<button class="omni-pdf-icon is-danger" data-action="delete" data-comment-id="' + escapeHtml(c.id) + '" title="Delete">🗑</button>' +
       '<button class="omni-pdf-icon" data-action="collapse" data-comment-id="' + escapeHtml(c.id) + '" title="Collapse">' + (isCollapsed ? '▸' : '▾') + '</button>' +
       '</span></div>' +
       (isCollapsed
         ? ''
         : '<div class="omni-pdf-quote">' + quote + '</div>' +
-          bodyOrEditorHtml(c.id, null, c.content) +
+          (c.content || isEditingItem(c.id, null) ? bodyOrEditorHtml(c.id, null, c.content) : '') +
+          (kind === 'highlight' || kind === 'note'
+            ? '<div class="omni-pdf-color-row">' +
+              ['yellow', 'green', 'blue', 'pink', 'purple']
+                .map(col => '<button type="button" class="omni-pdf-color-dot is-' + col + (hlColor === col ? ' is-active' : '') + '" data-action="set-hl-color" data-comment-id="' + escapeHtml(c.id) + '" data-color="' + col + '" title="' + col + '"></button>')
+                .join('') +
+              '</div>'
+            : '') +
           (replies.length
             ? '<div class="omni-pdf-replies-list">' +
               replies
@@ -598,7 +697,9 @@
                 .join('') +
               '</div>'
             : '') +
-          (replyingHere
+          (kind !== 'comment'
+            ? ''
+            : replyingHere
             ? '<div class="omni-pdf-composer">' +
               (target
                 ? '<div class="omni-pdf-reply-quote">Replying to <b>@' + escapeHtml(target.author) + '</b>: “' + escapeHtml(snippet(target.content, 50)) + '” <button class="omni-pdf-icon" data-action="clear-target" data-comment-id="' + escapeHtml(c.id) + '" title="Reply to the whole thread">✕</button></div>'
@@ -824,7 +925,7 @@
     renderHighlights();
     layoutViewer();
     const visible = comments
-      .filter(c => showResolved || !c.resolved)
+      .filter(c => (showResolved || !c.resolved) && (kindFilter === 'all' || (c.kind || 'comment') === kindFilter))
       .slice()
       .sort((a, b) => {
         const pa = a.anchor?.pdf, pb = b.anchor?.pdf;
@@ -925,6 +1026,8 @@
     const pageIndex = draft.page - 1;
     const c = {
       id: generateId(),
+      kind: draft.annotationKind || 'comment',
+      highlightColor: draft.annotationKind === 'note' ? 'green' : 'yellow',
       anchor: {
         text: draft.kind === 'region' ? '[Region on page ' + draft.page + ']' : draft.text,
         startLine: pageIndex,
@@ -1021,6 +1124,27 @@
     const id = btn.getAttribute('data-comment-id');
     const c = comments.find(x => x.id === id);
     switch (action) {
+      case 'cycle-kind-filter': {
+        const order = ['all', 'comment', 'highlight', 'note', 'bookmark'];
+        kindFilter = order[(order.indexOf(kindFilter) + 1) % order.length];
+        const filterBtn = panel.querySelector('[data-action="cycle-kind-filter"]');
+        if (filterBtn) {
+          const labels = { all: 'All', comment: '💬', highlight: '🖍', note: '📝', bookmark: '🔖' };
+          filterBtn.textContent = labels[kindFilter] || 'All';
+        }
+        render();
+        return;
+      }
+      case 'set-hl-color': {
+        const c = comments.find(x => x.id === commentId);
+        const col = btn.getAttribute('data-color');
+        if (c && col) {
+          c.highlightColor = col;
+          render();
+          save();
+        }
+        return;
+      }
       case 'toggle-resolved':
         showResolved = !showResolved;
         try {

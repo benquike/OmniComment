@@ -610,6 +610,41 @@
       }
       check(seen.size === 9, 'expected 9 unique PDF UI style presets, got ' + seen.size);
     });
+
+    await scenario('1-click highlight swatch, bookmark, and kind filter work in PDF', async () => {
+      await hostLoad([]);
+      selectSpanText(textSpans()[0], 10);
+      await sleep(120);
+      const greenSwatch = $('[data-action="quick-highlight"][data-color="green"]');
+      check(greenSwatch && !$('.omni-pdf-chip-bar').hidden, 'quick-highlight swatch not visible');
+      greenSwatch.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      await sleep(120);
+      check(lastSavedComments().length === 1 && lastSavedComments()[0].kind === 'highlight' && lastSavedComments()[0].highlightColor === 'green', '1-click highlight did not save with kind=highlight & color=green');
+      check($('.omni-pdf-hl[data-hl-color="green"]'), 'green highlight rect not rendered');
+
+      selectSpanText(textSpans()[1], 10);
+      await sleep(120);
+      const markBtn = Array.from(document.querySelectorAll('.omni-pdf-chip-action')).find(b => b.textContent.includes('Mark'));
+      check(markBtn, 'Mark button missing');
+      markBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      await sleep(120);
+      check(lastSavedComments().length === 2 && lastSavedComments()[1].kind === 'bookmark', '1-click bookmark did not save');
+
+      const filterBtn = $('[data-action="cycle-kind-filter"]');
+      filterBtn.click(); // -> comment (0)
+      await sleep(80);
+      check(state().cardCount === 0, 'comment filter should show 0 cards');
+      filterBtn.click(); // -> highlight (1)
+      await sleep(80);
+      check(state().cardCount === 1, 'highlight filter should show 1 card');
+      filterBtn.click(); // -> note (0)
+      filterBtn.click(); // -> bookmark (1)
+      await sleep(80);
+      check(state().cardCount === 1, 'bookmark filter should show 1 card');
+      filterBtn.click(); // -> all (2)
+      await sleep(80);
+      check(state().cardCount === 2, 'all filter should show 2 cards');
+    });
   }
 
   window.addEventListener('load', () =>

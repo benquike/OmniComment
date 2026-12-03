@@ -124,6 +124,15 @@ test('customizerHtml: renders WYSIWYG preview with all 9 presets and controls', 
   }
 });
 
+test('SDK: out/sdk/index.js loads cleanly without vscode dependency', () => {
+  const sdk = require(path.join(REPO, 'out', 'sdk', 'index.js'));
+  assert.equal(typeof sdk.AnchorEngine?.locateAnchor, 'function');
+  assert.equal(typeof sdk.openCommentStore, 'function');
+  assert.equal(typeof sdk.buildCustomizerHtml, 'function');
+  assert.equal(typeof sdk.resolveCustomStyleCssVars, 'function');
+  assert.ok(sdk.OMNI_COMMENT_PRESETS);
+});
+
 test('Presets: lookup falls back to default and every preset is listed', () => {
   assert.equal(getPresetConfig('nope'), OMNI_COMMENT_PRESETS.default);
   assert.equal(getPresetConfig(undefined), OMNI_COMMENT_PRESETS.default);

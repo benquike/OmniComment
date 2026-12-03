@@ -319,6 +319,20 @@
       await switchEditorMode('ir');
       check(state().visibleThreadCount === 3, 'comments lost after switching back from wysiwyg to ir');
     });
+
+    await scenario('1-click highlight and bookmark in Markdown selection bar', async () => {
+      const selOk = selectTextInDom('Bullet item alpha');
+      check(selOk, 'failed to select text for quick highlight');
+      document.dispatchEvent(new Event('mouseup'));
+      await sleep(80);
+      const sw = $('[data-omni-quick-hl="green"]');
+      check(sw && !$('.omni-selection-chip-bar').hidden, 'Markdown selection chip bar not visible');
+      sw.click();
+      await sleep(120);
+      const hlItem = lastSavedComments().find(c => c.kind === 'highlight' && c.highlightColor === 'green');
+      check(hlItem, '1-click green highlight not saved in Markdown');
+      check($('.omni-inline-status-badge.is-highlight'), 'highlight badge not rendered');
+    });
   }
 
   window.addEventListener('load', () =>

@@ -1597,29 +1597,70 @@ em[data-omni-inline-highlight="focused"],
     pointer-events: none;
 }
 
-.omni-selection-chip {
+.omni-selection-chip-bar {
     position: fixed;
     z-index: 16000;
-    padding: 4px 10px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 7px;
     border-radius: 999px;
-    border: 1px solid rgba(255, 190, 0, 0.75);
+    border: 1px solid rgba(255, 190, 0, 0.7);
     background: var(--panel-background-color, var(--vscode-editorWidget-background, #252526));
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+}
+
+.omni-selection-chip-bar[hidden] {
+    display: none !important;
+}
+
+.omni-selection-chip {
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: none;
+    background: transparent;
     color: var(--front-color, var(--vscode-editorWidget-foreground, #cccccc));
     font-family: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
     font-size: 12px;
     font-weight: 600;
     cursor: pointer;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
 }
 
-.omni-selection-chip[hidden] {
-    display: none !important;
-}
-
-.omni-selection-chip:hover {
+.omni-selection-chip:hover,
+.omni-selection-action:hover {
     background: var(--vscode-button-background, #0e639c);
     color: var(--vscode-button-foreground, #ffffff);
 }
+
+.omni-selection-action {
+    padding: 3px 7px;
+    border-radius: 999px;
+    border: none;
+    background: rgba(128, 128, 128, 0.16);
+    color: var(--front-color, var(--vscode-editorWidget-foreground, #cccccc));
+    font-family: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.omni-selection-swatch {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 1.5px solid rgba(255, 255, 255, 0.55);
+    cursor: pointer;
+    padding: 0;
+}
+
+.omni-selection-swatch.is-yellow { background: #facc15; }
+.omni-selection-swatch.is-green { background: #4ade80; }
+.omni-selection-swatch.is-blue { background: #60a5fa; }
+.omni-selection-swatch.is-pink { background: #f472b6; }
+
+.omni-inline-status-badge.is-highlight { background: rgba(250, 204, 21, 0.22); color: #eab308; }
+.omni-inline-status-badge.is-note { background: rgba(74, 222, 128, 0.22); color: #22c55e; }
+.omni-inline-status-badge.is-bookmark { background: rgba(192, 132, 252, 0.22); color: #a855f7; }
 
 /* Keep Vditor toolbar and its top-right Settings dropdown above inline comment overlay layers */
 .vditor-toolbar {

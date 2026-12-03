@@ -23,9 +23,49 @@ OmniComment is engineered to work out of the box with zero initial configuration
 
 ---
 
-## 1. Preset Profiles
+## 1. Comment Box UI Styles & WYSIWYG Customization
 
-OmniComment provides 5 purpose-built presets tailoring UI density, storage, and workflow:
+### Ways to Configure the UI
+1. **WYSIWYG UI Customizer (Recommended):**
+   - Run **`OmniComment: Open WYSIWYG UI Customizer...`** (`omnicomment.openUiCustomizer`) from the Command Palette, **or** click the **⚙** gear icon on any Markdown comment box and choose **🎨 Customize UI...**.
+   - Interactively pick any of the **9 preset styles**, override colors (background, border, accent, text), adjust corner radius, border width, shadow, padding, width mode, font size, and toggles (`showAvatars`, `showThreadGuide`, `showResolved`, `enableMarkdown`), preview on Light/Dark/VS Code backdrops, and click **Save & Apply** to update all open Markdown and PDF editors immediately.
+2. **In-Editor Quick Controls:**
+   - **Markdown Editor:** Click the **⚙** gear button in any comment card header to switch **UI Style**, **Size/Width**, **Font Size**, and **Show resolved comments**.
+   - **PDF Viewer:** Use the margin header buttons: **`◐`** cycles UI style presets, **`✓`** toggles resolved comments, and **`All`** filters by annotation kind (`All` / `💬` / `🖍` / `📝` / `🔖`).
+3. **Command Palette QuickPick:** Run **`OmniComment: Configure Comment Box...`** (`omnicomment.configureCommentBox`).
+4. **`settings.json`:**
+
+```json
+{
+  "omnicomment.commentBox.uiStyle": "google-docs",
+  "omnicomment.commentBox.widthMode": "standard",
+  "omnicomment.commentBox.showResolved": true,
+  "omnicomment.commentBox.customStyle": {
+    "borderRadius": 12,
+    "shadow": "medium"
+  }
+}
+```
+
+### Built-in Comment Box UI Style Presets (`omnicomment.commentBox.uiStyle`)
+
+| Preset ID | Label | Visual Style |
+| :--- | :--- | :--- |
+| `default` | Default | Standard VS Code editor widget card |
+| `google-docs` | Google Docs | Rounded elevated card (`12px`), seamless borderless header, circular avatars, `#fbbc04` quote accent, `#1a73e8` pill buttons |
+| `notion` | Notion | Airy flat card with hairline border and understated inline chrome |
+| `github` | GitHub PR | Structured review card with tinted header bar and `#238636` green primary action |
+| `sticky-note` | Sticky Note | Warm butter-amber note card with soft drop shadow |
+| `glass` | Glass | Translucent frosted-glass card with `backdrop-filter: blur(12px)` and luminous border |
+| `minimal` | Minimal | Flat, borderless inline card with compact chrome |
+| `bordered` | Bordered | Crisp left accent stripe and structured framing |
+| `high-contrast` | High Contrast | Bold borders and high-legibility header separation |
+
+---
+
+## 2. Workflow Preset Profiles
+
+OmniComment provides 6 workflow presets tailoring UI density, storage, and behavior:
 
 | Preset Name | Best For | Storage Adapter | UI Density | Key Behavior |
 | :--- | :--- | :--- | :--- | :--- |

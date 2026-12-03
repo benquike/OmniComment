@@ -47,7 +47,8 @@ flowchart TD
 | **[Comprehensive API Reference](API_REFERENCE.md)** | Complete formal specification of data structures (`Comment`, `Reply`, `CommentAnchor`, `FileVersionInfo`), VS Code commands, `AnchorEngine`, SQLite storage (`omnicomment.db`), and web component attributes. | API Integrators, Plugin Authors |
 | **[AI Agent API Guide](AGENT_API.md)** | Dedicated manual for LLMs and autonomous agents across all 4 surfaces: CLI (`bin/omnicomment`), MCP server (`bin/omnicomment-mcp`), VS Code commands (`omnicomment.agent.*`), and Agent Skill (`skills/omnicomment/SKILL.md`). | AI Agent Developers, LLM Tool Builders |
 | **[Integration Guide](INTEGRATION_GUIDE.md)** | Instructions for integrating OmniComment into static site generators (Docusaurus, VitePress, Hugo), documentation hubs, and external frameworks. | Web Authors, Technical Writers |
-| **[Configuration & Presets](CONFIGURATION_PRESETS.md)** | Detailed specifications for the 5 built-in presets (`documentation-site`, `git-file-review`, `browser-annotator`, `team-collaboration`, `ai-agent-reviewer`). | End Users, System Administrators |
+| **[Configuration & Presets](CONFIGURATION_PRESETS.md)** | Detailed guide to the **WYSIWYG UI Customizer**, all **9 comment box UI style presets** (`google-docs`, `notion`, `github`, `sticky-note`, `glass`, etc.), `showResolved` / `customStyle` settings, and workflow presets. | End Users, System Administrators |
+| **[Reusable Headless SDK](../src/sdk/README.md)** | Zero-`vscode`-dependency SDK (`AnchorEngine`, `openCommentStore`, `AnnotationRecord` with `comment`/`highlight`/`note`/`bookmark`, `buildCustomizerHtml`) for embedding OmniComment in external tools. | Tool Builders, Integrators |
 | **[Architecture & Data Model](ARCHITECTURE.md)** | Deep-dive architectural specification, monorepo package layout, 3-tier fuzzy anchoring mathematics, and storage block design. | Core Contributors, Architects |
 
 ---
