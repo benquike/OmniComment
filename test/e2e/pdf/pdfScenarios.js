@@ -641,9 +641,35 @@
       filterBtn.click(); // -> bookmark (1)
       await sleep(80);
       check(state().cardCount === 1, 'bookmark filter should show 1 card');
+      filterBtn.click(); // -> ink (0)
+      await sleep(80);
+      check(state().cardCount === 0, 'ink filter should show 0 cards');
       filterBtn.click(); // -> all (2)
       await sleep(80);
       check(state().cardCount === 2, 'all filter should show 2 cards');
+    });
+
+    await scenario('stylus pen PointerEvent draws and saves an ink annotation on PDF page', async () => {
+      await hostLoad([]);
+      const page = document.querySelector('#viewer .page[data-page-number="1"]');
+      const pr = page.getBoundingClientRect();
+      page.dispatchEvent(new PointerEvent('pointerdown', {
+        bubbles: true, cancelable: true, pointerType: 'pen', pointerId: 7,
+        clientX: pr.left + pr.width * 0.2, clientY: pr.top + pr.height * 0.2, pressure: 0.7
+      }));
+      document.dispatchEvent(new PointerEvent('pointermove', {
+        bubbles: true, cancelable: true, pointerType: 'pen', pointerId: 7,
+        clientX: pr.left + pr.width * 0.4, clientY: pr.top + pr.height * 0.3, pressure: 0.85
+      }));
+      document.dispatchEvent(new PointerEvent('pointerup', {
+        bubbles: true, cancelable: true, pointerType: 'pen', pointerId: 7
+      }));
+      await sleep(120);
+      const saved = lastSavedComments();
+      check(saved.length === 1 && saved[0].kind === 'ink', 'stylus stroke did not save as kind=ink');
+      check(saved[0].anchor?.pdf?.strokes?.length === 1 && saved[0].anchor.pdf.strokes[0].points.length >= 2, 'ink strokes missing points');
+      check($('.omni-pdf-ink-path'), 'ink SVG path not rendered on PDF page');
+      check($('.omni-pdf-kind-badge.is-ink'), 'ink badge not rendered in card');
     });
   }
 

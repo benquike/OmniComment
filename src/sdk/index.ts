@@ -29,11 +29,23 @@ export {
   CommentData,
   FileVersionInfo,
   HighlightColor,
+  InkPoint,
+  InkStroke,
   PdfCommentAnchor,
   PdfRect,
   Reply,
   StoredFileComments
 } from '../core/types';
+export {
+  computeInkBoundingRect,
+  computePressureWidth,
+  createStylusStrokeRecorder,
+  inkStrokeToSvgPath,
+  normalizePointerPoint,
+  simplifyInkPoints,
+  StylusRecorderOptions,
+  SurfaceRect
+} from './stylus';
 export { ICommentStore, openCommentStore } from '../storage/CommentStore';
 
 /**

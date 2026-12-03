@@ -112,7 +112,8 @@
   let hostConnected = false;
   const collapsed = new Set();
   let customStyle = {};
-  let kindFilter = 'all'; // 'all' | 'comment' | 'highlight' | 'note' | 'bookmark'
+  let kindFilter = 'all'; // 'all' | 'comment' | 'highlight' | 'note' | 'bookmark' | 'ink'
+  let penMode = false;
   const draftReplies = new Map(); // commentId -> { text, targetId }
   const cardHeights = new Map();
 
@@ -207,11 +208,34 @@
     withL10nPaused(() => {
       document.querySelectorAll('#viewer .page[data-page-number]').forEach(page => {
         const overlay = ensureOverlay(page);
-        overlay.querySelectorAll('.omni-pdf-hl').forEach(n => n.remove());
+        overlay.querySelectorAll('.omni-pdf-hl, .omni-pdf-ink-svg').forEach(n => n.remove());
         const pageNumber = Number(page.getAttribute('data-page-number'));
         const items = comments.filter(c => !c.resolved && c.anchor && c.anchor.pdf && c.anchor.pdf.page === pageNumber);
         if (draft && draft.page === pageNumber) items.push({ id: '__draft', anchor: { pdf: draft } });
         for (const c of items) {
+          if (c.anchor.pdf.strokes && c.anchor.pdf.strokes.length) {
+            const inkSvg = document.createElementNS(svgNS, 'svg');
+            inkSvg.setAttribute('class', 'omni-pdf-ink-svg');
+            inkSvg.setAttribute('viewBox', '0 0 1000 1000');
+            inkSvg.setAttribute('preserveAspectRatio', 'none');
+            inkSvg.dataset.commentId = c.id;
+            for (const s of c.anchor.pdf.strokes) {
+              const pts = s.points || [];
+              if (!pts.length) continue;
+              let d = 'M ' + (pts[0].x * 1000).toFixed(1) + ' ' + (pts[0].y * 1000).toFixed(1);
+              for (let i = 1; i < pts.length; i++) {
+                d += ' L ' + (pts[i].x * 1000).toFixed(1) + ' ' + (pts[i].y * 1000).toFixed(1);
+              }
+              const path = document.createElementNS(svgNS, 'path');
+              path.setAttribute('class', 'omni-pdf-ink-path' + (c.id === focusedId ? ' is-focused' : ''));
+              path.setAttribute('d', d);
+              path.setAttribute('stroke', s.color || '#ef4444');
+              path.setAttribute('stroke-width', String((s.width || 2.5) * 1.5));
+              inkSvg.appendChild(path);
+            }
+            overlay.appendChild(inkSvg);
+            continue;
+          }
           for (const r of c.anchor.pdf.rects || []) {
             const hl = document.createElement('div');
             hl.className =
@@ -375,6 +399,100 @@
     chipTimer = setTimeout(updateChip, 60);
   });
 
+  // ---------- stylus / pen ink drawing (pointerType === 'pen' or Pen toggle) ----------
+  let inkDrawing = null; // { page, pr, overlay, svg, path, points }
+  document.addEventListener(
+    'pointerdown',
+    e => {
+      if (e.target.closest('#omni-pdf-panel') || e.target.closest('.omni-pdf-chip-bar')) return;
+      const isStylus = e.pointerType === 'pen';
+      if (!isStylus && !penMode) return;
+      if (!isStylus && e.button !== 0) return;
+      const page = e.target.closest && e.target.closest('#viewer .page[data-page-number]');
+      if (!page) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const overlay = ensureOverlay(page);
+      const pr = page.getBoundingClientRect();
+      const clamp01 = v => Math.max(0, Math.min(1, v));
+      const pt = {
+        x: Number(clamp01((e.clientX - pr.left) / pr.width).toFixed(5)),
+        y: Number(clamp01((e.clientY - pr.top) / pr.height).toFixed(5))
+      };
+      if (typeof e.pressure === 'number' && e.pressure > 0) pt.pressure = Number(clamp01(e.pressure).toFixed(3));
+      const svg = document.createElementNS(svgNS, 'svg');
+      svg.setAttribute('class', 'omni-pdf-ink-svg is-draft');
+      svg.setAttribute('viewBox', '0 0 1000 1000');
+      svg.setAttribute('preserveAspectRatio', 'none');
+      const path = document.createElementNS(svgNS, 'path');
+      path.setAttribute('class', 'omni-pdf-ink-path');
+      path.setAttribute('stroke', '#ef4444');
+      path.setAttribute('stroke-width', '3.5');
+      path.setAttribute('d', 'M ' + (pt.x * 1000).toFixed(1) + ' ' + (pt.y * 1000).toFixed(1));
+      svg.appendChild(path);
+      overlay.appendChild(svg);
+      inkDrawing = { page, pr, svg, path, points: [pt] };
+    },
+    true
+  );
+  document.addEventListener('pointermove', e => {
+    if (!inkDrawing) return;
+    const { pr, path, points } = inkDrawing;
+    const clamp01 = v => Math.max(0, Math.min(1, v));
+    const pt = {
+      x: Number(clamp01((e.clientX - pr.left) / pr.width).toFixed(5)),
+      y: Number(clamp01((e.clientY - pr.top) / pr.height).toFixed(5))
+    };
+    if (typeof e.pressure === 'number' && e.pressure > 0) pt.pressure = Number(clamp01(e.pressure).toFixed(3));
+    points.push(pt);
+    const d = points
+      .map((p, idx) => (idx === 0 ? 'M ' : 'L ') + (p.x * 1000).toFixed(1) + ' ' + (p.y * 1000).toFixed(1))
+      .join(' ');
+    path.setAttribute('d', d);
+  });
+  const finishInkDrawing = () => {
+    if (!inkDrawing) return;
+    const { page, svg, points } = inkDrawing;
+    inkDrawing = null;
+    svg.remove();
+    if (!points.length) return;
+    const pageNumber = Number(page.getAttribute('data-page-number'));
+    const xs = points.map(p => p.x);
+    const ys = points.map(p => p.y);
+    const minX = Math.min(...xs);
+    const minY = Math.min(...ys);
+    const bbox = {
+      x: minX,
+      y: minY,
+      w: Math.max(0.01, Math.max(...xs) - minX),
+      h: Math.max(0.01, Math.max(...ys) - minY)
+    };
+    const stroke = { color: '#ef4444', width: 2.5, tool: 'pen', points };
+    const c = {
+      id: generateId(),
+      kind: 'ink',
+      highlightColor: 'pink',
+      anchor: {
+        text: '[Ink annotation on page ' + pageNumber + ']',
+        startLine: pageNumber - 1,
+        startChar: 0,
+        endLine: pageNumber - 1,
+        endChar: 0,
+        pdf: { page: pageNumber, kind: 'ink', rects: [bbox], strokes: [stroke] }
+      },
+      content: '',
+      author,
+      createdAt: new Date().toISOString()
+    };
+    comments.push(c);
+    focusedId = c.id;
+    render();
+    ensureCardVisibleInPanel(c.id);
+    save();
+  };
+  document.addEventListener('pointerup', finishInkDrawing);
+  document.addEventListener('pointercancel', finishInkDrawing);
+
   // ---------- region drawing ----------
   let drawing = null; // { page, overlay, startX, startY, box }
   document.addEventListener(
@@ -491,6 +609,7 @@
     '<button type="button" class="omni-pdf-btn" data-action="cycle-style" title="Cycle comment box UI style preset">◐</button>' +
     '<button type="button" class="omni-pdf-btn" data-action="toggle-collapse-all" title="Collapse or expand all comment cards">▾ All</button>' +
     '<button type="button" class="omni-pdf-btn" data-action="toggle-region" title="Comment on a rectangular region (or Alt+drag on a page)">▭ Region</button>' +
+    '<button type="button" class="omni-pdf-btn" data-action="toggle-pen" title="Draw with stylus / pen on page">✒ Pen</button>' +
     '<button type="button" class="omni-pdf-btn" data-action="toggle-panel" title="Hide/show the comment margin">⇥</button>' +
     '</div><div class="omni-pdf-warning">⚠ OmniComment is not connected yet. Restart VS Code once (fully quit and reopen) so comments on this PDF can be saved.</div>' +
     '<div class="omni-pdf-panel__cards"></div>';
@@ -647,7 +766,9 @@
           ? '<span class="omni-pdf-kind-badge is-note">📝 Note</span>'
           : kind === 'bookmark'
             ? '<span class="omni-pdf-kind-badge is-bookmark">🔖 Mark</span>'
-            : '';
+            : kind === 'ink'
+              ? '<span class="omni-pdf-kind-badge is-ink">✒ Ink</span>'
+              : '';
     return (
       '<div class="omni-pdf-card' + (c.id === focusedId ? ' is-focused' : '') + (c.resolved ? ' is-resolved' : '') +
       (isCollapsed ? ' is-collapsed' : '') + '" data-kind="' + escapeHtml(kind) + '" data-hl-color="' + escapeHtml(hlColor) + '" data-comment-id="' + escapeHtml(c.id) + '"' + styleAttr + '>' +
@@ -1125,16 +1246,21 @@
     const c = comments.find(x => x.id === id);
     switch (action) {
       case 'cycle-kind-filter': {
-        const order = ['all', 'comment', 'highlight', 'note', 'bookmark'];
+        const order = ['all', 'comment', 'highlight', 'note', 'bookmark', 'ink'];
         kindFilter = order[(order.indexOf(kindFilter) + 1) % order.length];
         const filterBtn = panel.querySelector('[data-action="cycle-kind-filter"]');
         if (filterBtn) {
-          const labels = { all: 'All', comment: '💬', highlight: '🖍', note: '📝', bookmark: '🔖' };
+          const labels = { all: 'All', comment: '💬', highlight: '🖍', note: '📝', bookmark: '🔖', ink: '✒' };
           filterBtn.textContent = labels[kindFilter] || 'All';
         }
         render();
         return;
       }
+      case 'toggle-pen':
+        penMode = !penMode;
+        btn.classList.toggle('is-active', penMode);
+        document.querySelectorAll('.omni-pdf-overlay').forEach(o => o.classList.toggle('is-pen-mode', penMode));
+        return;
       case 'set-hl-color': {
         const c = comments.find(x => x.id === commentId);
         const col = btn.getAttribute('data-color');

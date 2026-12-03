@@ -130,7 +130,48 @@ test('SDK: out/sdk/index.js loads cleanly without vscode dependency', () => {
   assert.equal(typeof sdk.openCommentStore, 'function');
   assert.equal(typeof sdk.buildCustomizerHtml, 'function');
   assert.equal(typeof sdk.resolveCustomStyleCssVars, 'function');
+  assert.equal(typeof sdk.createStylusStrokeRecorder, 'function');
   assert.ok(sdk.OMNI_COMMENT_PRESETS);
+
+  // Stylus normalization, simplification, pressure width, SVG path, and bounding box
+  const pt = sdk.normalizePointerPoint(150, 250, { left: 100, top: 100, width: 200, height: 300 }, 0.75, 12, -8);
+  assert.deepEqual(pt, { x: 0.25, y: 0.5, pressure: 0.75, tiltX: 12, tiltY: -8 });
+
+  const collinear = [
+    { x: 0.1, y: 0.1, pressure: 0.5 },
+    { x: 0.2, y: 0.2, pressure: 0.5 },
+    { x: 0.3, y: 0.3, pressure: 0.5 }
+  ];
+  const simplified = sdk.simplifyInkPoints(collinear, 0.002);
+  assert.equal(simplified.length, 2);
+
+  assert.equal(sdk.computePressureWidth(2.5, [{ x: 0, y: 0, pressure: 1.0 }]), 3.5);
+  const pathStr = sdk.inkStrokeToSvgPath({ color: '#ef4444', width: 2.5, points: collinear }, 1000, 1000);
+  assert.ok(pathStr.startsWith('M 100.0 100.0 Q '));
+  const bbox = sdk.computeInkBoundingRect([{ color: '#ef4444', width: 2, points: collinear }]);
+  assert.deepEqual(bbox, { x: 0.1, y: 0.1, w: 0.2, h: 0.2 });
+
+  // Stylus recorder captures pointerType === 'pen' and ignores mouse when allowAllPointers is false
+  const listeners = {};
+  let completed = null;
+  const rec = sdk.createStylusStrokeRecorder({
+    target: {
+      addEventListener: (t, fn) => { listeners[t] = fn; },
+      removeEventListener: (t) => { delete listeners[t]; },
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 })
+    },
+    onStrokeComplete: s => { completed = s; }
+  });
+  listeners.pointerdown({ pointerType: 'mouse', pointerId: 1, button: 0, clientX: 10, clientY: 10 });
+  listeners.pointerup({ pointerType: 'mouse', pointerId: 1 });
+  assert.equal(completed, null, 'mouse should be ignored when allowAllPointers is false');
+
+  listeners.pointerdown({ pointerType: 'pen', pointerId: 2, clientX: 10, clientY: 20, pressure: 0.6 });
+  listeners.pointermove({ pointerType: 'pen', pointerId: 2, clientX: 50, clientY: 60, pressure: 0.8 });
+  listeners.pointerup({ pointerType: 'pen', pointerId: 2 });
+  assert.equal(completed.points.length, 2);
+  assert.equal(completed.points[0].pressure, 0.6);
+  rec.dispose();
 });
 
 test('Presets: lookup falls back to default and every preset is listed', () => {

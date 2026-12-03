@@ -530,6 +530,29 @@ body.vscode-light #omni-pdf-panel[data-omni-style='sticky-note'] .omni-pdf-card 
 .omni-pdf-kind-badge.is-highlight { background: rgba(250, 204, 21, 0.22); color: #eab308; }
 .omni-pdf-kind-badge.is-note { background: rgba(74, 222, 128, 0.22); color: #22c55e; }
 .omni-pdf-kind-badge.is-bookmark { background: rgba(192, 132, 252, 0.22); color: #a855f7; }
+.omni-pdf-kind-badge.is-ink { background: rgba(239, 68, 68, 0.22); color: #ef4444; }
+
+.omni-pdf-overlay.is-pen-mode {
+  pointer-events: auto;
+  cursor: crosshair;
+  touch-action: none;
+}
+.omni-pdf-ink-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+.omni-pdf-ink-path {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.omni-pdf-ink-path.is-focused {
+  filter: drop-shadow(0 0 3px rgba(239, 68, 68, 0.7));
+}
 
 .omni-pdf-hl[data-hl-color='green'] { background: rgba(74, 222, 128, 0.34); }
 .omni-pdf-hl[data-hl-color='blue'] { background: rgba(96, 165, 250, 0.34); }

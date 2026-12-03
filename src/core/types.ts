@@ -14,13 +14,35 @@ export interface PdfRect {
   h: number;
 }
 
+export interface InkPoint {
+  /** Normalized horizontal coordinate in [0, 1] */
+  x: number;
+  /** Normalized vertical coordinate in [0, 1] */
+  y: number;
+  /** Stylus pressure in [0, 1] when reported by PointerEvent */
+  pressure?: number;
+  /** Stylus X tilt in degrees [-90, 90] */
+  tiltX?: number;
+  /** Stylus Y tilt in degrees [-90, 90] */
+  tiltY?: number;
+}
+
+export interface InkStroke {
+  color: string;
+  width: number;
+  points: InkPoint[];
+  tool?: 'pen' | 'highlighter';
+}
+
 export interface PdfCommentAnchor {
   /** 1-based PDF page number */
   page: number;
-  /** Highlighted text selection or drawn rectangular region */
-  kind: 'text' | 'region';
+  /** Highlighted text selection, drawn rectangular region, or stylus ink strokes */
+  kind: 'text' | 'region' | 'ink';
   /** Normalized bounding boxes relative to the PDF page dimensions (0..1) */
   rects: PdfRect[];
+  /** Stylus / pen strokes when kind === 'ink' */
+  strokes?: InkStroke[];
 }
 
 /**
@@ -73,6 +95,8 @@ export interface CommentAnchor {
   endChar: number;
   /** Present when the comment is anchored on a PDF page */
   pdf?: PdfCommentAnchor;
+  /** Stylus / pen ink strokes for non-PDF DOM surfaces */
+  strokes?: InkStroke[];
 }
 
 export interface W3CTextQuoteSelector {
@@ -102,7 +126,7 @@ export interface Reply {
   inReplyTo?: string;
 }
 
-export type AnnotationKind = 'comment' | 'highlight' | 'note' | 'bookmark';
+export type AnnotationKind = 'comment' | 'highlight' | 'note' | 'bookmark' | 'ink';
 export type HighlightColor = 'yellow' | 'green' | 'blue' | 'pink' | 'purple';
 
 export interface Comment {
