@@ -288,10 +288,97 @@ body.omni-pdf-panel-hidden #viewerContainer {
 }
 
 /* Preset UI styles for PDF comment cards */
+#omni-pdf-panel[data-omni-style='google-docs'] {
+  font-family: "Google Sans", "Roboto", var(--vscode-font-family, system-ui, sans-serif);
+}
 #omni-pdf-panel[data-omni-style='google-docs'] .omni-pdf-card {
-  border-radius: 10px;
-  border-color: rgba(245, 166, 35, 0.45);
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.25);
+  border-radius: 12px;
+  padding: 10px 12px;
+  border: 1px solid rgba(128, 128, 128, 0.24);
+  background: var(--vscode-editorWidget-background, #28292c);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16), 0 4px 10px 2px rgba(0, 0, 0, 0.12);
+  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+}
+body.vscode-light #omni-pdf-panel[data-omni-style='google-docs'] .omni-pdf-card {
+  background: #ffffff;
+  color: #1f1f1f;
+  border-color: #dadce0;
+  box-shadow: 0 1px 3px rgba(60, 64, 67, 0.15), 0 4px 8px 3px rgba(60, 64, 67, 0.1);
+}
+#omni-pdf-panel[data-omni-style='google-docs'] .omni-pdf-card.is-focused {
+  border-color: #1a73e8;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22), 0 6px 16px 4px rgba(0, 0, 0, 0.16), 0 0 0 1px #1a73e8;
+}
+#omni-pdf-panel[data-omni-style='google-docs'] .omni-pdf-avatar {
+  width: 26px;
+  height: 26px;
+  font-size: 11px;
+  background: #1a73e8;
+}
+#omni-pdf-panel[data-omni-style='google-docs'] .omni-pdf-avatar.is-reply {
+  width: 22px;
+  height: 22px;
+  font-size: 10px;
+  background: #0b8043;
+}
+#omni-pdf-panel[data-omni-style='google-docs'] .omni-pdf-icon {
+  border-radius: 50%;
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+#omni-pdf-panel[data-omni-style='google-docs'] .omni-pdf-icon[data-action='resolve']:hover {
+  color: #1a73e8;
+  background: rgba(26, 115, 232, 0.14);
+}
+#omni-pdf-panel[data-omni-style='google-docs'] .omni-pdf-quote {
+  background: rgba(251, 188, 4, 0.16);
+  border-left: 3px solid #fbbc04;
+  border-radius: 2px;
+  padding: 2px 6px;
+}
+#omni-pdf-panel[data-omni-style='google-docs'] .omni-pdf-reply {
+  margin-top: 8px;
+  padding: 8px 0 0;
+  border-left: none;
+  border-top: 1px solid rgba(128, 128, 128, 0.18);
+}
+#omni-pdf-panel[data-omni-style='google-docs'] .omni-pdf-reply-trigger {
+  border: 1px solid rgba(128, 128, 128, 0.3);
+  border-radius: 18px;
+  padding: 5px 12px;
+  opacity: 0.82;
+}
+#omni-pdf-panel[data-omni-style='google-docs'] .omni-pdf-reply-trigger:hover {
+  border-color: #1a73e8;
+  background: rgba(26, 115, 232, 0.08);
+}
+#omni-pdf-panel[data-omni-style='google-docs'] .omni-pdf-composer textarea,
+#omni-pdf-panel[data-omni-style='google-docs'] .omni-pdf-card.is-draft textarea {
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+#omni-pdf-panel[data-omni-style='google-docs'] .omni-pdf-composer textarea:focus,
+#omni-pdf-panel[data-omni-style='google-docs'] .omni-pdf-card.is-draft textarea:focus {
+  outline: none;
+  border-color: #1a73e8;
+  box-shadow: 0 0 0 1px #1a73e8;
+}
+#omni-pdf-panel[data-omni-style='google-docs'] .omni-pdf-btn {
+  border-radius: 18px;
+  padding: 4px 14px;
+  border: none;
+  font-weight: 500;
+}
+#omni-pdf-panel[data-omni-style='google-docs'] .omni-pdf-btn.is-primary {
+  background: #1a73e8;
+  color: #ffffff;
+}
+#omni-pdf-panel[data-omni-style='google-docs'] .omni-pdf-btn.is-primary:hover {
+  background: #1765cc;
 }
 #omni-pdf-panel[data-omni-style='minimal'] .omni-pdf-card {
   border: none;

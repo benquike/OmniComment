@@ -601,6 +601,10 @@
       await sleep(100);
       const next = state().uiStyle;
       check(next !== initial && $('#omni-pdf-panel').getAttribute('data-omni-style') === next, 'uiStyle did not cycle');
+      if (next === 'google-docs') {
+        const cardEl = $('.omni-pdf-card');
+        check(getComputedStyle(cardEl).borderRadius === '12px', 'google-docs PDF card borderRadius not 12px');
+      }
     });
   }
 

@@ -275,6 +275,14 @@
         await sleep(80);
         check(state().commentBoxConfig.uiStyle === preset, 'uiStyle did not update to ' + preset);
         check($('.omni-inline-zone[data-omni-style="' + preset + '"]'), 'zone missing data-omni-style=' + preset);
+        if (preset === 'google-docs') {
+          const threadEl = $('.omni-inline-zone[data-omni-style="google-docs"] .omni-inline-thread');
+          const headerEl = threadEl?.querySelector('.omni-inline-thread__header');
+          const avatarEl = threadEl?.querySelector('.omni-inline-avatar');
+          check(getComputedStyle(threadEl).borderRadius === '12px', 'google-docs card borderRadius not 12px');
+          check(getComputedStyle(headerEl).borderBottomStyle === 'none', 'google-docs header should be seamless (no border-bottom)');
+          check(getComputedStyle(avatarEl).width === '26px', 'google-docs avatar width not 26px');
+        }
       }
 
       const showResolvedToggle = $('[data-config-toggle="showResolved"]');

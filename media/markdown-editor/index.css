@@ -1716,15 +1716,150 @@ em[data-omni-inline-highlight="focused"],
     flex-wrap: wrap;
 }
 
+.omni-inline-zone[data-omni-style="google-docs"] {
+    font-family: "Google Sans", "Roboto", var(--vscode-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+}
+
 .omni-inline-zone[data-omni-style="google-docs"] .omni-inline-thread {
-    border-radius: 10px;
-    border: 1px solid rgba(245, 166, 35, 0.45);
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+    border-radius: 12px;
+    border: 1px solid rgba(128, 128, 128, 0.24);
+    background: var(--vscode-editorWidget-background, #28292c);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16), 0 4px 10px 2px rgba(0, 0, 0, 0.12);
+    transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+}
+
+body.vscode-light .omni-inline-zone[data-omni-style="google-docs"] .omni-inline-thread {
+    background: #ffffff;
+    color: #1f1f1f;
+    border-color: #dadce0;
+    box-shadow: 0 1px 3px rgba(60, 64, 67, 0.15), 0 4px 8px 3px rgba(60, 64, 67, 0.1);
 }
 
 .omni-inline-zone[data-omni-style="google-docs"] .omni-inline-thread.is-focused {
-    border-color: #f5a623;
-    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3), 0 0 0 1px #f5a623;
+    border-color: #1a73e8;
+    transform: translateX(-6px);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22), 0 6px 16px 4px rgba(0, 0, 0, 0.16), 0 0 0 1px #1a73e8;
+}
+
+.omni-inline-zone[data-omni-style="google-docs"] .omni-inline-zone__arrow {
+    background: var(--vscode-editorWidget-background, #28292c);
+    border-color: rgba(128, 128, 128, 0.24);
+}
+
+body.vscode-light .omni-inline-zone[data-omni-style="google-docs"] .omni-inline-zone__arrow {
+    background: #ffffff;
+    border-color: #dadce0;
+}
+
+.omni-inline-zone[data-omni-style="google-docs"] .omni-inline-thread__header {
+    background: transparent;
+    border-bottom: none;
+    padding: 10px 12px 2px;
+    border-radius: 12px 12px 0 0;
+}
+
+.omni-inline-zone[data-omni-style="google-docs"] .omni-inline-avatar {
+    width: 26px;
+    height: 26px;
+    font-size: 11px;
+    background: #1a73e8;
+    color: #ffffff;
+    border: none;
+}
+
+.omni-inline-zone[data-omni-style="google-docs"] .omni-inline-avatar.is-reply {
+    width: 22px;
+    height: 22px;
+    font-size: 10px;
+    background: #0b8043;
+}
+
+.omni-inline-zone[data-omni-style="google-docs"] .omni-inline-header-btn {
+    border-radius: 50%;
+    width: 24px;
+    min-width: 24px;
+    height: 24px;
+}
+
+.omni-inline-zone[data-omni-style="google-docs"] .omni-inline-header-btn[data-action="resolve"]:hover {
+    color: #1a73e8;
+    background: rgba(26, 115, 232, 0.14);
+}
+
+.omni-inline-zone[data-omni-style="google-docs"] .omni-inline-thread__body {
+    padding: 4px 12px 10px;
+    gap: 6px;
+}
+
+.omni-inline-zone[data-omni-style="google-docs"] .omni-inline-anchor-pill,
+.omni-inline-zone[data-omni-style="google-docs"] .omni-inline-thread__anchor-pill {
+    background: rgba(251, 188, 4, 0.18);
+    border-left: 3px solid #fbbc04;
+    border-radius: 2px;
+    padding: 1px 6px;
+}
+
+.omni-inline-zone[data-omni-style="google-docs"] .omni-inline-replies-list {
+    margin-left: 0;
+    padding-left: 0;
+    border-left: none;
+    gap: 0;
+}
+
+.omni-inline-zone[data-omni-style="google-docs"] .omni-inline-item--reply {
+    background: transparent;
+    border: none;
+    border-top: 1px solid rgba(128, 128, 128, 0.18);
+    border-radius: 0;
+    padding: 8px 0 4px;
+    margin-top: 6px;
+}
+
+.omni-inline-zone[data-omni-style="google-docs"] .omni-inline-reply-trigger {
+    width: 100%;
+    border: 1px solid rgba(128, 128, 128, 0.3);
+    border-radius: 18px;
+    padding: 5px 12px;
+    margin-top: 2px;
+    opacity: 0.82;
+}
+
+.omni-inline-zone[data-omni-style="google-docs"] .omni-inline-reply-trigger:hover {
+    border-color: #1a73e8;
+    background: rgba(26, 115, 232, 0.08);
+}
+
+.omni-inline-zone[data-omni-style="google-docs"] .omni-inline-reply-input {
+    border-radius: 18px;
+    padding: 6px 12px;
+}
+
+.omni-inline-zone[data-omni-style="google-docs"] .omni-inline-textarea {
+    border-radius: 8px;
+    padding: 8px 10px;
+}
+
+.omni-inline-zone[data-omni-style="google-docs"] .omni-inline-reply-input:focus,
+.omni-inline-zone[data-omni-style="google-docs"] .omni-inline-textarea:focus {
+    border-color: #1a73e8;
+    box-shadow: 0 0 0 1px #1a73e8;
+}
+
+.omni-inline-zone[data-omni-style="google-docs"] .omni-inline-btn {
+    border-radius: 18px;
+    padding: 4px 14px;
+    border: none;
+    font-weight: 500;
+}
+
+.omni-inline-zone[data-omni-style="google-docs"] .omni-inline-btn.is-primary {
+    background: #1a73e8;
+    color: #ffffff;
+}
+
+.omni-inline-zone[data-omni-style="google-docs"] .omni-inline-btn.is-primary:hover {
+    background: #1765cc;
+    opacity: 1;
 }
 
 .omni-inline-zone[data-omni-style="minimal"] .omni-inline-thread {
