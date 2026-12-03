@@ -130,12 +130,112 @@
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
   }
+  const PDF_LATEX_SYMS = {
+    alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ϵ', theta: 'θ',
+    lambda: 'λ', mu: 'μ', pi: 'π', sigma: 'σ', phi: 'φ', omega: 'ω',
+    Gamma: 'Γ', Delta: 'Δ', Sigma: 'Σ', Omega: 'Ω',
+    sum: '∑', prod: '∏', int: '∫', partial: '∂', nabla: '∇', infty: '∞',
+    pm: '±', times: '×', div: '÷', cdot: '·', leq: '≤', le: '≤', geq: '≥', ge: '≥',
+    neq: '≠', ne: '≠', approx: '≈', equiv: '≡', to: '→', rightarrow: '→',
+    forall: '∀', exists: '∃', in: '∈', subset: '⊂', cup: '∪', cap: '∩', cdots: '⋯', ldots: '…'
+  };
+  function readPdfLatexArg(src, pos) {
+    let p = pos;
+    while (p < src.length && /\s/.test(src[p])) p++;
+    if (p >= src.length) return { content: '', nextPos: p };
+    if (src[p] === '{') {
+      let depth = 0;
+      for (let i = p; i < src.length; i++) {
+        if (src[i] === '\\') { i++; continue; }
+        if (src[i] === '{') depth++;
+        else if (src[i] === '}' && --depth === 0) return { content: src.slice(p + 1, i), nextPos: i + 1 };
+      }
+    }
+    if (src[p] === '\\') {
+      const m = src.slice(p).match(/^\\[a-zA-Z]+/);
+      if (m) return { content: m[0], nextPos: p + m[0].length };
+    }
+    return { content: src[p], nextPos: p + 1 };
+  }
+  function renderPdfLatexTokens(tex) {
+    let out = '', i = 0;
+    while (i < tex.length) {
+      const ch = tex[i];
+      if (/\s/.test(ch)) { i++; continue; }
+      if (ch === '^' || ch === '_') {
+        const tag = ch === '^' ? 'sup' : 'sub';
+        const arg = readPdfLatexArg(tex, i + 1);
+        out += '<' + tag + ' class="omni-math-' + tag + '">' + renderPdfLatexTokens(arg.content) + '</' + tag + '>';
+        i = arg.nextPos;
+        continue;
+      }
+      if (ch === '{') {
+        const g = readPdfLatexArg(tex, i);
+        out += renderPdfLatexTokens(g.content);
+        i = g.nextPos;
+        continue;
+      }
+      if (ch === '\\') {
+        const m = tex.slice(i).match(/^\\([a-zA-Z]+)/);
+        if (m) {
+          const cmd = m[1];
+          let next = i + m[0].length;
+          if (cmd === 'frac' || cmd === 'dfrac' || cmd === 'tfrac') {
+            const num = readPdfLatexArg(tex, next);
+            const den = readPdfLatexArg(tex, num.nextPos);
+            out += '<span class="omni-math-frac"><span class="omni-math-frac__num">' + renderPdfLatexTokens(num.content) + '</span><span class="omni-math-frac__den">' + renderPdfLatexTokens(den.content) + '</span></span>';
+            i = den.nextPos;
+            continue;
+          }
+          if (cmd === 'sqrt') {
+            const body = readPdfLatexArg(tex, next);
+            out += '<span class="omni-math-sqrt"><span class="omni-math-sqrt__rad">√</span><span class="omni-math-sqrt__body">' + renderPdfLatexTokens(body.content) + '</span></span>';
+            i = body.nextPos;
+            continue;
+          }
+          if (PDF_LATEX_SYMS[cmd]) { out += PDF_LATEX_SYMS[cmd]; i = next; continue; }
+          out += '<span class="omni-math-fn">' + escapeHtml(cmd) + '</span>';
+          i = next;
+          continue;
+        }
+        out += escapeHtml(tex[i + 1] || '');
+        i += 2;
+        continue;
+      }
+      if (/[a-zA-Z]/.test(ch)) out += '<var class="omni-math-var">' + ch + '</var>';
+      else if (/[+\-=<>*/]/.test(ch)) out += '<span class="omni-math-bin">' + escapeHtml(ch === '-' ? '−' : ch) + '</span>';
+      else out += escapeHtml(ch);
+      i++;
+    }
+    return out;
+  }
   function renderText(s) {
-    let html = escapeHtml(s);
-    html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
+    const codeSpans = [];
+    const mathSpans = [];
+    let raw = String(s || '');
+    raw = raw.replace(/`([^`]+)`/g, (_m, c) => {
+      const idx = codeSpans.length;
+      codeSpans.push('<code>' + escapeHtml(c) + '</code>');
+      return '%%PDFCODE_' + idx + '%%';
+    });
+    raw = raw.replace(/\$\$([\s\S]+?)\$\$/g, (_m, tex) => {
+      const idx = mathSpans.length;
+      mathSpans.push('<div class="omni-math-block" data-latex="' + escapeHtml(tex.trim()) + '">' + renderPdfLatexTokens(tex.trim()) + '</div>');
+      return '%%PDFMATH_' + idx + '%%';
+    });
+    raw = raw.replace(/(^|[^\\$])\$(?!\s)([^\n$]*?\S)\$(?!\d)/g, (m, prefix, tex) => {
+      if (/^\d+(?:[.,]\d+)?$/.test(tex.trim())) return m;
+      const idx = mathSpans.length;
+      mathSpans.push('<span class="omni-math-inline" data-latex="' + escapeHtml(tex.trim()) + '">' + renderPdfLatexTokens(tex.trim()) + '</span>');
+      return prefix + '%%PDFMATH_' + idx + '%%';
+    });
+    let html = escapeHtml(raw);
     html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
     html = html.replace(/(^|[^*])\*([^*]+)\*/g, '$1<em>$2</em>');
-    return html.replace(/\n/g, '<br>');
+    html = html.replace(/\n/g, '<br>');
+    html = html.replace(/%%PDFCODE_(\d+)%%/g, (_m, i) => codeSpans[Number(i)] || '');
+    html = html.replace(/%%PDFMATH_(\d+)%%/g, (_m, i) => mathSpans[Number(i)] || '');
+    return html;
   }
   function snippet(s, max) {
     const flat = String(s || '').replace(/\s+/g, ' ').trim();

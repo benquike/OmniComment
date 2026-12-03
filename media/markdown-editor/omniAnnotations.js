@@ -667,19 +667,220 @@ function getAuthorInitial(author) {
   return trimmed ? trimmed[0].toUpperCase() : 'U';
 }
 
-// Invariant: Converts comment raw text containing Markdown syntax into sanitized, structured HTML elements.
-// Why: Enables rich technical formatting (bold, code, lists, quotes, links) in inline comments without XSS vulnerability.
-// Example: "**bold** and `code`" -> "<strong>bold</strong> and <code class='omni-comment-inline-code'>code</code>"
+const OMNI_LATEX_SYMBOLS = {
+  alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ϵ', varepsilon: 'ε',
+  zeta: 'ζ', eta: 'η', theta: 'θ', vartheta: 'ϑ', iota: 'ι', kappa: 'κ',
+  lambda: 'λ', mu: 'μ', nu: 'ν', xi: 'ξ', pi: 'π', rho: 'ρ', sigma: 'σ',
+  tau: 'τ', upsilon: 'υ', phi: 'ϕ', varphi: 'φ', chi: 'χ', psi: 'ψ', omega: 'ω',
+  Gamma: 'Γ', Delta: 'Δ', Theta: 'Θ', Lambda: 'Λ', Xi: 'Ξ', Pi: 'Π',
+  Sigma: 'Σ', Phi: 'Φ', Psi: 'Ψ', Omega: 'Ω',
+  sum: '∑', prod: '∏', int: '∫', iint: '∬', oint: '∮',
+  partial: '∂', nabla: '∇', infty: '∞',
+  pm: '±', mp: '∓', times: '×', div: '÷', cdot: '·',
+  leq: '≤', le: '≤', geq: '≥', ge: '≥', neq: '≠', ne: '≠', approx: '≈',
+  equiv: '≡', sim: '∼', propto: '∝',
+  to: '→', rightarrow: '→', leftarrow: '←', leftrightarrow: '↔',
+  Rightarrow: '⇒', Leftarrow: '⇐', Leftrightarrow: '⇔', mapsto: '↦',
+  forall: '∀', exists: '∃', in: '∈', notin: '∉', subset: '⊂', subseteq: '⊆',
+  cup: '∪', cap: '∩', emptyset: '∅', cdots: '⋯', ldots: '…', dots: '…',
+  langle: '⟨', rangle: '⟩', quad: '&ensp;', qquad: '&emsp;'
+};
+const OMNI_BB_BOLD = { R: 'ℝ', N: 'ℕ', Z: 'ℤ', Q: 'ℚ', C: 'ℂ', P: 'ℙ', E: '𝔼' };
+
+function readLatexGroup(src, pos, openChar = '{', closeChar = '}') {
+  if (src[pos] !== openChar) return null;
+  let depth = 0;
+  for (let i = pos; i < src.length; i++) {
+    if (src[i] === '\\') { i++; continue; }
+    if (src[i] === openChar) depth++;
+    else if (src[i] === closeChar) {
+      depth--;
+      if (depth === 0) return { content: src.slice(pos + 1, i), nextPos: i + 1 };
+    }
+  }
+  return null;
+}
+
+function readLatexArg(src, pos) {
+  let p = pos;
+  while (p < src.length && /\s/.test(src[p])) p++;
+  if (p >= src.length) return { content: '', nextPos: p };
+  if (src[p] === '{') {
+    const g = readLatexGroup(src, p, '{', '}');
+    if (g) return g;
+  }
+  if (src[p] === '\\') {
+    const m = src.slice(p).match(/^\\[a-zA-Z]+/);
+    if (m) return { content: m[0], nextPos: p + m[0].length };
+    return { content: src.slice(p, p + 2), nextPos: p + 2 };
+  }
+  return { content: src[p], nextPos: p + 1 };
+}
+
+function renderLatexTokens(tex) {
+  let out = '';
+  let i = 0;
+  while (i < tex.length) {
+    const ch = tex[i];
+    if (/\s/.test(ch)) { i++; continue; }
+    if (ch === '^' || ch === '_') {
+      const tag = ch === '^' ? 'sup' : 'sub';
+      const arg = readLatexArg(tex, i + 1);
+      out += `<${tag} class="omni-math-${tag}">${renderLatexTokens(arg.content)}</${tag}>`;
+      i = arg.nextPos;
+      continue;
+    }
+    if (ch === '{') {
+      const g = readLatexGroup(tex, i, '{', '}');
+      if (g) { out += renderLatexTokens(g.content); i = g.nextPos; continue; }
+    }
+    if (ch === '\\') {
+      if (tex.startsWith('\\begin{', i)) {
+        const em = tex.slice(i).match(/^\\begin\{([a-zA-Z]+)\}/);
+        if (em) {
+          const env = em[1];
+          const endTag = `\\end{${env}}`;
+          const endIdx = tex.indexOf(endTag, i + em[0].length);
+          if (endIdx !== -1) {
+            const inner = tex.slice(i + em[0].length, endIdx).trim();
+            const rows = inner.split(/\\\\/).map(r => '<tr>' + r.split('&').map(c => `<td class="omni-math-matrix__cell">${renderLatexTokens(c.trim())}</td>`).join('') + '</tr>').join('');
+            const dMap = { pmatrix: ['(', ')'], bmatrix: ['[', ']'], Bmatrix: ['{', '}'], vmatrix: ['|', '|'] };
+            const [ld, rd] = dMap[env] || ['', ''];
+            out += `<span class="omni-math-matrix-wrap">${ld ? `<span class="omni-math-delim">${ld}</span>` : ''}<table class="omni-math-matrix"><tbody>${rows}</tbody></table>${rd ? `<span class="omni-math-delim">${rd}</span>` : ''}</span>`;
+            i = endIdx + endTag.length;
+            continue;
+          }
+        }
+      }
+      const cm = tex.slice(i).match(/^\\([a-zA-Z]+)/);
+      if (cm) {
+        const cmd = cm[1];
+        let next = i + cm[0].length;
+        if (cmd === 'left' || cmd === 'right') {
+          const d = readLatexArg(tex, next);
+          const sym = d.content.startsWith('\\') ? (OMNI_LATEX_SYMBOLS[d.content.slice(1)] || escapeHtml(d.content.slice(1))) : (d.content === '.' ? '' : escapeHtml(d.content));
+          if (sym) out += `<span class="omni-math-delim">${sym}</span>`;
+          i = d.nextPos;
+          continue;
+        }
+        if (cmd === 'frac' || cmd === 'dfrac' || cmd === 'tfrac') {
+          const num = readLatexArg(tex, next);
+          const den = readLatexArg(tex, num.nextPos);
+          out += `<span class="omni-math-frac"><span class="omni-math-frac__num">${renderLatexTokens(num.content)}</span><span class="omni-math-frac__den">${renderLatexTokens(den.content)}</span></span>`;
+          i = den.nextPos;
+          continue;
+        }
+        if (cmd === 'sqrt') {
+          while (next < tex.length && /\s/.test(tex[next])) next++;
+          let idxHtml = '';
+          if (tex[next] === '[') {
+            const opt = readLatexGroup(tex, next, '[', ']');
+            if (opt) { idxHtml = `<sup class="omni-math-sqrt__idx">${renderLatexTokens(opt.content)}</sup>`; next = opt.nextPos; }
+          }
+          const body = readLatexArg(tex, next);
+          out += `<span class="omni-math-sqrt">${idxHtml}<span class="omni-math-sqrt__rad">√</span><span class="omni-math-sqrt__body">${renderLatexTokens(body.content)}</span></span>`;
+          i = body.nextPos;
+          continue;
+        }
+        if (cmd === 'text' || cmd === 'mathrm' || cmd === 'operatorname') {
+          const arg = readLatexArg(tex, next);
+          out += `<span class="omni-math-rm">${escapeHtml(arg.content)}</span>`;
+          i = arg.nextPos;
+          continue;
+        }
+        if (cmd === 'mathbf' || cmd === 'boldsymbol' || cmd === 'bm') {
+          const arg = readLatexArg(tex, next);
+          out += `<strong class="omni-math-bf">${renderLatexTokens(arg.content)}</strong>`;
+          i = arg.nextPos;
+          continue;
+        }
+        if (cmd === 'mathbb') {
+          const arg = readLatexArg(tex, next);
+          out += `<span class="omni-math-bb">${arg.content.split('').map(c => OMNI_BB_BOLD[c] || escapeHtml(c)).join('')}</span>`;
+          i = arg.nextPos;
+          continue;
+        }
+        if (cmd === 'hat' || cmd === 'bar' || cmd === 'vec' || cmd === 'tilde' || cmd === 'dot') {
+          const arg = readLatexArg(tex, next);
+          const cMap = { hat: '\u0302', bar: '\u0304', vec: '\u20D7', tilde: '\u0303', dot: '\u0307' };
+          out += `<span class="omni-math-accent">${renderLatexTokens(arg.content)}${cMap[cmd] || ''}</span>`;
+          i = arg.nextPos;
+          continue;
+        }
+        if (OMNI_LATEX_SYMBOLS[cmd]) {
+          const isBig = ['sum', 'prod', 'int', 'iint', 'oint'].includes(cmd);
+          out += isBig ? `<span class="omni-math-op">${OMNI_LATEX_SYMBOLS[cmd]}</span>` : OMNI_LATEX_SYMBOLS[cmd];
+          i = next;
+          continue;
+        }
+        out += `<span class="omni-math-fn">${escapeHtml(cmd)}</span>`;
+        i = next;
+        continue;
+      }
+      const esc = tex[i + 1] || '';
+      out += (esc === ',' || esc === ';' || esc === ':') ? '&thinsp;' : (esc === '\\' ? '<br>' : escapeHtml(esc));
+      i += 2;
+      continue;
+    }
+    if (/[a-zA-Z]/.test(ch)) out += `<var class="omni-math-var">${ch}</var>`;
+    else if (/[+\-=<>*/]/.test(ch)) out += `<span class="omni-math-bin">${escapeHtml(ch === '-' ? '−' : ch)}</span>`;
+    else out += escapeHtml(ch);
+    i++;
+  }
+  return out;
+}
+
+function renderLatexMath(tex, displayMode) {
+  const clean = String(tex || '').trim();
+  if (!clean) return '';
+  const body = renderLatexTokens(clean);
+  return displayMode
+    ? `<div class="omni-math-block" data-latex="${escapeHtml(clean)}">${body}</div>`
+    : `<span class="omni-math-inline" data-latex="${escapeHtml(clean)}">${body}</span>`;
+}
+
+// Invariant: Converts comment raw text containing Markdown and LaTeX math syntax into sanitized, structured HTML elements.
+// Why: Enables rich technical formatting and equations ($...$, $$...$$) in inline comments without XSS vulnerability.
+// Example: "**bold** $x^2$" -> "<strong>bold</strong> <span class='omni-math-inline'>...</span>"
 function renderCommentMarkdown(text) {
   if (!text || typeof text !== 'string') return '';
-  let escaped = escapeHtml(text);
   const codeBlocks = [];
-  escaped = escaped.replace(/```([a-zA-Z0-9_+-]*)\n?([\s\S]*?)```/g, (match, lang, code) => {
+  const inlineCodes = [];
+  const mathBlocks = [];
+  let raw = text;
+  raw = raw.replace(/```([a-zA-Z0-9_+-]*)\n?([\s\S]*?)```/g, (match, lang, code) => {
     const idx = codeBlocks.length;
-    codeBlocks.push(`<pre class="omni-comment-code-block"><code>${code.trim()}</code></pre>`);
-    return `%%CODEBLOCK_${idx}%%`;
+    codeBlocks.push(`<pre class="omni-comment-code-block"><code>${escapeHtml(code.trim())}</code></pre>`);
+    return `@@CODEBLOCK${idx}@@`;
   });
-  escaped = escaped.replace(/`([^`\n]+)`/g, '<code class="omni-comment-inline-code">$1</code>');
+  raw = raw.replace(/`([^`\n]+)`/g, (match, code) => {
+    const idx = inlineCodes.length;
+    inlineCodes.push(`<code class="omni-comment-inline-code">${escapeHtml(code)}</code>`);
+    return `@@INLINECODE${idx}@@`;
+  });
+  raw = raw.replace(/\$\$([\s\S]+?)\$\$/g, (m, tex) => {
+    const idx = mathBlocks.length;
+    mathBlocks.push(renderLatexMath(tex, true));
+    return `@@MATHBLOCK${idx}@@`;
+  });
+  raw = raw.replace(/\\\[([\s\S]+?)\\\]/g, (m, tex) => {
+    const idx = mathBlocks.length;
+    mathBlocks.push(renderLatexMath(tex, true));
+    return `@@MATHBLOCK${idx}@@`;
+  });
+  raw = raw.replace(/\\\((.+?)\\\)/g, (m, tex) => {
+    const idx = mathBlocks.length;
+    mathBlocks.push(renderLatexMath(tex, false));
+    return `@@MATHBLOCK${idx}@@`;
+  });
+  raw = raw.replace(/(^|[^\\$])\$(?!\s)([^\n$]*?\S)\$(?!\d)/g, (m, prefix, tex) => {
+    if (/^\d+(?:[.,]\d+)?$/.test(tex.trim())) return m;
+    const idx = mathBlocks.length;
+    mathBlocks.push(renderLatexMath(tex, false));
+    return `${prefix}@@MATHBLOCK${idx}@@`;
+  });
+
+  let escaped = escapeHtml(raw);
   escaped = escaped.replace(/^(?:&gt;|>)[ \t]?(.*)$/gm, '<blockquote class="omni-comment-quote">$1</blockquote>');
   escaped = escaped.replace(/(\*{3}|_{3})(?=\S)([\s\S]*?\S)\1/g, '<strong><em>$2</em></strong>');
   escaped = escaped.replace(/(\*{2}|_{2})(?=\S)([\s\S]*?\S)\1/g, '<strong>$2</strong>');
@@ -695,7 +896,9 @@ function renderCommentMarkdown(text) {
   escaped = escaped.replace(/(?:<br>\s*)+<(ul|ol|blockquote)/g, '<$1');
   escaped = escaped.replace(/<\/(ul|ol|blockquote)>(?:\s*<br>)+/g, '</$1>');
   escaped = escaped.replace(/<\/li>(?:\s*<br>\s*)+<li/g, '</li><li');
-  escaped = escaped.replace(/%%CODEBLOCK_(\d+)%%/g, (match, idx) => codeBlocks[Number(idx)] || '');
+  escaped = escaped.replace(/@@INLINECODE(\d+)@@/g, (match, idx) => inlineCodes[Number(idx)] || '');
+  escaped = escaped.replace(/@@MATHBLOCK(\d+)@@/g, (match, idx) => mathBlocks[Number(idx)] || '');
+  escaped = escaped.replace(/@@CODEBLOCK(\d+)@@/g, (match, idx) => codeBlocks[Number(idx)] || '');
   return escaped;
 }
 
@@ -2310,9 +2513,26 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
             id="omni-inline-new-comment-input"
             class="omni-inline-textarea"
             rows="2"
-            placeholder="Add a comment... (${commentBoxConfig.enableMarkdown ? 'Markdown supported, ' : ''}Ctrl+Enter to save)"
+            placeholder="Add a comment... (${commentBoxConfig.enableMarkdown ? 'Markdown & $LaTeX$ supported, ' : ''}Ctrl+Enter to save)"
           >${escapeHtml(draft.draftText || '')}</textarea>
+          <div class="omni-math-preview" id="omni-new-math-preview" hidden></div>
+          <div class="omni-handwrite-panel" id="omni-new-handwrite-panel" hidden>
+            <div class="omni-handwrite-head">
+              <span>✒ Handwrite Math (Stylus / Pen)</span>
+              <div class="omni-handwrite-btns">
+                <button type="button" class="omni-inline-btn" data-action="hw-undo">Undo</button>
+                <button type="button" class="omni-inline-btn" data-action="hw-clear">Clear</button>
+              </div>
+            </div>
+            <svg class="omni-handwrite-pad" id="omni-hw-pad" viewBox="0 0 320 110"></svg>
+            <div class="omni-handwrite-result">
+              <input type="text" id="omni-hw-latex" class="omni-inline-reply-input" placeholder="Recognized LaTeX (editable)..." />
+              <button type="button" class="omni-inline-btn is-primary" data-action="hw-insert">Insert $...$</button>
+            </div>
+            <div class="omni-math-preview" id="omni-hw-preview" hidden></div>
+          </div>
           <div class="omni-inline-form-actions">
+            <button type="button" class="omni-inline-btn is-secondary" data-action="toggle-handwrite-math" title="Handwrite math equation with stylus">✒ Math</button>
             <button type="button" class="omni-inline-btn is-secondary" data-action="cancel-new-comment">Cancel</button>
             <button type="button" class="omni-inline-btn is-primary" data-action="submit-new-comment">Comment</button>
           </div>
@@ -2542,6 +2762,14 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
               window.vscodeEvent.emit('command', 'omnicomment.configureCommentBox');
             }
             break;
+          case 'toggle-handwrite-math': {
+            const hwPanel = zonesLayer.querySelector('#omni-new-handwrite-panel');
+            if (hwPanel) {
+              hwPanel.hidden = !hwPanel.hidden;
+              syncZonePositions();
+            }
+            break;
+          }
           case 'submit-new-comment': {
             const anchorEl = zonesLayer.querySelector('#omni-inline-new-comment-anchor');
             const contentEl = zonesLayer.querySelector('#omni-inline-new-comment-input');
@@ -2657,12 +2885,151 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
     const newCommentInput = zonesLayer.querySelector('#omni-inline-new-comment-input');
     if (newCommentInput) {
       isolateCommentInputEvents(newCommentInput);
+      const updateMathPreview = () => {
+        const previewEl = zonesLayer.querySelector('#omni-new-math-preview');
+        if (!previewEl) return;
+        const val = newCommentInput.value || '';
+        const hasMath = /\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\(.+?\\\)|(^|[^\\$])\$(?!\s)[^\n$]*?\S\$(?!\d)/.test(val);
+        if (hasMath) {
+          previewEl.innerHTML = renderCommentMarkdown(val);
+          previewEl.hidden = false;
+        } else {
+          previewEl.innerHTML = '';
+          previewEl.hidden = true;
+        }
+      };
+      updateMathPreview();
       newCommentInput.addEventListener('input', () => {
         if (newCommentDraft) {
           newCommentDraft.draftText = newCommentInput.value;
         }
+        updateMathPreview();
         syncZonePositions();
       });
+
+      // Stylus Handwriting Math Pad wiring
+      const hwPad = zonesLayer.querySelector('#omni-hw-pad');
+      const hwLatexInput = zonesLayer.querySelector('#omni-hw-latex');
+      const hwPreview = zonesLayer.querySelector('#omni-hw-preview');
+      if (hwPad && hwLatexInput) {
+        isolateCommentInputEvents(hwLatexInput);
+        let hwStrokes = [];
+        let activeHw = null;
+        const renderHwStrokes = () => {
+          hwPad.innerHTML = hwStrokes
+            .map(s => {
+              const d = s.points.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${(p.x * 320).toFixed(1)} ${(p.y * 110).toFixed(1)}`).join(' ');
+              return `<path d="${d}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />`;
+            })
+            .join('');
+        };
+        const boxOf = arr => {
+          let minX = 1, minY = 1, maxX = 0, maxY = 0;
+          for (const s of arr) for (const p of s.points) { minX = Math.min(minX, p.x); minY = Math.min(minY, p.y); maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y); }
+          return { minX, minY, maxX, maxY, w: Math.max(0.001, maxX - minX), h: Math.max(0.001, maxY - minY), cx: (minX + maxX) / 2, cy: (minY + maxY) / 2 };
+        };
+        const recognizeLocal = strokes => {
+          if (!strokes.length) return '';
+          const isH = s => { const b = boxOf([s]); return b.w > b.h * 3.2 && b.w > 0.03; };
+          const isV = s => { const b = boxOf([s]); return b.h > b.w * 3.0 && b.h > 0.03; };
+          const barIdx = strokes.findIndex(s => {
+            if (!isH(s)) return false;
+            const bb = boxOf([s]);
+            return strokes.some(o => o !== s && boxOf([o]).cy < bb.minY) && strokes.some(o => o !== s && boxOf([o]).cy > bb.maxY);
+          });
+          if (barIdx !== -1) {
+            const bb = boxOf([strokes[barIdx]]);
+            const above = strokes.filter((s, idx) => idx !== barIdx && boxOf([s]).cy < bb.minY);
+            const below = strokes.filter((s, idx) => idx !== barIdx && boxOf([s]).cy > bb.maxY);
+            return `\\frac{${recognizeLocal(above)}}{${recognizeLocal(below)}}`;
+          }
+          const sorted = strokes.slice().sort((a, b) => boxOf([a]).minX - boxOf([b]).minX);
+          const groups = [];
+          for (const s of sorted) {
+            const sb = boxOf([s]);
+            const prev = groups[groups.length - 1];
+            if (prev && Math.min(prev.box.maxX, sb.maxX) - Math.max(prev.box.minX, sb.minX) > -0.01) {
+              prev.strokes.push(s);
+              prev.box = boxOf(prev.strokes);
+            } else {
+              groups.push({ strokes: [s], box: sb });
+            }
+          }
+          return groups.map(g => {
+            if (g.strokes.length === 1) {
+              if (isH(g.strokes[0])) return '-';
+              if (isV(g.strokes[0])) return '1';
+              return 'x';
+            }
+            if (g.strokes.length === 2) {
+              if (isH(g.strokes[0]) && isH(g.strokes[1])) return '=';
+              if (isH(g.strokes[0]) || isH(g.strokes[1])) return '+';
+              return 'x';
+            }
+            return 'x';
+          }).join(' ');
+        };
+        const syncHwPreview = () => {
+          const tex = hwLatexInput.value.trim();
+          if (hwPreview) {
+            if (tex) {
+              hwPreview.innerHTML = renderLatexMath(tex, false);
+              hwPreview.hidden = false;
+            } else {
+              hwPreview.innerHTML = '';
+              hwPreview.hidden = true;
+            }
+          }
+        };
+        hwPad.addEventListener('pointerdown', e => {
+          e.preventDefault();
+          e.stopPropagation();
+          const r = hwPad.getBoundingClientRect();
+          const pt = { x: Math.max(0, Math.min(1, (e.clientX - r.left) / (r.width || 320))), y: Math.max(0, Math.min(1, (e.clientY - r.top) / (r.height || 110))) };
+          activeHw = { points: [pt] };
+          hwStrokes.push(activeHw);
+          renderHwStrokes();
+        });
+        hwPad.addEventListener('pointermove', e => {
+          if (!activeHw) return;
+          const r = hwPad.getBoundingClientRect();
+          activeHw.points.push({ x: Math.max(0, Math.min(1, (e.clientX - r.left) / (r.width || 320))), y: Math.max(0, Math.min(1, (e.clientY - r.top) / (r.height || 110))) });
+          renderHwStrokes();
+        });
+        const endHw = () => {
+          if (!activeHw) return;
+          activeHw = null;
+          hwLatexInput.value = recognizeLocal(hwStrokes);
+          syncHwPreview();
+          syncZonePositions();
+        };
+        hwPad.addEventListener('pointerup', endHw);
+        hwPad.addEventListener('pointercancel', endHw);
+        hwLatexInput.addEventListener('input', syncHwPreview);
+        zonesLayer.querySelector('[data-action="hw-undo"]')?.addEventListener('click', () => {
+          hwStrokes.pop();
+          renderHwStrokes();
+          hwLatexInput.value = recognizeLocal(hwStrokes);
+          syncHwPreview();
+        });
+        zonesLayer.querySelector('[data-action="hw-clear"]')?.addEventListener('click', () => {
+          hwStrokes = [];
+          renderHwStrokes();
+          hwLatexInput.value = '';
+          syncHwPreview();
+        });
+        zonesLayer.querySelector('[data-action="hw-insert"]')?.addEventListener('click', () => {
+          const tex = hwLatexInput.value.trim();
+          if (!tex) return;
+          const sep = newCommentInput.value && !/\s$/.test(newCommentInput.value) ? ' ' : '';
+          newCommentInput.value += `${sep}$${tex}$`;
+          if (newCommentDraft) newCommentDraft.draftText = newCommentInput.value;
+          updateMathPreview();
+          const hwPanel = zonesLayer.querySelector('#omni-new-handwrite-panel');
+          if (hwPanel) hwPanel.hidden = true;
+          syncZonePositions();
+        });
+      }
       newCommentInput.addEventListener('keydown', e => {
         e.stopPropagation();
         if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {

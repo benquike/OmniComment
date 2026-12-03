@@ -172,6 +172,28 @@ test('SDK: out/sdk/index.js loads cleanly without vscode dependency', () => {
   assert.equal(completed.points.length, 2);
   assert.equal(completed.points[0].pressure, 0.6);
   rec.dispose();
+
+  // LaTeX Math rendering & segment extraction
+  const fracHtml = sdk.renderLatexMath('\\frac{\\alpha}{\\beta} + \\sqrt[3]{x}', false);
+  assert.ok(fracHtml.includes('omni-math-frac') && fracHtml.includes('α') && fracHtml.includes('β') && fracHtml.includes('omni-math-sqrt'));
+  const matHtml = sdk.renderLatexMath('\\begin{bmatrix} 1 & 2 \\\\ 3 & 4 \\end{bmatrix} \\in \\mathbb{R}', true);
+  assert.ok(matHtml.includes('omni-math-block') && matHtml.includes('omni-math-matrix') && matHtml.includes('ℝ'));
+  const xssHtml = sdk.renderLatexMath('<script>alert(1)</script>', false);
+  assert.ok(!xssHtml.includes('<script>'));
+
+  const placeholders = [];
+  const extracted = sdk.extractLatexSegments('Cost is $10, inline $E=mc^2$, and \\(a+b\\)', placeholders);
+  assert.ok(extracted.includes('$10') && placeholders.length === 2);
+
+  // Handwritten stylus math recognition: fraction 1 / 1
+  const strokeTop = { color: '#000', width: 2, points: [{ x: 0.4, y: 0.1 }, { x: 0.4, y: 0.35 }] };
+  const strokeBar = { color: '#000', width: 2, points: [{ x: 0.2, y: 0.5 }, { x: 0.8, y: 0.5 }] };
+  const strokeBot = { color: '#000', width: 2, points: [{ x: 0.4, y: 0.65 }, { x: 0.4, y: 0.9 }] };
+  assert.equal(sdk.recognizeMathStrokesToLatex([strokeTop, strokeBar, strokeBot]), '\\frac{1}{1}');
+  // Equals sign '='
+  const eq1 = { color: '#000', width: 2, points: [{ x: 0.2, y: 0.4 }, { x: 0.5, y: 0.4 }] };
+  const eq2 = { color: '#000', width: 2, points: [{ x: 0.2, y: 0.6 }, { x: 0.5, y: 0.6 }] };
+  assert.equal(sdk.recognizeSymbolFromStrokes([eq1, eq2]), '=');
 });
 
 test('Presets: lookup falls back to default and every preset is listed', () => {

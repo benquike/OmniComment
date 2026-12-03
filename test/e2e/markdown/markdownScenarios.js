@@ -333,6 +333,44 @@
       check(hlItem, '1-click green highlight not saved in Markdown');
       check($('.omni-inline-status-badge.is-highlight'), 'highlight badge not rendered');
     });
+
+    await scenario('LaTeX math equations & stylus handwriting math pad work in Markdown', async () => {
+      const selOk = selectTextInDom('greedy heap simulator');
+      check(selOk, 'failed to select text for math comment');
+      $('.omni-selection-chip').click();
+      await sleep(100);
+      const input = $('#omni-inline-new-comment-input');
+      check(input, 'new comment input not open');
+      input.value = 'Loss $L = \\frac{1}{n} \\sum_{i=1}^n x_i^2$ and $$\\alpha + \\beta = \\gamma$$';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await sleep(60);
+      const preview = $('#omni-new-math-preview');
+      check(preview && !preview.hidden && preview.querySelector('.omni-math-frac') && preview.querySelector('.omni-math-block'), 'live math preview did not render');
+
+      // Test stylus handwriting math pad
+      $('[data-action="toggle-handwrite-math"]').click();
+      await sleep(60);
+      const pad = $('#omni-hw-pad');
+      check(pad && !$('#omni-new-handwrite-panel').hidden, 'handwriting math pad did not open');
+      const r = pad.getBoundingClientRect();
+      const drawStroke = (x1, y1, x2, y2, id) => {
+        pad.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'pen', pointerId: id, clientX: r.left + r.width * x1, clientY: r.top + r.height * y1 }));
+        pad.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'pen', pointerId: id, clientX: r.left + r.width * x2, clientY: r.top + r.height * y2 }));
+        pad.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'pen', pointerId: id }));
+      };
+      drawStroke(0.5, 0.1, 0.5, 0.35, 1);
+      drawStroke(0.2, 0.5, 0.8, 0.5, 2);
+      drawStroke(0.5, 0.65, 0.5, 0.9, 3);
+      await sleep(60);
+      check($('#omni-hw-latex').value === '\\frac{1}{1}', 'handwritten fraction not recognized, got ' + $('#omni-hw-latex').value);
+      $('[data-action="hw-insert"]').click();
+      await sleep(60);
+      check(input.value.includes('$\\frac{1}{1}$'), 'recognized LaTeX not inserted into comment input');
+
+      $('[data-action="submit-new-comment"]').click();
+      await sleep(120);
+      check($('.omni-inline-item__text .omni-math-inline .omni-math-frac') && $('.omni-inline-item__text .omni-math-block'), 'posted LaTeX math did not render in comment card');
+    });
   }
 
   window.addEventListener('load', () =>

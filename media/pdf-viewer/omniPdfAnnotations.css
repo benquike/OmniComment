@@ -554,6 +554,38 @@ body.vscode-light #omni-pdf-panel[data-omni-style='sticky-note'] .omni-pdf-card 
   filter: drop-shadow(0 0 3px rgba(239, 68, 68, 0.7));
 }
 
+/* LaTeX Math Rendering in PDF comments */
+.omni-math-inline {
+  font-family: "KaTeX_Main", "Cambria Math", "Times New Roman", Georgia, serif;
+  font-size: 1.05em;
+}
+.omni-math-block {
+  font-family: "KaTeX_Main", "Cambria Math", "Times New Roman", Georgia, serif;
+  font-size: 1.1em;
+  text-align: center;
+  padding: 5px 8px;
+  margin: 4px 0;
+  border-radius: 4px;
+  background: rgba(127, 127, 127, 0.1);
+}
+.omni-math-var { font-style: italic; }
+.omni-math-fn { font-style: normal; margin: 0 1px; }
+.omni-math-bin { margin: 0 2px; }
+.omni-math-frac {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  vertical-align: middle;
+  margin: 0 2px;
+  font-size: 0.88em;
+  line-height: 1.15;
+}
+.omni-math-frac__num { padding: 0 3px 1px; border-bottom: 1px solid currentColor; }
+.omni-math-frac__den { padding: 1px 3px 0; }
+.omni-math-sqrt { display: inline-flex; align-items: baseline; }
+.omni-math-sqrt__rad { font-size: 1.15em; margin-right: 1px; }
+.omni-math-sqrt__body { border-top: 1px solid currentColor; padding: 0 2px; }
+
 .omni-pdf-hl[data-hl-color='green'] { background: rgba(74, 222, 128, 0.34); }
 .omni-pdf-hl[data-hl-color='blue'] { background: rgba(96, 165, 250, 0.34); }
 .omni-pdf-hl[data-hl-color='pink'] { background: rgba(244, 114, 182, 0.34); }

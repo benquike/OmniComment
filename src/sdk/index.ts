@@ -46,6 +46,17 @@ export {
   StylusRecorderOptions,
   SurfaceRect
 } from './stylus';
+export {
+  extractLatexSegments,
+  renderLatexMath,
+  renderLatexTokens
+} from './latexMath';
+export {
+  recognizeMathStrokesToLatex,
+  recognizeSymbolFromStrokes,
+  StrokeBox,
+  StrokeGroup
+} from './handwritingMath';
 export { ICommentStore, openCommentStore } from '../storage/CommentStore';
 
 /**

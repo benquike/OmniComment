@@ -1662,6 +1662,90 @@ em[data-omni-inline-highlight="focused"],
 .omni-inline-status-badge.is-note { background: rgba(74, 222, 128, 0.22); color: #22c55e; }
 .omni-inline-status-badge.is-bookmark { background: rgba(192, 132, 252, 0.22); color: #a855f7; }
 
+/* LaTeX Math & Stylus Handwriting Pad */
+.omni-math-inline {
+    font-family: "KaTeX_Main", "Cambria Math", "Times New Roman", Georgia, serif;
+    font-size: 1.05em;
+    padding: 0 2px;
+}
+.omni-math-block {
+    font-family: "KaTeX_Main", "Cambria Math", "Times New Roman", Georgia, serif;
+    font-size: 1.12em;
+    text-align: center;
+    padding: 6px 8px;
+    margin: 4px 0;
+    border-radius: 4px;
+    background: rgba(127, 127, 127, 0.08);
+    overflow-x: auto;
+}
+.omni-math-var { font-style: italic; }
+.omni-math-fn, .omni-math-rm { font-style: normal; margin: 0 1px; }
+.omni-math-bin { margin: 0 2px; }
+.omni-math-op { font-size: 1.25em; vertical-align: middle; margin: 0 2px; }
+.omni-math-frac {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    vertical-align: middle;
+    margin: 0 2px;
+    font-size: 0.88em;
+    line-height: 1.15;
+}
+.omni-math-frac__num {
+    padding: 0 3px 1px;
+    border-bottom: 1px solid currentColor;
+}
+.omni-math-frac.is-binom .omni-math-frac__num { border-bottom: none; }
+.omni-math-frac__den { padding: 1px 3px 0; }
+.omni-math-sqrt { display: inline-flex; align-items: baseline; }
+.omni-math-sqrt__rad { font-size: 1.15em; margin-right: 1px; }
+.omni-math-sqrt__body { border-top: 1px solid currentColor; padding: 0 2px; }
+.omni-math-sqrt__idx { font-size: 0.7em; margin-right: -2px; }
+.omni-math-matrix-wrap { display: inline-flex; align-items: center; vertical-align: middle; }
+.omni-math-delim { font-size: 1.35em; line-height: 1; }
+.omni-math-matrix { border-collapse: collapse; margin: 0 2px; }
+.omni-math-matrix__cell { padding: 1px 5px; text-align: center; }
+.omni-math-preview {
+    padding: 4px 8px;
+    border-radius: 4px;
+    border: 1px dashed rgba(128, 128, 128, 0.35);
+    background: rgba(127, 127, 127, 0.08);
+    font-size: 12.5px;
+}
+.omni-handwrite-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 6px;
+    border-radius: 6px;
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.35));
+    background: color-mix(in srgb, var(--front-color, #fff) 4%, var(--vscode-editorWidget-background, #1f2328));
+}
+.omni-handwrite-panel[hidden], .omni-math-preview[hidden] { display: none !important; }
+.omni-handwrite-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    font-weight: 600;
+}
+.omni-handwrite-btns { display: flex; gap: 4px; }
+.omni-handwrite-pad {
+    width: 100%;
+    height: 110px;
+    border-radius: 4px;
+    border: 1px dashed rgba(128, 128, 128, 0.45);
+    background: rgba(0, 0, 0, 0.14);
+    cursor: crosshair;
+    touch-action: none;
+}
+.omni-handwrite-result {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+}
+.omni-handwrite-result input { flex: 1; }
+
 /* Keep Vditor toolbar and its top-right Settings dropdown above inline comment overlay layers */
 .vditor-toolbar {
     z-index: 13000 !important;

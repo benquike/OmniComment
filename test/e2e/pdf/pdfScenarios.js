@@ -671,6 +671,12 @@
       check($('.omni-pdf-ink-path'), 'ink SVG path not rendered on PDF page');
       check($('.omni-pdf-kind-badge.is-ink'), 'ink badge not rendered in card');
     });
+
+    await scenario('LaTeX math equations render inside PDF comments', async () => {
+      await hostLoad([makeComment('m1', 0, 'Energy $E = mc^2$ and $\\frac{\\alpha}{\\beta}$')]);
+      const cardEl = card('m1');
+      check(cardEl && cardEl.querySelector('.omni-math-inline') && cardEl.querySelector('.omni-math-frac'), 'LaTeX math did not render in PDF comment');
+    });
   }
 
   window.addEventListener('load', () =>
