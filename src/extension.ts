@@ -658,9 +658,14 @@ export function activate(context: vscode.ExtensionContext) {
   // Example: ~/.config/Code/User/workspaceStorage/<id>/benquike.omnicomment/omnicomment.db.
   const noWorkspaceStorageDir = vscode.Uri.joinPath(context.globalStorageUri, 'no-workspace').fsPath;
   const storageDir = (context.storageUri ?? vscode.Uri.file(noWorkspaceStorageDir)).fsPath;
+  const voiceDir = path.join(storageDir, 'voice');
   const commentStore = openCommentStore(storageDir);
   context.subscriptions.push({ dispose: () => commentStore.close() });
-  commentService = new CommentService(commentStore, getCommentStorageMode);
+  commentService = new CommentService(
+    commentStore,
+    getCommentStorageMode,
+    () => getVoiceStorageConfig(voiceDir)
+  );
   // Invariant: Do not overwrite the user's real ~/.config/omnicomment/workspaces.json during e2e tests.
   // Why: Mocha e2e tests use ephemeral /tmp/omnicomment-e2e-* storage that would pollute the global registry.
   // Example: isTestMode && !process.env.OMNICOMMENT_REGISTRY_PATH => skip registerWorkspaceStorage.
@@ -1651,7 +1656,10 @@ export function activate(context: vscode.ExtensionContext) {
   // Example: toggling omnicomment.commentBox.enableMarkdown updates open threads and webview cards.
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration(async event => {
-      if (event.affectsConfiguration('omnicomment.commentBox')) {
+      if (
+        event.affectsConfiguration('omnicomment.commentBox') ||
+        event.affectsConfiguration('omnicomment.voice.enabled')
+      ) {
         await broadcastCommentBoxConfig();
       }
       // Invariant: Switching storage mode reloads every document's comments from the new source.
@@ -1988,6 +1996,7 @@ export function getCommentBoxConfig(): CommentBoxConfig {
     showAvatars: config.get<boolean>('commentBox.showAvatars', true),
     showThreadGuide: config.get<boolean>('commentBox.showThreadGuide', true),
     showResolved: config.get<boolean>('commentBox.showResolved', true),
+    voiceEnabled: config.get<boolean>('voice.enabled', true),
     defaultAuthor: config.get<string>('commentBox.defaultAuthor', ''),
     customStyle: normalizeCustomStyle(config.get<CustomCommentBoxStyle>('commentBox.customStyle', {}))
   };
@@ -2270,6 +2279,9 @@ export async function saveCommentBoxConfigHandler(newConfig: Partial<CommentBoxC
   if (newConfig.showResolved !== undefined) {
     await config.update('commentBox.showResolved', newConfig.showResolved, vscode.ConfigurationTarget.Global);
   }
+  if (newConfig.voiceEnabled !== undefined) {
+    await config.update('voice.enabled', newConfig.voiceEnabled, vscode.ConfigurationTarget.Global);
+  }
   if (newConfig.defaultAuthor !== undefined) {
     await config.update('commentBox.defaultAuthor', newConfig.defaultAuthor, vscode.ConfigurationTarget.Global);
   }
@@ -2289,6 +2301,20 @@ export async function saveCommentBoxConfigHandler(newConfig: Partial<CommentBoxC
 export function getCommentStorageMode(): CommentStorageMode {
   const value = vscode.workspace.getConfiguration('omnicomment').get<string>('storage', 'database');
   return value === 'inFile' ? 'inFile' : 'database';
+}
+
+export function getVoiceStorageConfig(voiceDir: string) {
+  const config = vscode.workspace.getConfiguration('omnicomment');
+  const rawMode = config.get<string>('voice.storage', 'filesystem');
+  const mode: 'filesystem' | 'database' | 'url' =
+    rawMode === 'database' || rawMode === 'url' ? rawMode : 'filesystem';
+  return {
+    enabled: config.get<boolean>('voice.enabled', true),
+    mode,
+    voiceDir,
+    uploadUrl: config.get<string>('voice.uploadUrl', ''),
+    uploadHeaders: config.get<Record<string, string>>('voice.uploadHeaders', {})
+  };
 }
 
 // Invariant: Appends a line to $OMNICOMMENT_DEBUG_LOG only when that variable is set.
@@ -2631,7 +2657,7 @@ async function pushCommentsToMarkdownEditor(
     webviewId,
     uri: document.uri.toString(),
     storageMode: getCommentStorageMode(),
-    comments: commentService.getComments(document),
+    comments: commentService.hydrateVoiceClips(commentService.getComments(document)),
     author: await commentService.getGitUserName(document),
     commentBoxConfig: getCommentBoxConfig()
   };

@@ -115,6 +115,8 @@ export interface W3CTextPositionSelector {
 export interface Reply {
   id: string;
   content: string;
+  /** Optional attached voice clip for this reply */
+  voice?: VoiceClip;
   author: string;
   createdAt: string;
   updatedAt?: string;

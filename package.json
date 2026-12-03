@@ -554,6 +554,36 @@
           "type": "boolean",
           "default": true,
           "description": "Show a clickable \"💬 Add Comment\" CodeLens above the selected text in text editors (.txt, .log, .md source)"
+        },
+        "omnicomment.voice.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable voice recording and voice playback inside comments and notes"
+        },
+        "omnicomment.voice.storage": {
+          "type": "string",
+          "enum": [
+            "filesystem",
+            "database",
+            "url"
+          ],
+          "enumDescriptions": [
+            "Save recorded voice clips as audio files under .omnicomment/voice/ in extension storage",
+            "Save recorded voice clips as BLOBs inside the workspace SQLite database (omnicomment.db)",
+            "Upload recorded voice clips to an external HTTP(S) service (omnicomment.voice.uploadUrl) and store the returned URL"
+          ],
+          "default": "filesystem",
+          "description": "Where OmniComment stores recorded voice comments and notes"
+        },
+        "omnicomment.voice.uploadUrl": {
+          "type": "string",
+          "default": "",
+          "description": "External HTTP(S) upload endpoint URL used when omnicomment.voice.storage is set to 'url'. Receives JSON { id, mimeType, durationSec, dataBase64 } via POST and expects JSON { url }."
+        },
+        "omnicomment.voice.uploadHeaders": {
+          "type": "object",
+          "default": {},
+          "description": "Optional HTTP headers (e.g., Authorization) sent to omnicomment.voice.uploadUrl when uploading voice clips"
         }
       }
     },

@@ -39,6 +39,7 @@ export interface CommentBoxConfig {
   showAvatars: boolean;
   showThreadGuide: boolean;
   showResolved: boolean;
+  voiceEnabled?: boolean;
   defaultAuthor?: string;
   customStyle?: CustomCommentBoxStyle;
 }
@@ -54,6 +55,7 @@ export const DEFAULT_COMMENT_BOX_CONFIG: CommentBoxConfig = {
   showAvatars: true,
   showThreadGuide: true,
   showResolved: true,
+  voiceEnabled: true,
   defaultAuthor: '',
   customStyle: {}
 };

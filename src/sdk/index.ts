@@ -64,7 +64,19 @@ export {
   isValidVoiceClip,
   VoiceRecorderOptions
 } from './voice';
-export { ICommentStore, openCommentStore } from '../storage/CommentStore';
+export { ICommentStore, openCommentStore, StoredVoiceBlob } from '../storage/CommentStore';
+export {
+  hydrateVoiceClipsInComments,
+  HydrateVoiceOptions,
+  parseAudioDataUri,
+  persistVoiceClipsInComments,
+  PersistVoiceOptions,
+  VOICE_DB_SCHEME,
+  VOICE_FS_PREFIX,
+  VoiceFetchFn,
+  VoiceStorageMode,
+  VoiceUploadPayload
+} from '../storage/VoiceStorage';
 
 /**
  * Minimal host bridge contract implemented by any host (VS Code, Electron, Browser Extension, Web App)

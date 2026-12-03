@@ -90,6 +90,13 @@
       return true;
     }
   })();
+  let voiceEnabled = (() => {
+    try {
+      return localStorage.getItem('omnicomment.pdf.voiceEnabled') !== '0';
+    } catch {
+      return true;
+    }
+  })();
   const PDF_UI_STYLES = [
     'default',
     'google-docs',
@@ -271,9 +278,14 @@
     return html;
   }
   function renderPdfVoiceHtml(voice) {
+    if (!voiceEnabled) return '';
     if (!voice || typeof voice !== 'object' || typeof voice.audioUrl !== 'string') return '';
     const url = voice.audioUrl.trim();
-    const safe = /^data:audio\/[a-zA-Z0-9.+-]+;base64,/i.test(url) || /^https:\/\//i.test(url) || /^(?:\.?\/|assets\/)/.test(url);
+    const safe =
+      /^data:audio\/[a-zA-Z0-9.+-]+(?:;[a-zA-Z0-9=._+-]+)*;base64,/i.test(url) ||
+      /^https:\/\//i.test(url) ||
+      /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?\//i.test(url) ||
+      /^(?:\.?\/|assets\/)/.test(url);
     if (!safe) return '';
     const sec = Math.max(0, Math.round(Number(voice.durationSec) || 0));
     const dur = Math.floor(sec / 60) + ':' + (sec % 60 < 10 ? '0' : '') + (sec % 60);
@@ -996,7 +1008,7 @@
       '<textarea id="omni-pdf-draft-input" rows="3" placeholder="Add a comment… (Ctrl+Enter to save, Esc to cancel)"></textarea>' +
       (draft.voice ? renderPdfVoiceHtml(draft.voice) : '') +
       '<div class="omni-pdf-composer__actions">' +
-      '<button type="button" class="omni-pdf-btn" data-action="pdf-voice-rec">' + (pdfMediaRec ? '⏹ Stop' : '🎙 Record') + '</button>' +
+      (voiceEnabled ? '<button type="button" class="omni-pdf-btn" data-action="pdf-voice-rec">' + (pdfMediaRec ? '⏹ Stop' : '🎙 Record') + '</button>' : '') +
       '<button class="omni-pdf-btn" data-action="cancel-draft">Cancel</button>' +
       '<button class="omni-pdf-btn is-primary" data-action="submit-draft">Comment</button></div></div>'
     );
@@ -1845,6 +1857,7 @@
       '<div class="omni-pdf-cfg-sec omni-pdf-cfg-row">' +
       '<label><input type="checkbox" data-action="cfg-toggle" data-cfg-key="showAvatars"' + (showAvatars ? ' checked' : '') + ' /> Avatars</label>' +
       '<label><input type="checkbox" data-action="cfg-toggle" data-cfg-key="showResolved"' + (showResolved ? ' checked' : '') + ' /> Resolved</label>' +
+      '<label><input type="checkbox" data-action="cfg-toggle" data-cfg-key="voiceEnabled"' + (voiceEnabled ? ' checked' : '') + ' /> Voice</label>' +
       '</div>' +
       '<div class="omni-pdf-cfg-footer">' +
       '<button type="button" class="omni-pdf-btn is-primary" data-action="open-ui-customizer">🎨 Customize UI...</button>' +
@@ -1860,6 +1873,7 @@
     if (typeof cfg.fontSize === 'number' && cfg.fontSize >= 10 && cfg.fontSize <= 18) fontSize = cfg.fontSize;
     if (typeof cfg.showAvatars === 'boolean') showAvatars = cfg.showAvatars;
     if (typeof cfg.showResolved === 'boolean') showResolved = cfg.showResolved;
+    if (typeof cfg.voiceEnabled === 'boolean') voiceEnabled = cfg.voiceEnabled;
     if (cfg.customStyle && typeof cfg.customStyle === 'object') customStyle = cfg.customStyle;
   }
 
@@ -1870,6 +1884,7 @@
     if (partial.fontSize !== undefined) { try { localStorage.setItem('omnicomment.pdf.fontSize', String(partial.fontSize)); } catch {} }
     if (partial.showAvatars !== undefined) { try { localStorage.setItem('omnicomment.pdf.showAvatars', partial.showAvatars ? '1' : '0'); } catch {} }
     if (partial.showResolved !== undefined) { try { localStorage.setItem('omnicomment.pdf.showResolved', partial.showResolved ? '1' : '0'); } catch {} }
+    if (partial.voiceEnabled !== undefined) { try { localStorage.setItem('omnicomment.pdf.voiceEnabled', partial.voiceEnabled ? '1' : '0'); } catch {} }
     send('omnicomment.saveCommentBoxConfig', partial);
   }
 

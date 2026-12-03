@@ -14,6 +14,11 @@ import {
   ICommentStore,
   stampCommentsWithVersion
 } from '../storage/CommentStore';
+import {
+  hydrateVoiceClipsInComments,
+  persistVoiceClipsInComments,
+  VoiceStorageMode
+} from '../storage/VoiceStorage';
 import { AnchorEngine } from '../core/AnchorEngine';
 import { MarkdownStorageAdapter, OMNI_COMMENT_MARKER } from '../storage/MarkdownStorageAdapter';
 import { exec } from 'child_process';
@@ -63,6 +68,19 @@ function isTextDocumentTarget(
   return typeof (target as vscode.TextDocument).getText === 'function';
 }
 
+export interface VoiceStorageConfig {
+  enabled: boolean;
+  mode: VoiceStorageMode;
+  voiceDir?: string;
+  uploadUrl?: string;
+  uploadHeaders?: Record<string, string>;
+}
+
+const DEFAULT_VOICE_STORAGE_CONFIG: VoiceStorageConfig = {
+  enabled: true,
+  mode: 'filesystem'
+};
+
 export class CommentService {
   private commentCache: Map<string, Comment[]> = new Map();
   private storageAdapter = new MarkdownStorageAdapter();
@@ -75,8 +93,44 @@ export class CommentService {
   // Example: new CommentService() -> inFile; new CommentService(store, () => 'database') -> SQLite.
   constructor(
     private readonly store?: ICommentStore,
-    private readonly getStorageMode: () => CommentStorageMode = () => 'inFile'
+    private readonly getStorageMode: () => CommentStorageMode = () => 'inFile',
+    private readonly getVoiceConfig: () => VoiceStorageConfig = () => DEFAULT_VOICE_STORAGE_CONFIG
   ) {}
+
+  // Invariant: Persists inline base64 voice recordings to the configured backend before saving.
+  // Why: Keeps DB rows and in-file comment blocks small while supporting filesystem, DB BLOB, and external URL backends.
+  // Example: persistVoiceClips(comments) -> rewrites data:audio/... to .omnicomment/voice/..., voice-db://..., or https://...
+  public async persistVoiceClips(comments: Comment[]): Promise<Comment[]> {
+    const cfg = this.getVoiceConfig();
+    if (!cfg.enabled) {
+      return comments;
+    }
+    try {
+      return await persistVoiceClipsInComments(comments, {
+        mode: cfg.mode,
+        voiceDir: cfg.voiceDir,
+        store: this.store,
+        uploadUrl: cfg.uploadUrl,
+        uploadHeaders: cfg.uploadHeaders
+      });
+    } catch (err) {
+      vscode.window.showWarningMessage(
+        `OmniComment: voice storage fallback (${String(err)})`
+      );
+      return comments;
+    }
+  }
+
+  // Invariant: Hydrates local/DB voice references into data URIs for webview playback.
+  // Why: Webview CSP blocks direct file:// audio; external https:// URLs pass through unchanged.
+  // Example: hydrateVoiceClips(comments) -> 'voice-db://c1' becomes 'data:audio/webm;base64,...'.
+  public hydrateVoiceClips(comments: Comment[]): Comment[] {
+    const cfg = this.getVoiceConfig();
+    return hydrateVoiceClipsInComments(comments, {
+      voiceDir: cfg.voiceDir,
+      store: this.store
+    });
+  }
 
   // Invariant: Database mode needs both a store and the setting; otherwise comments live in-file.
   // Why: Lets users opt back into in-file storage (omnicomment.storage = "inFile").
@@ -103,9 +157,10 @@ export class CommentService {
     if (!this.store) {
       return false;
     }
+    const persisted = await this.persistVoiceClips(comments);
     const key = toCanonicalStoreKey(uri);
     const version = computeFileVersion(key);
-    const stamped = stampCommentsWithVersion(comments, version);
+    const stamped = stampCommentsWithVersion(persisted, version);
     try {
       this.store.save(key, stamped, version);
     } catch (err) {
@@ -292,15 +347,16 @@ export class CommentService {
     if (isStoreOnlyUri(document.uri)) {
       return this.saveCommentsForUri(document.uri, comments);
     }
+    const persisted = await this.persistVoiceClips(comments);
     if (!this.isDatabaseMode()) {
-      return this.saveCommentsInFile(document, comments);
+      return this.saveCommentsInFile(document, persisted);
     }
     // Invariant: Database mode never edits the document, so it never becomes dirty.
     // Why: Comments in the file made every comment action modify (and save) the user's file.
     // Example: add a reply in notes.txt -> row updated in omnicomment.db, notes.txt untouched.
     const key = toCanonicalStoreKey(document.uri);
     const version = computeFileVersion(key, document.getText());
-    const stamped = stampCommentsWithVersion(comments, version);
+    const stamped = stampCommentsWithVersion(persisted, version);
     try {
       this.store!.save(key, stamped, version);
     } catch (err) {

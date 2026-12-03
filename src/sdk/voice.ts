@@ -34,9 +34,11 @@ export function isValidVoiceClip(clip: unknown): clip is VoiceClip {
   if (typeof c.audioUrl !== 'string' || !c.audioUrl.trim()) return false;
   const url = c.audioUrl.trim();
   const safeUrl =
-    /^data:audio\/[a-zA-Z0-9.+-]+;base64,/i.test(url) ||
+    /^data:audio\/[a-zA-Z0-9.+-]+(?:;[a-zA-Z0-9=._+-]+)*;base64,/i.test(url) ||
     /^https:\/\//i.test(url) ||
-    /^(?:\.?\/|assets\/)/.test(url);
+    /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?\//i.test(url) ||
+    /^voice-db:\/\/[a-zA-Z0-9._-]+$/i.test(url) ||
+    /^(?:\.?\/|assets\/|\.omnicomment\/voice\/)/.test(url);
   if (!safeUrl) return false;
   if (typeof c.mimeType !== 'string' || !c.mimeType.startsWith('audio/')) return false;
   if (typeof c.durationSec !== 'number' || !Number.isFinite(c.durationSec) || c.durationSec < 0) return false;

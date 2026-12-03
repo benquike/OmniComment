@@ -433,3 +433,92 @@ test('Presets: lookup falls back to default and every preset is listed', () => {
     assert.ok(OMNI_COMMENT_PRESETS[id], 'missing preset ' + id);
   }
 });
+
+test('VoiceStorage: persists and hydrates across filesystem, database BLOB, and external URL service', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const sdk = require(path.join(REPO, 'out', 'sdk', 'index.js'));
+
+  const sampleBytes = Buffer.from('omni-voice-bytes-123');
+  const dataUri = `data:audio/webm;base64,${sampleBytes.toString('base64')}`;
+  const makeComments = () => [
+    {
+      id: 'vc1',
+      kind: 'comment',
+      anchor: { text: 'target', startLine: 0, startChar: 0, endLine: 0, endChar: 6 },
+      content: 'Check this',
+      voice: { audioUrl: dataUri, mimeType: 'audio/webm', durationSec: 3.2 },
+      replies: [
+        {
+          id: 'vr1',
+          content: 'Reply audio',
+          voice: { audioUrl: dataUri, mimeType: 'audio/ogg', durationSec: 1.5 },
+          author: 'bob',
+          createdAt: '2026-12-03T00:01:00Z'
+        }
+      ],
+      author: 'alice',
+      createdAt: '2026-12-03T00:00:00Z'
+    }
+  ];
+
+  assert.equal(sdk.isValidVoiceClip({ audioUrl: 'data:audio/webm;codecs=opus;base64,AAAA', mimeType: 'audio/webm', durationSec: 2 }), true);
+  assert.equal(sdk.isValidVoiceClip({ audioUrl: '.omnicomment/voice/vc1.webm', mimeType: 'audio/webm', durationSec: 2 }), true);
+  assert.equal(sdk.isValidVoiceClip({ audioUrl: 'voice-db://vc1', mimeType: 'audio/webm', durationSec: 2 }), true);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-voice-backends-'));
+  try {
+    // 1. Filesystem backend
+    const voiceDir = path.join(dir, 'voice');
+    const fsSaved = await sdk.persistVoiceClipsInComments(makeComments(), {
+      mode: 'filesystem',
+      voiceDir
+    });
+    assert.equal(fsSaved[0].voice.audioUrl, '.omnicomment/voice/vc1.webm');
+    assert.equal(fsSaved[0].replies[0].voice.audioUrl, '.omnicomment/voice/vc1__reply_vr1.ogg');
+    assert.equal(fs.readFileSync(path.join(voiceDir, 'vc1.webm')).equals(sampleBytes), true);
+    const fsHydrated = sdk.hydrateVoiceClipsInComments(fsSaved, { voiceDir });
+    assert.equal(fsHydrated[0].voice.audioUrl, dataUri);
+    assert.equal(fsHydrated[0].replies[0].voice.audioUrl, `data:audio/ogg;base64,${sampleBytes.toString('base64')}`);
+
+    // 2. Database BLOB backend
+    const store = sdk.openCommentStore(dir);
+    const dbSaved = await sdk.persistVoiceClipsInComments(makeComments(), {
+      mode: 'database',
+      store
+    });
+    assert.equal(dbSaved[0].voice.audioUrl, 'voice-db://vc1');
+    assert.equal(dbSaved[0].replies[0].voice.audioUrl, 'voice-db://vc1__reply_vr1');
+    const blob = store.loadVoiceBlob('vc1');
+    assert.ok(blob && blob.data.equals(sampleBytes));
+    const dbHydrated = sdk.hydrateVoiceClipsInComments(dbSaved, { store });
+    assert.equal(dbHydrated[0].voice.audioUrl, dataUri);
+    store.close();
+
+    // 3. External URL upload service backend
+    const uploadCalls = [];
+    const urlSaved = await sdk.persistVoiceClipsInComments(makeComments(), {
+      mode: 'url',
+      uploadUrl: 'https://voice.example.com/upload',
+      uploadHeaders: { Authorization: 'Bearer test-token' },
+      fetchFn: async (url, init) => {
+        uploadCalls.push({ url, init, body: JSON.parse(init.body) });
+        const parsed = JSON.parse(init.body);
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ url: `https://cdn.example.com/audio/${parsed.id}.webm` })
+        };
+      }
+    });
+    assert.equal(uploadCalls.length, 2);
+    assert.equal(uploadCalls[0].init.headers.Authorization, 'Bearer test-token');
+    assert.equal(urlSaved[0].voice.audioUrl, 'https://cdn.example.com/audio/vc1.webm');
+    assert.equal(urlSaved[0].replies[0].voice.audioUrl, 'https://cdn.example.com/audio/vc1__reply_vr1.webm');
+    // External URLs pass through hydration untouched
+    const urlHydrated = sdk.hydrateVoiceClipsInComments(urlSaved, { voiceDir });
+    assert.equal(urlHydrated[0].voice.audioUrl, 'https://cdn.example.com/audio/vc1.webm');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -343,7 +343,7 @@ export function registerPdfCommentBridge(
     await emitToPdfViewers('omniSetComments', {
       webviewId,
       uri,
-      comments: commentService.getCommentsForUri(parsed),
+      comments: commentService.hydrateVoiceClips(commentService.getCommentsForUri(parsed)),
       author: await commentService.getAuthorForUri(parsed),
       commentBoxConfig: getCommentBoxConfig?.()
     });

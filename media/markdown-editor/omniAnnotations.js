@@ -830,10 +830,15 @@ function renderLatexTokens(tex) {
   return out;
 }
 
-function renderVoicePlayerHtml(voice) {
+function renderVoicePlayerHtml(voice, voiceEnabled = true) {
+  if (voiceEnabled === false) return '';
   if (!voice || typeof voice !== 'object' || typeof voice.audioUrl !== 'string') return '';
   const url = voice.audioUrl.trim();
-  const safe = /^data:audio\/[a-zA-Z0-9.+-]+;base64,/i.test(url) || /^https:\/\//i.test(url) || /^(?:\.?\/|assets\/)/.test(url);
+  const safe =
+    /^data:audio\/[a-zA-Z0-9.+-]+(?:;[a-zA-Z0-9=._+-]+)*;base64,/i.test(url) ||
+    /^https:\/\//i.test(url) ||
+    /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?\//i.test(url) ||
+    /^(?:\.?\/|assets\/)/.test(url);
   if (!safe) return '';
   const sec = Math.max(0, Math.round(Number(voice.durationSec) || 0));
   const dur = `${Math.floor(sec / 60)}:${sec % 60 < 10 ? '0' : ''}${sec % 60}`;
@@ -2253,6 +2258,10 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
             <input type="checkbox" data-config-toggle="showResolved" ${commentBoxConfig.showResolved !== false ? 'checked' : ''} />
             <span>Show resolved comments</span>
           </label>
+          <label class="omni-config-checkbox-label">
+            <input type="checkbox" data-config-toggle="voiceEnabled" ${commentBoxConfig.voiceEnabled !== false ? 'checked' : ''} />
+            <span>Voice comments &amp; notes</span>
+          </label>
         </div>
         <div class="omni-config-popover__footer">
           <button type="button" class="omni-config-more-btn" data-action="open-ui-customizer">🎨 Customize UI...</button>
@@ -2406,7 +2415,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
                       commentBoxConfig.enableMarkdown
                         ? renderCommentMarkdown(comment.content)
                         : escapeHtml(comment.content).replace(/\n/g, '<br>')
-                    }</div>${renderVoicePlayerHtml(comment.voice)}`
+                    }</div>${renderVoicePlayerHtml(comment.voice, commentBoxConfig.voiceEnabled !== false)}`
               }
             </div>
 
@@ -2590,7 +2599,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
           </div>
           <div class="omni-inline-form-actions">
             <button type="button" class="omni-inline-btn is-secondary" data-action="toggle-handwrite-math" title="Handwrite math equation with stylus">✒ Math</button>
-            <button type="button" class="omni-inline-btn is-secondary" data-action="voice-toggle-rec" title="Record voice for this comment/note">🎙</button>
+            ${commentBoxConfig.voiceEnabled !== false ? '<button type="button" class="omni-inline-btn is-secondary" data-action="voice-toggle-rec" title="Record voice for this comment/note">🎙</button>' : ''}
             <button type="button" class="omni-inline-btn is-secondary" data-action="cancel-new-comment">Cancel</button>
             <button type="button" class="omni-inline-btn is-primary" data-action="submit-new-comment">Comment</button>
           </div>

@@ -11,6 +11,13 @@ import type { Comment, FileVersionInfo, StoredFileComments } from '../core/types
  * comments never touch the document (no dirty state, no git noise). Each file's comment array and
  * its file version fingerprint (SHA-256, size, mtime, git commit/blob) are stored keyed by URI.
  */
+export interface StoredVoiceBlob {
+  id: string;
+  mimeType: string;
+  durationSec: number;
+  data: Buffer;
+}
+
 export interface ICommentStore {
   readonly kind: 'sqlite' | 'json';
   readonly location: string;
@@ -19,6 +26,8 @@ export interface ICommentStore {
   listRecords(): StoredFileComments[];
   save(fileKey: string, comments: Comment[], version?: FileVersionInfo): void;
   rename(oldKey: string, newKey: string): void;
+  saveVoiceBlob(id: string, mimeType: string, durationSec: number, data: Buffer): void;
+  loadVoiceBlob(id: string): StoredVoiceBlob | undefined;
   close(): void;
 }
 
@@ -331,6 +340,13 @@ class SqliteCommentStore implements ICommentStore {
         git_blob   TEXT,
         updated_at TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS voice_clips (
+        id           TEXT PRIMARY KEY,
+        mime_type    TEXT NOT NULL,
+        duration_sec REAL NOT NULL DEFAULT 0,
+        data         BLOB NOT NULL,
+        created_at   TEXT NOT NULL
+      );
     `);
     this.migrateSchema();
   }
@@ -423,6 +439,32 @@ class SqliteCommentStore implements ICommentStore {
     writeStoreSyncMarker(this.location, newKey);
   }
 
+  saveVoiceBlob(id: string, mimeType: string, durationSec: number, data: Buffer): void {
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO voice_clips (id, mime_type, duration_sec, data, created_at)
+         VALUES (?, ?, ?, ?, ?)`
+      )
+      .run(id, mimeType, durationSec, data, new Date().toISOString());
+  }
+
+  loadVoiceBlob(id: string): StoredVoiceBlob | undefined {
+    const row = this.db
+      .prepare('SELECT id, mime_type, duration_sec, data FROM voice_clips WHERE id = ?')
+      .get(id);
+    if (!row || !row.data) {
+      return undefined;
+    }
+    const raw = row.data;
+    const data = Buffer.isBuffer(raw) ? raw : Buffer.from(raw as Uint8Array);
+    return {
+      id: String(row.id || id),
+      mimeType: String(row.mime_type || 'audio/webm'),
+      durationSec: typeof row.duration_sec === 'number' ? row.duration_sec : 0,
+      data
+    };
+  }
+
   close(): void {
     this.db.close();
   }
@@ -513,6 +555,45 @@ class JsonCommentStore implements ICommentStore {
     this.data[newKey] = this.data[oldKey];
     delete this.data[oldKey];
     this.flush(newKey);
+  }
+
+  saveVoiceBlob(id: string, mimeType: string, durationSec: number, data: Buffer): void {
+    const dir = path.join(path.dirname(this.location), 'voice-db');
+    fs.mkdirSync(dir, { recursive: true });
+    const safeId = id.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const filePath = path.join(dir, `${safeId}.json`);
+    fs.writeFileSync(
+      filePath,
+      JSON.stringify({
+        id,
+        mimeType,
+        durationSec,
+        dataBase64: data.toString('base64'),
+        createdAt: new Date().toISOString()
+      })
+    );
+  }
+
+  loadVoiceBlob(id: string): StoredVoiceBlob | undefined {
+    const safeId = id.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const filePath = path.join(path.dirname(this.location), 'voice-db', `${safeId}.json`);
+    if (!fs.existsSync(filePath)) {
+      return undefined;
+    }
+    try {
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      if (!parsed || typeof parsed.dataBase64 !== 'string') {
+        return undefined;
+      }
+      return {
+        id: String(parsed.id || id),
+        mimeType: String(parsed.mimeType || 'audio/webm'),
+        durationSec: typeof parsed.durationSec === 'number' ? parsed.durationSec : 0,
+        data: Buffer.from(parsed.dataBase64, 'base64')
+      };
+    } catch {
+      return undefined;
+    }
   }
 
   close(): void {
