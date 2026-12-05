@@ -32,11 +32,11 @@ const execAsync = promisify(exec);
  */
 export type CommentStorageMode = 'database' | 'inFile';
 
-// Invariant: Binary documents (PDF) and read-only Git diff buffers keep comments in the extension store.
+// Invariant: Binary documents (PDF, EPUB) and read-only Git diff buffers keep comments in the extension store.
 // Why: Binary files and virtual git:/... diff panes cannot carry an in-file <!-- omnicomment --> block.
-// Example: isStoreOnlyUri(Uri.file('/w/paper.pdf')) => true; isStoreOnlyUri(Uri.parse('git:/w/a.ts')) => true.
+// Example: isStoreOnlyUri(Uri.file('/w/book.epub')) => true; isStoreOnlyUri(Uri.parse('git:/w/a.ts')) => true.
 export function isStoreOnlyUri(uri: vscode.Uri): boolean {
-  return /\.pdf$/i.test(uri.path) || uri.scheme === 'git';
+  return /\.(?:pdf|epub)$/i.test(uri.path) || uri.scheme === 'git';
 }
 
 // Invariant: Normalizes git:/... diff URIs to their canonical file:// URI key in the store.

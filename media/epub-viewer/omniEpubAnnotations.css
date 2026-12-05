@@ -1,0 +1,304 @@
+/* OmniComment overlay for vscode-office EPUB viewer */
+:root {
+  --omni-epub-panel-width: 300px;
+}
+
+body.omni-epub-active #root {
+  margin-right: var(--omni-epub-panel-width, 300px);
+  transition: margin-right 140ms ease;
+}
+
+body.omni-epub-active.omni-epub-panel-hidden #root {
+  margin-right: 34px;
+}
+
+#omni-epub-panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: var(--omni-epub-panel-width, 300px);
+  z-index: 900;
+  display: flex;
+  flex-direction: column;
+  background: var(--vscode-sideBar-background, #1e1e1e);
+  border-left: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  color: var(--vscode-foreground, #cccccc);
+  font-family: var(--vscode-font-family, system-ui, sans-serif);
+  font-size: 12px;
+}
+
+#omni-epub-panel.is-hidden {
+  width: 34px;
+}
+
+#omni-epub-panel.is-hidden .omni-epub-panel__header {
+  justify-content: center;
+  padding: 6px 2px;
+}
+
+#omni-epub-panel.is-hidden .omni-epub-panel__header > *:not([data-action='toggle-panel']),
+#omni-epub-panel.is-hidden .omni-epub-panel__cards,
+#omni-epub-panel.is-hidden .omni-epub-warning {
+  display: none !important;
+}
+
+.omni-epub-panel__header {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  flex-wrap: wrap;
+}
+
+.omni-epub-panel__title {
+  font-weight: 600;
+  flex: 1;
+  min-width: 90px;
+}
+
+.omni-epub-btn {
+  border: 1px solid rgba(128, 128, 128, 0.35);
+  background: transparent;
+  color: inherit;
+  border-radius: 5px;
+  padding: 2px 6px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.omni-epub-btn:hover {
+  background: rgba(128, 128, 128, 0.16);
+}
+
+.omni-epub-btn.is-primary {
+  background: var(--vscode-button-background, #0e639c);
+  border-color: transparent;
+  color: var(--vscode-button-foreground, #fff);
+}
+
+.omni-epub-warning {
+  padding: 6px 8px;
+  font-size: 11px;
+  background: rgba(255, 193, 7, 0.14);
+  border-bottom: 1px solid rgba(255, 193, 7, 0.35);
+}
+
+#omni-epub-panel:not(.is-disconnected) .omni-epub-warning {
+  display: none;
+}
+
+.omni-epub-panel__cards {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.omni-epub-empty {
+  opacity: 0.7;
+  padding: 14px 8px;
+  text-align: center;
+  line-height: 1.5;
+}
+
+.omni-epub-card {
+  border: 1px solid rgba(128, 128, 128, 0.3);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--vscode-editorWidget-background, rgba(255, 255, 255, 0.04));
+}
+
+.omni-epub-card.is-focused {
+  border-color: var(--vscode-focusBorder, #1a73e8);
+  box-shadow: 0 2px 10px rgba(26, 115, 232, 0.2);
+}
+
+.omni-epub-card.is-resolved {
+  opacity: 0.72;
+}
+
+.omni-epub-card__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  cursor: pointer;
+}
+
+.omni-epub-avatar {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #1a73e8;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.omni-epub-author {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.omni-epub-time {
+  opacity: 0.65;
+  font-size: 10.5px;
+  flex: 1;
+}
+
+.omni-epub-actions {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.omni-epub-icon {
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+  font-size: 11.5px;
+}
+
+.omni-epub-icon:hover {
+  background: rgba(128, 128, 128, 0.18);
+}
+
+.omni-epub-quote {
+  border-left: 3px solid #fbbc04;
+  padding: 2px 6px;
+  margin-bottom: 6px;
+  font-size: 11px;
+  opacity: 0.85;
+  background: rgba(251, 188, 4, 0.08);
+  border-radius: 0 4px 4px 0;
+}
+
+.omni-epub-body {
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.omni-epub-badge {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(128, 128, 128, 0.22);
+}
+
+.omni-epub-replies {
+  margin-top: 8px;
+  padding-left: 8px;
+  border-left: 2px solid rgba(128, 128, 128, 0.25);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.omni-epub-reply__head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+}
+
+.omni-epub-card textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid rgba(128, 128, 128, 0.4);
+  border-radius: 6px;
+  background: var(--vscode-input-background, rgba(0, 0, 0, 0.2));
+  color: inherit;
+  font-family: inherit;
+  font-size: 12px;
+  padding: 6px;
+  resize: vertical;
+}
+
+.omni-epub-composer__actions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+  margin-top: 6px;
+}
+
+.omni-epub-color-row {
+  display: flex;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.omni-epub-color-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  cursor: pointer;
+}
+
+.omni-epub-color-dot.is-yellow { background: #fde047; }
+.omni-epub-color-dot.is-green { background: #86efac; }
+.omni-epub-color-dot.is-blue { background: #93c5fd; }
+.omni-epub-color-dot.is-pink { background: #f9a8d4; }
+.omni-epub-color-dot.is-purple { background: #d8b4fe; }
+.omni-epub-color-dot.is-active { outline: 2px solid #fff; }
+
+.omni-epub-chipbar {
+  position: fixed;
+  z-index: 1000;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border-radius: 999px;
+  background: var(--vscode-editorWidget-background, #252526);
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.4));
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+}
+
+.omni-epub-chipbar[hidden] {
+  display: none !important;
+}
+
+.omni-epub-voice-card {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: rgba(128, 128, 128, 0.12);
+}
+
+.omni-epub-voice-player {
+  height: 26px;
+  max-width: 190px;
+}
+
+/* Preset styles */
+#omni-epub-panel[data-omni-style='google-docs'] .omni-epub-card {
+  border-radius: 12px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
+}
+#omni-epub-panel[data-omni-style='sticky-note'] .omni-epub-card {
+  background: rgba(254, 240, 138, 0.14);
+  border-color: rgba(250, 204, 21, 0.45);
+}
+#omni-epub-panel[data-omni-style='glass'] .omni-epub-card {
+  backdrop-filter: blur(8px);
+  background: rgba(255, 255, 255, 0.08);
+}
+#omni-epub-panel[data-omni-style='high-contrast'] .omni-epub-card {
+  border: 2px solid #ffd400;
+}

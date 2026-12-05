@@ -82,6 +82,15 @@ export interface FileCommentVersionStatus {
   comments: Comment[];
 }
 
+export interface EpubCommentAnchor {
+  /** Chapter href / spine key within the EPUB archive */
+  href?: string;
+  /** Human-readable chapter title */
+  chapterTitle?: string;
+  /** Zero-based occurrence index of `anchor.text` within the chapter */
+  occurrenceIndex?: number;
+}
+
 export interface CommentAnchor {
   /** The highlighted text snippet (or "[Region on page N]" for PDF region comments) */
   text: string;
@@ -95,6 +104,8 @@ export interface CommentAnchor {
   endChar: number;
   /** Present when the comment is anchored on a PDF page */
   pdf?: PdfCommentAnchor;
+  /** Present when the comment is anchored inside an EPUB chapter */
+  epub?: EpubCommentAnchor;
   /** Stylus / pen ink strokes for non-PDF DOM surfaces */
   strokes?: InkStroke[];
 }

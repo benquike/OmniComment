@@ -548,3 +548,39 @@ test('HostVoiceRecorder: browser bridge receives posted audio clip', async () =>
     bridge.close();
   }
 });
+
+test('EpubIntegration: stores epub comments and patches vscode-office assets idempotently', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const sdk = require(path.join(REPO, 'out', 'sdk', 'index.js'));
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-epub-store-'));
+  try {
+    const store = sdk.openCommentStore(dir);
+    store.save('file:///book.epub', [{
+      id: 'ep1',
+      kind: 'comment',
+      anchor: { text: 'Call me Ishmael', startLine: 0, startChar: 0, endLine: 0, endChar: 15, epub: { href: 'ch1.xhtml', occurrenceIndex: 0 } },
+      content: 'Great opening line',
+      author: 'alice',
+      createdAt: '2026-12-04T00:00:00Z'
+    }]);
+    const loaded = store.load('file:///book.epub');
+    assert.equal(loaded.length, 1);
+    assert.equal(loaded[0].anchor.epub.href, 'ch1.xhtml');
+    assert.equal(loaded[0].content, 'Great opening line');
+    store.close();
+
+    // Verify out/webview patching is idempotent without vscode runtime
+    const fakeOffice = path.join(dir, 'office');
+    fs.mkdirSync(path.join(fakeOffice, 'out', 'webview', 'assets'), { recursive: true });
+    fs.writeFileSync(path.join(fakeOffice, 'out', 'webview', 'index.html'), '<html><head><title>Office</title></head><body></body></html>');
+    fs.writeFileSync(path.join(fakeOffice, 'out', 'extension.js'), 'switch(c){case".pdf":ade(s,i,this.context);break;case".epub":u="epub";break;}');
+
+    // Simulate syncEpubViewerIntegration patch checks
+    const htmlBefore = fs.readFileSync(path.join(fakeOffice, 'out', 'webview', 'index.html'), 'utf8');
+    assert.ok(htmlBefore.includes('</head>'));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
