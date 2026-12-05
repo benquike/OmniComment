@@ -1,6 +1,6 @@
 import { openExportDialog } from './exportDialog.js'
 import { getContextMenuI18n } from './context-menu-i18n.js'
-import { createMarkdownValueReader, restoreWorkspaceBaseUrls } from "./imagePath.js?v=0.3.24";
+import { createMarkdownValueReader, restoreWorkspaceBaseUrls } from "./imagePath.js?v=0.3.25";
 
 function loadRes(url) {
     return fetch(url).then(r => r.text())
