@@ -320,7 +320,7 @@
           '<textarea id="omni-epub-draft-input" rows="3" placeholder="Add a ' + (draft.kind === 'note' ? 'note' : 'comment') + '… (Ctrl+Enter to save)"></textarea>' +
           (draft.voice ? renderVoiceHtml(draft.voice) : '') +
           '<div class="omni-epub-composer__actions">' +
-          (voiceEnabled ? '<button type="button" class="omni-epub-btn" data-action="epub-voice-rec">' + (mediaRec || hostVoiceRecording ? '⏹ Stop' : '🎙 Record') + '</button>' : '') +
+          (voiceEnabled ? '<button type="button" class="omni-epub-btn" data-action="epub-voice-rec" title="Record voice for this comment/note">' + (mediaRec || hostVoiceRecording ? '⏹ Stop' : '🎙 Record') + '</button>' : '') +
           '<button type="button" class="omni-epub-btn" data-action="cancel-draft">Cancel</button>' +
           '<button type="button" class="omni-epub-btn is-primary" data-action="submit-draft">Save</button>' +
           '</div></div>';
@@ -365,7 +365,7 @@
             html +=
               '<div class="omni-epub-color-row">' +
               ['yellow', 'green', 'blue', 'pink', 'purple']
-                .map(col => '<button type="button" class="omni-epub-color-dot is-' + col + (hlColor === col ? ' is-active' : '') + '" data-action="set-hl-color" data-comment-id="' + escapeHtml(c.id) + '" data-color="' + col + '"></button>')
+                .map(col => '<button type="button" class="omni-epub-color-dot is-' + col + (hlColor === col ? ' is-active' : '') + '" data-action="set-hl-color" data-comment-id="' + escapeHtml(c.id) + '" data-color="' + col + '" title="Highlight color: ' + col + '"></button>')
                 .join('') +
               '</div>';
           }
@@ -710,6 +710,50 @@
       },
       syncAllIframes
     };
+
+    if (!document.getElementById('omni-icon-hint')) {
+      const tip = document.createElement('div');
+      tip.id = 'omni-icon-hint';
+      tip.className = 'omni-icon-hint';
+      tip.setAttribute('role', 'tooltip');
+      document.body.appendChild(tip);
+      let activeTarget = null;
+      const showHint = el => {
+        const text = el.getAttribute('title') || el.getAttribute('data-omni-hint');
+        if (!text) return;
+        if (el.hasAttribute('title')) {
+          el.setAttribute('data-omni-hint', text);
+          el.removeAttribute('title');
+        }
+        activeTarget = el;
+        tip.textContent = text;
+        tip.classList.add('is-visible');
+        const rect = el.getBoundingClientRect();
+        const tipRect = tip.getBoundingClientRect();
+        const left = Math.max(6, Math.min(window.innerWidth - tipRect.width - 6, rect.left + (rect.width - tipRect.width) / 2));
+        let top = rect.top - tipRect.height - 6;
+        if (top < 6) top = rect.bottom + 6;
+        tip.style.left = Math.round(left) + 'px';
+        tip.style.top = Math.round(top) + 'px';
+      };
+      const hideHint = () => {
+        if (activeTarget && activeTarget.hasAttribute('data-omni-hint')) {
+          activeTarget.setAttribute('title', activeTarget.getAttribute('data-omni-hint'));
+        }
+        activeTarget = null;
+        tip.classList.remove('is-visible');
+      };
+      document.addEventListener('mouseover', e => {
+        const btn = e.target?.closest?.('#omni-epub-panel button[title], #omni-epub-panel button[data-omni-hint], .omni-epub-chipbar button[title], .omni-epub-chipbar button[data-omni-hint]');
+        if (btn) showHint(btn);
+        else hideHint();
+      });
+      document.addEventListener('mouseout', e => {
+        if (activeTarget && (!e.relatedTarget || !activeTarget.contains(e.relatedTarget))) hideHint();
+      });
+      document.addEventListener('mousedown', hideHint, true);
+      window.addEventListener('scroll', hideHint, true);
+    }
   }
 
   if (document.readyState === 'loading') {

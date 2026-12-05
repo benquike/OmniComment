@@ -900,6 +900,50 @@ export class CommentSidebarProvider implements vscode.WebviewViewProvider {
     document.getElementById('add-comment-btn').addEventListener('click', function() {
       vscode.postMessage({ type: 'addComment' });
     });
+
+    (function installIconHoverHints() {
+      var tip = document.createElement('div');
+      tip.id = 'omni-icon-hint';
+      tip.className = 'omni-icon-hint';
+      tip.setAttribute('role', 'tooltip');
+      document.body.appendChild(tip);
+      var activeTarget = null;
+      function showHint(el) {
+        var text = el.getAttribute('title') || el.getAttribute('data-omni-hint');
+        if (!text) return;
+        if (el.hasAttribute('title')) {
+          el.setAttribute('data-omni-hint', text);
+          el.removeAttribute('title');
+        }
+        activeTarget = el;
+        tip.textContent = text;
+        tip.classList.add('is-visible');
+        var rect = el.getBoundingClientRect();
+        var tipRect = tip.getBoundingClientRect();
+        var left = Math.max(6, Math.min(window.innerWidth - tipRect.width - 6, rect.left + (rect.width - tipRect.width) / 2));
+        var top = rect.top - tipRect.height - 6;
+        if (top < 6) top = rect.bottom + 6;
+        tip.style.left = Math.round(left) + 'px';
+        tip.style.top = Math.round(top) + 'px';
+      }
+      function hideHint() {
+        if (activeTarget && activeTarget.hasAttribute('data-omni-hint')) {
+          activeTarget.setAttribute('title', activeTarget.getAttribute('data-omni-hint'));
+        }
+        activeTarget = null;
+        tip.classList.remove('is-visible');
+      }
+      document.addEventListener('mouseover', function(e) {
+        var btn = e.target && e.target.closest ? e.target.closest('button[title], button[data-omni-hint]') : null;
+        if (btn) showHint(btn);
+        else hideHint();
+      });
+      document.addEventListener('mouseout', function(e) {
+        if (activeTarget && (!e.relatedTarget || !activeTarget.contains(e.relatedTarget))) hideHint();
+      });
+      document.addEventListener('mousedown', hideHint, true);
+      window.addEventListener('scroll', hideHint, true);
+    })();
     
     // Tell extension we're ready to receive data
     vscode.postMessage({ type: 'ready' });

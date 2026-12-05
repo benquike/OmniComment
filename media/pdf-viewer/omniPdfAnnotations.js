@@ -777,6 +777,49 @@
     '</div><div id="omni-pdf-config-popover" class="omni-pdf-config-popover" hidden></div><div class="omni-pdf-warning">⚠ OmniComment is not connected yet. Restart VS Code once (fully quit and reopen) so comments on this PDF can be saved.</div>' +
     '<div class="omni-pdf-panel__cards"></div>';
   document.body.appendChild(panel);
+  if (!document.getElementById('omni-icon-hint')) {
+    const tip = document.createElement('div');
+    tip.id = 'omni-icon-hint';
+    tip.className = 'omni-icon-hint';
+    tip.setAttribute('role', 'tooltip');
+    document.body.appendChild(tip);
+    let activeTarget = null;
+    const showHint = el => {
+      const text = el.getAttribute('title') || el.getAttribute('data-omni-hint');
+      if (!text) return;
+      if (el.hasAttribute('title')) {
+        el.setAttribute('data-omni-hint', text);
+        el.removeAttribute('title');
+      }
+      activeTarget = el;
+      tip.textContent = text;
+      tip.classList.add('is-visible');
+      const rect = el.getBoundingClientRect();
+      const tipRect = tip.getBoundingClientRect();
+      const left = Math.max(6, Math.min(window.innerWidth - tipRect.width - 6, rect.left + (rect.width - tipRect.width) / 2));
+      let top = rect.top - tipRect.height - 6;
+      if (top < 6) top = rect.bottom + 6;
+      tip.style.left = Math.round(left) + 'px';
+      tip.style.top = Math.round(top) + 'px';
+    };
+    const hideHint = () => {
+      if (activeTarget && activeTarget.hasAttribute('data-omni-hint')) {
+        activeTarget.setAttribute('title', activeTarget.getAttribute('data-omni-hint'));
+      }
+      activeTarget = null;
+      tip.classList.remove('is-visible');
+    };
+    document.addEventListener('mouseover', e => {
+      const btn = e.target?.closest?.('#omni-pdf-panel button[title], #omni-pdf-panel button[data-omni-hint], .omni-pdf-chip[title], .omni-pdf-chip[data-omni-hint]');
+      if (btn) showHint(btn);
+      else hideHint();
+    });
+    document.addEventListener('mouseout', e => {
+      if (activeTarget && (!e.relatedTarget || !activeTarget.contains(e.relatedTarget))) hideHint();
+    });
+    document.addEventListener('mousedown', hideHint, true);
+    window.addEventListener('scroll', hideHint, true);
+  }
   try {
     if (localStorage.getItem('omnicomment.pdf.panelHidden') === '1') {
       panel.classList.add('is-hidden');
@@ -1024,7 +1067,7 @@
       '<textarea id="omni-pdf-draft-input" rows="3" placeholder="Add a comment… (Ctrl+Enter to save, Esc to cancel)"></textarea>' +
       (draft.voice ? renderPdfVoiceHtml(draft.voice) : '') +
       '<div class="omni-pdf-composer__actions">' +
-      (voiceEnabled ? '<button type="button" class="omni-pdf-btn" data-action="pdf-voice-rec">' + (pdfMediaRec || pdfHostRecording ? '⏹ Stop' : '🎙 Record') + '</button>' : '') +
+      (voiceEnabled ? '<button type="button" class="omni-pdf-btn" data-action="pdf-voice-rec" title="Record voice for this comment/note">' + (pdfMediaRec || pdfHostRecording ? '⏹ Stop' : '🎙 Record') + '</button>' : '') +
       '<button class="omni-pdf-btn" data-action="cancel-draft">Cancel</button>' +
       '<button class="omni-pdf-btn is-primary" data-action="submit-draft">Comment</button></div></div>'
     );

@@ -110,6 +110,15 @@ function buildHtml() {
         check(window.__omniEpubAnnotations.getState().panelHidden === false, 'expected shown');
       });
 
+      await scenario('hovering an icon button displays #omni-icon-hint', async () => {
+        const btn = document.querySelector('#omni-epub-panel [data-action="toggle-resolved"]');
+        btn.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+        await sleep(30);
+        const tip = document.getElementById('omni-icon-hint');
+        check(tip && tip.classList.contains('is-visible') && tip.textContent === 'Show/hide resolved', 'expected visible hover hint');
+        btn.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+      });
+
       const pre = document.createElement('pre');
       pre.id = 'omni-e2e-result';
       pre.textContent = JSON.stringify({ results });
