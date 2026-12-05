@@ -573,10 +573,19 @@ body.vscode-light #omni-pdf-panel[data-omni-style='sticky-note'] .omni-pdf-card 
 .omni-pdf-voice-dur { font-size: 11px; font-weight: 600; opacity: 0.85; }
 .omni-pdf-voice-player { width: 100%; height: 28px; }
 
-.omni-pdf-overlay.is-pen-mode {
+.omni-pdf-overlay.is-pen-mode,
+body.omni-pen-mode .omni-pdf-overlay {
   pointer-events: auto;
   cursor: crosshair;
-  touch-action: none;
+  touch-action: none !important;
+}
+body.omni-pen-mode #viewer .page,
+body.omni-pen-mode #viewer .textLayer,
+body.omni-pen-drawing #viewer .page,
+body.omni-pen-drawing #viewer .textLayer {
+  touch-action: none !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
 }
 .omni-pdf-ink-svg {
   position: absolute;

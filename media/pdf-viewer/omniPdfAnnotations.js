@@ -351,6 +351,7 @@
       page.appendChild(overlay);
     }
     overlay.classList.toggle('is-region-mode', regionMode);
+    overlay.classList.toggle('is-pen-mode', penMode);
     return overlay;
   }
 
@@ -561,19 +562,35 @@
   });
 
   // ---------- stylus / pen ink drawing (pointerType === 'pen' or Pen toggle) ----------
-  let inkDrawing = null; // { page, pr, overlay, svg, path, points }
+  let inkDrawing = null; // { page, pr, overlay, svg, path, points, pointerId, captureEl }
+  function isStylusPointer(e) {
+    if (e.pointerType === 'pen') return true;
+    if (e.pointerType === 'touch') {
+      return (
+        (typeof e.tiltX === 'number' && e.tiltX !== 0) ||
+        (typeof e.tiltY === 'number' && e.tiltY !== 0) ||
+        (typeof e.twist === 'number' && e.twist !== 0)
+      );
+    }
+    return false;
+  }
   document.addEventListener(
     'pointerdown',
     e => {
-      if (e.target.closest('#omni-pdf-panel') || e.target.closest('.omni-pdf-chip-bar')) return;
-      const isStylus = e.pointerType === 'pen';
+      const targetEl = e.target && e.target.nodeType === 1 ? e.target : e.target?.parentElement;
+      if (!targetEl || targetEl.closest('#omni-pdf-panel') || targetEl.closest('.omni-pdf-chip-bar')) return;
+      const isStylus = isStylusPointer(e);
       if (!isStylus && !penMode) return;
       if (!isStylus && e.button !== 0) return;
-      const page = e.target.closest && e.target.closest('#viewer .page[data-page-number]');
+      const page = targetEl.closest('#viewer .page[data-page-number]');
       if (!page) return;
       e.preventDefault();
       e.stopPropagation();
+      document.body.classList.add('omni-pen-drawing');
       const overlay = ensureOverlay(page);
+      try {
+        overlay.setPointerCapture(e.pointerId);
+      } catch {}
       const pr = page.getBoundingClientRect();
       const clamp01 = v => Math.max(0, Math.min(1, v));
       const pt = {
@@ -592,29 +609,38 @@
       path.setAttribute('d', 'M ' + (pt.x * 1000).toFixed(1) + ' ' + (pt.y * 1000).toFixed(1));
       svg.appendChild(path);
       overlay.appendChild(svg);
-      inkDrawing = { page, pr, svg, path, points: [pt] };
+      inkDrawing = { page, pr, overlay, svg, path, points: [pt], pointerId: e.pointerId };
     },
     true
   );
-  document.addEventListener('pointermove', e => {
-    if (!inkDrawing) return;
-    const { pr, path, points } = inkDrawing;
-    const clamp01 = v => Math.max(0, Math.min(1, v));
-    const pt = {
-      x: Number(clamp01((e.clientX - pr.left) / pr.width).toFixed(5)),
-      y: Number(clamp01((e.clientY - pr.top) / pr.height).toFixed(5))
-    };
-    if (typeof e.pressure === 'number' && e.pressure > 0) pt.pressure = Number(clamp01(e.pressure).toFixed(3));
-    points.push(pt);
-    const d = points
-      .map((p, idx) => (idx === 0 ? 'M ' : 'L ') + (p.x * 1000).toFixed(1) + ' ' + (p.y * 1000).toFixed(1))
-      .join(' ');
-    path.setAttribute('d', d);
-  });
+  document.addEventListener(
+    'pointermove',
+    e => {
+      if (!inkDrawing) return;
+      if (e.cancelable) e.preventDefault();
+      const { pr, path, points } = inkDrawing;
+      const clamp01 = v => Math.max(0, Math.min(1, v));
+      const pt = {
+        x: Number(clamp01((e.clientX - pr.left) / pr.width).toFixed(5)),
+        y: Number(clamp01((e.clientY - pr.top) / pr.height).toFixed(5))
+      };
+      if (typeof e.pressure === 'number' && e.pressure > 0) pt.pressure = Number(clamp01(e.pressure).toFixed(3));
+      points.push(pt);
+      const d = points
+        .map((p, idx) => (idx === 0 ? 'M ' : 'L ') + (p.x * 1000).toFixed(1) + ' ' + (p.y * 1000).toFixed(1))
+        .join(' ');
+      path.setAttribute('d', d);
+    },
+    { capture: true, passive: false }
+  );
   const finishInkDrawing = () => {
     if (!inkDrawing) return;
-    const { page, svg, points } = inkDrawing;
+    document.body.classList.remove('omni-pen-drawing');
+    const { page, overlay, svg, points, pointerId } = inkDrawing;
     inkDrawing = null;
+    try {
+      overlay.releasePointerCapture(pointerId);
+    } catch {}
     svg.remove();
     if (!points.length) return;
     const pageNumber = Number(page.getAttribute('data-page-number'));
@@ -1577,6 +1603,7 @@
       case 'toggle-pen':
         penMode = !penMode;
         btn.classList.toggle('is-active', penMode);
+        document.body.classList.toggle('omni-pen-mode', penMode);
         document.querySelectorAll('.omni-pdf-overlay').forEach(o => o.classList.toggle('is-pen-mode', penMode));
         return;
       case 'set-hl-color': {
