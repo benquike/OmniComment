@@ -28,13 +28,19 @@ body.omni-pdf-panel-hidden #viewerContainer {
 #omni-pdf-panel.is-hidden {
   width: 34px;
 }
+#omni-pdf-panel.is-hidden .omni-pdf-panel__header {
+  justify-content: center;
+  padding: 6px 2px;
+}
+#omni-pdf-panel.is-hidden .omni-pdf-panel__header > *:not([data-action='toggle-panel']),
 #omni-pdf-panel.is-hidden .omni-pdf-panel__cards,
-#omni-pdf-panel.is-hidden .omni-pdf-panel__title,
-#omni-pdf-panel.is-hidden [data-action='toggle-region'],
-#omni-pdf-panel.is-hidden [data-action='toggle-resolved'],
-#omni-pdf-panel.is-hidden [data-action='cycle-style'],
-#omni-pdf-panel.is-hidden [data-action='toggle-collapse-all'] {
-  display: none;
+#omni-pdf-panel.is-hidden .omni-pdf-config-popover,
+#omni-pdf-panel.is-hidden .omni-pdf-warning {
+  display: none !important;
+}
+#omni-pdf-panel[data-omni-placement='floating'].is-hidden {
+  width: auto !important;
+  height: auto !important;
 }
 .omni-pdf-panel__header {
   display: flex;
@@ -69,6 +75,12 @@ body.omni-pdf-panel-hidden #viewerContainer {
   border: 1px solid var(--vscode-editorWidget-border, rgba(128, 128, 128, 0.35));
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
   transition: transform 0.12s ease-out;
+}
+.omni-pdf-card.is-collapsed {
+  padding-bottom: 6px;
+}
+.omni-pdf-card.is-collapsed .omni-pdf-card__head {
+  margin-bottom: 0;
 }
 .omni-pdf-card.is-focused {
   border-color: var(--vscode-focusBorder, #f59e0b);
@@ -272,6 +284,12 @@ body.omni-pdf-panel-hidden #viewerContainer {
 }
 
 /* Google Docs-style active card: lifts and slides toward the document */
+.omni-pdf-card.is-collapsed {
+  padding-bottom: 6px;
+}
+.omni-pdf-card.is-collapsed .omni-pdf-card__head {
+  margin-bottom: 0;
+}
 .omni-pdf-card.is-focused {
   margin-left: -6px;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(245, 166, 35, 0.6);
@@ -308,7 +326,13 @@ body.vscode-light #omni-pdf-panel[data-omni-style='google-docs'] .omni-pdf-card 
   border-color: #dadce0;
   box-shadow: 0 1px 3px rgba(60, 64, 67, 0.15), 0 4px 8px 3px rgba(60, 64, 67, 0.1);
 }
-#omni-pdf-panel[data-omni-style='google-docs'] .omni-pdf-card.is-focused {
+#omni-pdf-panel[data-omni-style='google-docs'] .omni-pdf-card.is-collapsed {
+  padding-bottom: 6px;
+}
+.omni-pdf-card.is-collapsed .omni-pdf-card__head {
+  margin-bottom: 0;
+}
+.omni-pdf-card.is-focused {
   border-color: #1a73e8;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22), 0 6px 16px 4px rgba(0, 0, 0, 0.16), 0 0 0 1px #1a73e8;
 }

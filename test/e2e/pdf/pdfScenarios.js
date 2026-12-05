@@ -574,10 +574,14 @@
       $('[data-action="toggle-panel"]').click();
       await sleep(250);
       check($('#omni-pdf-panel').classList.contains('is-hidden'), 'panel not hidden');
+      check($('[data-action="toggle-panel"]').textContent === '⇤', 'toggle-panel icon should flip to ⇤');
+      check(getComputedStyle($('[data-action="toggle-config"]')).display === 'none', 'header buttons must hide when panel is hidden');
+      check(getComputedStyle($('[data-action="cycle-kind-filter"]')).display === 'none', 'kind filter must hide when panel is hidden');
       check(connectorIds().length === 0, 'connectors still drawn with hidden panel');
       $('[data-action="toggle-panel"]').click();
       await sleep(250);
       check(!$('#omni-pdf-panel').classList.contains('is-hidden'), 'panel not shown again');
+      check($('[data-action="toggle-panel"]').textContent === '⇥', 'toggle-panel icon should flip back to ⇥');
     });
 
     await scenario('✓ button in PDF header toggles showing and hiding resolved comments', async () => {

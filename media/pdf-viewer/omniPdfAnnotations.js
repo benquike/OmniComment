@@ -777,6 +777,11 @@
     '</div><div id="omni-pdf-config-popover" class="omni-pdf-config-popover" hidden></div><div class="omni-pdf-warning">⚠ OmniComment is not connected yet. Restart VS Code once (fully quit and reopen) so comments on this PDF can be saved.</div>' +
     '<div class="omni-pdf-panel__cards"></div>';
   document.body.appendChild(panel);
+  try {
+    if (localStorage.getItem('omnicomment.pdf.panelHidden') === '1') {
+      panel.classList.add('is-hidden');
+    }
+  } catch {}
   const cardsEl = panel.querySelector('.omni-pdf-panel__cards');
 
   // Invariant: Hovering a comment card (or its highlight on the page) links and emphasizes that pair without re-rendering cards.
@@ -825,8 +830,19 @@
     const hidden = panel.classList.contains('is-hidden');
     document.body.classList.toggle('omni-pdf-panel-hidden', hidden);
     const offset = hidden ? '34px' : PANEL_WIDTH + 'px';
-    vc.style.right = offset;
-    vc.style.insetInlineEnd = offset;
+    if (placement === 'floating') {
+      vc.style.left = '0px';
+      vc.style.right = '0px';
+      vc.style.insetInlineEnd = '0px';
+    } else if (placement === 'margin-left') {
+      vc.style.left = offset;
+      vc.style.right = '0px';
+      vc.style.insetInlineEnd = '0px';
+    } else {
+      vc.style.left = '0px';
+      vc.style.right = offset;
+      vc.style.insetInlineEnd = offset;
+    }
     const top = vc.getBoundingClientRect().top;
     panel.style.top = Math.max(0, top) + 'px';
   }
@@ -1306,6 +1322,12 @@
       const allCollapsed = comments.length > 0 && comments.every(c => collapsed.has(c.id));
       collapseAllBtn.textContent = allCollapsed ? '▸ All' : '▾ All';
     }
+    const panelToggleBtn = panel.querySelector('[data-action="toggle-panel"]');
+    if (panelToggleBtn) {
+      const isHidden = panel.classList.contains('is-hidden');
+      panelToggleBtn.textContent = isHidden ? '⇤' : '⇥';
+      panelToggleBtn.title = isHidden ? 'Show comments' : 'Hide comments';
+    }
     positionCards();
   }
 
@@ -1564,11 +1586,17 @@
         regionMode = !regionMode;
         render();
         return;
-      case 'toggle-panel':
-        panel.classList.toggle('is-hidden');
+      case 'toggle-panel': {
+        const isHidden = panel.classList.toggle('is-hidden');
+        try {
+          localStorage.setItem('omnicomment.pdf.panelHidden', isHidden ? '1' : '0');
+        } catch {}
+        btn.textContent = isHidden ? '⇤' : '⇥';
+        btn.title = isHidden ? 'Show comments' : 'Hide comments';
         layoutViewer();
         window.PDFViewerApplication?.eventBus?.dispatch('resize', { source: window });
         return;
+      }
       case 'focus':
         if (e.target.closest('.omni-pdf-actions')) return;
         focusedId = id;
