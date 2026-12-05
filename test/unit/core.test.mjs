@@ -584,3 +584,37 @@ test('EpubIntegration: stores epub comments and patches vscode-office assets ide
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('ImageIntegration: stores image region comments cleanly in CommentStore', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const sdk = require(path.join(REPO, 'out', 'sdk', 'index.js'));
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-image-store-'));
+  try {
+    const store = sdk.openCommentStore(dir);
+    store.save('file:///diagram.png', [{
+      id: 'im1',
+      kind: 'comment',
+      highlightColor: 'blue',
+      anchor: {
+        text: '[Region (10%, 20% · 30%×25%)]',
+        startLine: 0,
+        startChar: 0,
+        endLine: 0,
+        endChar: 0,
+        image: { rect: { x: 0.1, y: 0.2, w: 0.3, h: 0.25 } }
+      },
+      content: 'Fix alignment in top-left box',
+      author: 'alice',
+      createdAt: '2026-12-04T00:00:00Z'
+    }]);
+    const loaded = store.load('file:///diagram.png');
+    assert.equal(loaded.length, 1);
+    assert.deepEqual(loaded[0].anchor.image.rect, { x: 0.1, y: 0.2, w: 0.3, h: 0.25 });
+    assert.equal(loaded[0].content, 'Fix alignment in top-left box');
+    store.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

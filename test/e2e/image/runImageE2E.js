@@ -1,0 +1,179 @@
+#!/usr/bin/env node
+'use strict';
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const http = require('http');
+const { execFile, execFileSync } = require('child_process');
+
+const REPO = path.resolve(__dirname, '..', '..', '..');
+const STRICT = process.env.OMNI_E2E_STRICT === '1';
+
+function findChrome() {
+  if (process.env.CHROME_BIN && fs.existsSync(process.env.CHROME_BIN)) return process.env.CHROME_BIN;
+  for (const name of ['google-chrome', 'chromium', 'chromium-browser']) {
+    try {
+      return execFileSync('which', [name], { encoding: 'utf8' }).trim().split(/\r?\n/)[0];
+    } catch {}
+  }
+  return null;
+}
+
+function buildHtml() {
+  const imgJs = fs.readFileSync(path.join(REPO, 'media/image-viewer/omniImageAnnotations.js'), 'utf8');
+  const imgCss = fs.readFileSync(path.join(REPO, 'media/image-viewer/omniImageAnnotations.css'), 'utf8');
+  // 1x1 PNG data URI stretched to 600x400 for region marking geometry tests
+  const pngData = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  return `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta id="office-configs" data-config='{"route":"image"}'>
+  <style>${imgCss}</style>
+</head>
+<body>
+  <div id="root" style="padding:20px;">
+    <img id="preview-img" src="${pngData}" style="width:600px;height:400px;display:block;background:#334155;" />
+  </div>
+  <script>
+    window.__posted = [];
+    window.__omniVscodeApi = { postMessage: m => window.__posted.push(m) };
+  </script>
+  <script>${imgJs}</script>
+  <script>
+    window.addEventListener('load', async () => {
+      const results = [];
+      const sleep = ms => new Promise(r => setTimeout(r, ms));
+      const check = (cond, msg) => { if (!cond) throw new Error(msg); };
+      async function scenario(name, fn) {
+        try {
+          await fn();
+          results.push({ name, ok: true });
+        } catch (err) {
+          results.push({ name, ok: false, error: String((err && err.message) || err) });
+        }
+      }
+      await sleep(120);
+
+      await scenario('host omniSetComments renders region overlay & card', async () => {
+        window.postMessage({
+          type: 'omniSetComments',
+          content: {
+            uri: 'file:///shots/ui.png',
+            author: 'alice',
+            comments: [{
+              id: 'i1',
+              kind: 'comment',
+              highlightColor: 'yellow',
+              anchor: { text: '[Region (10%, 10% · 20%×20%)]', startLine: 0, startChar: 0, endLine: 0, endChar: 0, image: { rect: { x: 0.1, y: 0.1, w: 0.2, h: 0.2 } } },
+              content: 'Existing region note',
+              author: 'alice',
+              createdAt: '2026-12-04T00:00:00Z'
+            }]
+          }
+        }, '*');
+        await sleep(100);
+        const st = window.__omniImageAnnotations.getState();
+        check(st.commentCount === 1 && st.regionCount === 1, 'expected 1 comment and 1 region box');
+      });
+
+      await scenario('marking a portion of the image via drag creates and saves a region comment', async () => {
+        document.querySelector('[data-action="toggle-mark"]').click();
+        await sleep(40);
+        check(window.__omniImageAnnotations.getState().markMode === true, 'mark mode should activate');
+        const img = document.getElementById('preview-img');
+        const r = img.getBoundingClientRect();
+        const ov = document.getElementById('omni-image-overlay');
+        ov.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: r.left + 120, clientY: r.top + 80 }));
+        ov.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left + 300, clientY: r.top + 200 }));
+        ov.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: r.left + 300, clientY: r.top + 200 }));
+        await sleep(80);
+        const input = document.getElementById('omni-image-draft-input');
+        check(Boolean(input), 'draft composer should open after marking image region');
+        input.value = 'Check this button contrast';
+        document.querySelector('[data-action="submit-draft"]').click();
+        await sleep(100);
+        const st = window.__omniImageAnnotations.getState();
+        check(st.commentCount === 2 && st.regionCount === 2, 'expected 2 comments and 2 region boxes');
+      });
+
+      await scenario('hide/show image comment panel and hover hints work', async () => {
+        const btn = document.querySelector('#omni-image-panel [data-action="toggle-resolved"]');
+        btn.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+        await sleep(30);
+        const tip = document.getElementById('omni-icon-hint');
+        check(tip && tip.classList.contains('is-visible'), 'expected hover hint');
+        btn.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+
+        document.querySelector('#omni-image-panel [data-action="toggle-panel"]').click();
+        await sleep(50);
+        check(window.__omniImageAnnotations.getState().panelHidden === true, 'expected panel hidden');
+        document.querySelector('#omni-image-panel [data-action="toggle-panel"]').click();
+        await sleep(50);
+        check(window.__omniImageAnnotations.getState().panelHidden === false, 'expected panel visible');
+      });
+
+      const pre = document.createElement('pre');
+      pre.id = 'omni-e2e-result';
+      pre.textContent = JSON.stringify({ results });
+      document.body.appendChild(pre);
+    });
+  </script>
+</body>
+</html>`;
+}
+
+async function main() {
+  const chrome = findChrome();
+  if (!chrome) {
+    console.log((STRICT ? 'FAIL' : 'SKIP') + ': no Chrome/Chromium found.');
+    process.exit(STRICT ? 1 : 0);
+  }
+  const html = buildHtml();
+  const server = http.createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(html);
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-image-e2e-'));
+
+  const stdout = await new Promise(resolve => {
+    execFile(
+      chrome,
+      [
+        '--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
+        `--user-data-dir=${profileDir}`, '--window-size=1280,900',
+        '--virtual-time-budget=4000', '--dump-dom', `http://127.0.0.1:${port}/`
+      ],
+      { timeout: 25000, maxBuffer: 16 * 1024 * 1024 },
+      (_err, out) => {
+        fs.rmSync(profileDir, { recursive: true, force: true });
+        resolve(out || '');
+      }
+    );
+  });
+  server.close();
+
+  const m = stdout.match(/<pre id="omni-e2e-result">([\s\S]*?)<\/pre>/);
+  if (!m) {
+    console.log('  FAIL: Image E2E produced no report');
+    process.exit(1);
+  }
+  const decoded = m[1].replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+  const report = JSON.parse(decoded);
+  console.log('\n[image] vscode-office Image Preview');
+  let failed = 0;
+  for (const r of report.results) {
+    if (!r.ok) failed++;
+    console.log('  ' + (r.ok ? 'PASS' : 'FAIL') + '  ' + r.name + (r.ok ? '' : '\n        -> ' + r.error));
+  }
+  console.log('\n' + (failed ? failed + ' failure(s)' : 'All Image E2E scenarios passed') + '.');
+  process.exit(failed ? 1 : 0);
+}
+
+main().catch(err => {
+  console.error(err);
+  process.exit(1);
+});

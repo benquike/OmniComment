@@ -1,0 +1,709 @@
+(function () {
+  'use strict';
+
+  function isImageRoute() {
+    if (window.__OMNI_IMAGE_FORCE__) return true;
+    const meta = document.getElementById('office-configs');
+    if (!meta) return false;
+    try {
+      const parsed = JSON.parse(meta.getAttribute('data-config') || '{}');
+      return parsed.route === 'image' || parsed.route === 'svg';
+    } catch {
+      return false;
+    }
+  }
+
+  function boot() {
+    if (!isImageRoute() || document.getElementById('omni-image-panel')) {
+      return;
+    }
+
+    const webviewId = 'omni-image-' + Math.random().toString(36).slice(2, 10);
+    let documentUri = '';
+    let author = 'Reviewer';
+    let comments = [];
+    let focusedId = null;
+    let draft = null; // { rect: { x, y, w, h }, kind }
+    let replyState = null;
+    let editState = null;
+    let markMode = false;
+    let showResolved = true;
+    let uiStyle = 'default';
+    let voiceEnabled = true;
+    let hostConnected = false;
+    let hostVoiceRecording = false;
+    let mediaRec = null;
+    let recStream = null;
+    let recChunks = [];
+    let recStart = 0;
+    const collapsed = new Set();
+
+    const STYLES = [
+      'default',
+      'google-docs',
+      'notion',
+      'github',
+      'sticky-note',
+      'glass',
+      'minimal',
+      'bordered',
+      'high-contrast'
+    ];
+
+    function getVsCodeApi() {
+      if (window.__omniVscodeApi) return window.__omniVscodeApi;
+      if (typeof window.acquireVsCodeApi === 'function') {
+        try {
+          window.__omniVscodeApi = window.acquireVsCodeApi();
+          return window.__omniVscodeApi;
+        } catch {}
+      }
+      return null;
+    }
+
+    function send(command, payload) {
+      const api = getVsCodeApi();
+      if (api) {
+        api.postMessage({ type: 'omniCommand', content: [command, payload] });
+      }
+    }
+
+    function escapeHtml(s) {
+      return String(s || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function generateId() {
+      return 'img_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+    }
+
+    function formatRegionLabel(rect) {
+      if (!rect) return 'Image region';
+      const x = Math.round(rect.x * 100);
+      const y = Math.round(rect.y * 100);
+      const w = Math.round(rect.w * 100);
+      const h = Math.round(rect.h * 100);
+      return `Region (${x}%, ${y}% · ${w}%×${h}%)`;
+    }
+
+    function renderVoiceHtml(voice) {
+      if (!voiceEnabled) return '';
+      if (!voice || typeof voice !== 'object' || typeof voice.audioUrl !== 'string') return '';
+      const url = voice.audioUrl.trim();
+      const safe =
+        /^data:audio\/[a-zA-Z0-9.+-]+(?:;[a-zA-Z0-9=._+-]+)*;base64,/i.test(url) ||
+        /^https:\/\//i.test(url) ||
+        /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?\//i.test(url) ||
+        /^(?:\.?\/|assets\/)/.test(url);
+      if (!safe) return '';
+      const sec = Math.max(0, Math.round(Number(voice.durationSec) || 0));
+      const dur = Math.floor(sec / 60) + ':' + (sec % 60 < 10 ? '0' : '') + (sec % 60);
+      return (
+        '<div class="omni-image-voice-card">' +
+        '<span>🎙 ' + dur + '</span>' +
+        '<audio controls preload="metadata" class="omni-image-voice-player" src="' + escapeHtml(url) + '"></audio>' +
+        '</div>'
+      );
+    }
+
+    document.body.classList.add('omni-image-active');
+
+    const overlay = document.createElement('div');
+    overlay.id = 'omni-image-overlay';
+    document.body.appendChild(overlay);
+
+    const panel = document.createElement('div');
+    panel.id = 'omni-image-panel';
+    panel.className = 'is-disconnected';
+    try {
+      if (localStorage.getItem('omnicomment.image.panelHidden') === '1') {
+        panel.classList.add('is-hidden');
+        document.body.classList.add('omni-image-panel-hidden');
+      }
+    } catch {}
+    panel.innerHTML =
+      '<div class="omni-image-panel__header">' +
+      '<span class="omni-image-panel__title">💬 Comments <span class="omni-image-count"></span></span>' +
+      '<button type="button" class="omni-image-btn" data-action="toggle-mark" title="Mark a region on the image (or Alt+drag)">▭ Mark</button>' +
+      '<button type="button" class="omni-image-btn" data-action="toggle-resolved" title="Show or hide resolved comments">✓</button>' +
+      '<button type="button" class="omni-image-btn" data-action="cycle-style" title="Cycle UI style preset">◐</button>' +
+      '<button type="button" class="omni-image-btn" data-action="toggle-collapse-all" title="Collapse or expand all comments">▾ All</button>' +
+      '<button type="button" class="omni-image-btn" data-action="toggle-panel" title="Hide comments">⇥</button>' +
+      '</div>' +
+      '<div class="omni-image-warning">⚠ Connecting to OmniComment...</div>' +
+      '<div class="omni-image-panel__cards"></div>';
+    document.body.appendChild(panel);
+    const cardsEl = panel.querySelector('.omni-image-panel__cards');
+
+    function findPrimaryImageElement() {
+      const root = document.getElementById('root') || document.body;
+      const imgs = Array.from(root.querySelectorAll('img, svg'));
+      let best = null;
+      let bestArea = 0;
+      for (const el of imgs) {
+        if (el.closest('#omni-image-panel') || el.closest('#omni-image-overlay')) continue;
+        const r = el.getBoundingClientRect();
+        const area = r.width * r.height;
+        if (r.width >= 32 && r.height >= 32 && area > bestArea) {
+          best = el;
+          bestArea = area;
+        }
+      }
+      return best;
+    }
+
+    function syncOverlayBounds() {
+      const target = findPrimaryImageElement();
+      if (!target) {
+        overlay.style.display = 'none';
+        return null;
+      }
+      const r = target.getBoundingClientRect();
+      overlay.style.display = 'block';
+      overlay.style.left = Math.round(r.left) + 'px';
+      overlay.style.top = Math.round(r.top) + 'px';
+      overlay.style.width = Math.round(r.width) + 'px';
+      overlay.style.height = Math.round(r.height) + 'px';
+      overlay.classList.toggle('is-mark-mode', markMode);
+      return r;
+    }
+
+    function renderRegions() {
+      const bounds = syncOverlayBounds();
+      overlay.innerHTML = '';
+      if (!bounds) return;
+      const visible = comments.filter(c => showResolved || !c.resolved);
+      visible.forEach((c, idx) => {
+        const rect = c.anchor?.image?.rect;
+        if (!rect) return;
+        const box = document.createElement('div');
+        box.className = 'omni-image-region' + (c.id === focusedId ? ' is-focused' : '');
+        box.setAttribute('data-comment-id', c.id);
+        box.setAttribute('data-hl-color', c.highlightColor || 'yellow');
+        box.style.left = (rect.x * 100).toFixed(2) + '%';
+        box.style.top = (rect.y * 100).toFixed(2) + '%';
+        box.style.width = (rect.w * 100).toFixed(2) + '%';
+        box.style.height = (rect.h * 100).toFixed(2) + '%';
+        const pin = document.createElement('span');
+        pin.className = 'omni-image-region__pin';
+        pin.textContent = String(idx + 1);
+        box.appendChild(pin);
+        box.addEventListener('click', ev => {
+          ev.stopPropagation();
+          focusedId = c.id;
+          collapsed.delete(c.id);
+          panel.classList.remove('is-hidden');
+          document.body.classList.remove('omni-image-panel-hidden');
+          render();
+        });
+        overlay.appendChild(box);
+      });
+    }
+
+    // Drag-to-mark a region on the image (via ▭ Mark mode or Alt/Shift + drag)
+    let dragState = null;
+    function beginDrag(clientX, clientY) {
+      const bounds = syncOverlayBounds();
+      if (!bounds || bounds.width < 10 || bounds.height < 10) return false;
+      const x = Math.max(0, Math.min(1, (clientX - bounds.left) / bounds.width));
+      const y = Math.max(0, Math.min(1, (clientY - bounds.top) / bounds.height));
+      const dragBox = document.createElement('div');
+      dragBox.className = 'omni-image-drag-box';
+      overlay.appendChild(dragBox);
+      dragState = { startX: x, startY: y, curX: x, curY: y, bounds, dragBox };
+      return true;
+    }
+
+    function updateDrag(clientX, clientY) {
+      if (!dragState) return;
+      const { startX, startY, bounds, dragBox } = dragState;
+      const x = Math.max(0, Math.min(1, (clientX - bounds.left) / bounds.width));
+      const y = Math.max(0, Math.min(1, (clientY - bounds.top) / bounds.height));
+      dragState.curX = x;
+      dragState.curY = y;
+      const left = Math.min(startX, x);
+      const top = Math.min(startY, y);
+      const width = Math.abs(x - startX);
+      const height = Math.abs(y - startY);
+      dragBox.style.left = (left * 100).toFixed(2) + '%';
+      dragBox.style.top = (top * 100).toFixed(2) + '%';
+      dragBox.style.width = (width * 100).toFixed(2) + '%';
+      dragBox.style.height = (height * 100).toFixed(2) + '%';
+    }
+
+    function endDrag() {
+      if (!dragState) return;
+      const { startX, startY, curX, curY, dragBox } = dragState;
+      dragBox.remove();
+      dragState = null;
+      const rect = {
+        x: Number(Math.min(startX, curX).toFixed(4)),
+        y: Number(Math.min(startY, curY).toFixed(4)),
+        w: Number(Math.abs(curX - startX).toFixed(4)),
+        h: Number(Math.abs(curY - startY).toFixed(4))
+      };
+      if (rect.w < 0.01 || rect.h < 0.01) return;
+      markMode = false;
+      draft = { rect, kind: 'comment' };
+      panel.classList.remove('is-hidden');
+      document.body.classList.remove('omni-image-panel-hidden');
+      render();
+      cardsEl.querySelector('#omni-image-draft-input')?.focus();
+    }
+
+    document.addEventListener('pointerdown', e => {
+      if (e.target?.closest?.('#omni-image-panel') || e.target?.closest?.('.omni-image-region')) return;
+      if (!markMode && !e.altKey && !e.shiftKey) return;
+      const bounds = syncOverlayBounds();
+      if (!bounds) return;
+      if (
+        e.clientX < bounds.left ||
+        e.clientX > bounds.right ||
+        e.clientY < bounds.top ||
+        e.clientY > bounds.bottom
+      ) {
+        return;
+      }
+      e.preventDefault();
+      beginDrag(e.clientX, e.clientY);
+    });
+
+    document.addEventListener('pointermove', e => {
+      if (dragState) updateDrag(e.clientX, e.clientY);
+    });
+
+    document.addEventListener('pointerup', () => {
+      if (dragState) endDrag();
+    });
+
+    window.addEventListener('resize', () => renderRegions());
+    const mo = new MutationObserver(muts => {
+      const relevant = muts.some(
+        m => !m.target?.closest?.('#omni-image-overlay, #omni-image-panel, #omni-icon-hint')
+      );
+      if (relevant) renderRegions();
+    });
+    mo.observe(document.body, { childList: true, subtree: true });
+
+    function save() {
+      send('omnicomment.imageSaveComments', { uri: documentUri, comments });
+    }
+
+    function render() {
+      const visible = comments.filter(c => showResolved || !c.resolved);
+      const countEl = panel.querySelector('.omni-image-count');
+      if (countEl) countEl.textContent = visible.length ? '(' + visible.length + ')' : '';
+      panel.setAttribute('data-omni-style', uiStyle);
+      const markBtn = panel.querySelector('[data-action="toggle-mark"]');
+      if (markBtn) markBtn.classList.toggle('is-active', markMode);
+      const toggleBtn = panel.querySelector('[data-action="toggle-panel"]');
+      if (toggleBtn) {
+        const isHidden = panel.classList.contains('is-hidden');
+        toggleBtn.textContent = isHidden ? '⇤' : '⇥';
+        toggleBtn.title = isHidden ? 'Show comments' : 'Hide comments';
+      }
+      const collapseAllBtn = panel.querySelector('[data-action="toggle-collapse-all"]');
+      if (collapseAllBtn) {
+        const allCol = comments.length > 0 && comments.every(c => collapsed.has(c.id));
+        collapseAllBtn.textContent = allCol ? '▸ All' : '▾ All';
+      }
+
+      let html = '';
+      if (draft) {
+        html +=
+          '<div class="omni-image-card is-focused" data-comment-id="__draft">' +
+          '<div class="omni-image-quote">▭ ' + escapeHtml(formatRegionLabel(draft.rect)) + '</div>' +
+          '<textarea id="omni-image-draft-input" rows="3" placeholder="Comment on this image region… (Ctrl+Enter to save)"></textarea>' +
+          (draft.voice ? renderVoiceHtml(draft.voice) : '') +
+          '<div class="omni-image-composer__actions">' +
+          (voiceEnabled ? '<button type="button" class="omni-image-btn" data-action="image-voice-rec" title="Record voice for this comment">' + (mediaRec || hostVoiceRecording ? '⏹ Stop' : '🎙 Record') + '</button>' : '') +
+          '<button type="button" class="omni-image-btn" data-action="cancel-draft">Cancel</button>' +
+          '<button type="button" class="omni-image-btn is-primary" data-action="submit-draft">Comment</button>' +
+          '</div></div>';
+      }
+
+      if (!visible.length && !draft) {
+        html += '<div class="omni-image-empty">Click <strong>▭ Mark</strong> (or <strong>Alt+drag</strong> on the image) to mark a region and add a comment.</div>';
+      }
+
+      visible.forEach((c, idx) => {
+        const isCol = collapsed.has(c.id);
+        const hlColor = c.highlightColor || 'yellow';
+        const replies = c.replies || [];
+        html +=
+          '<div class="omni-image-card' + (c.id === focusedId ? ' is-focused' : '') + (c.resolved ? ' is-resolved' : '') + '" data-comment-id="' + escapeHtml(c.id) + '">' +
+          '<div class="omni-image-card__head" data-action="focus" data-comment-id="' + escapeHtml(c.id) + '">' +
+          '<span class="omni-image-avatar">' + (idx + 1) + '</span>' +
+          '<span class="omni-image-author">' + escapeHtml(c.author) + '</span>' +
+          (c.resolved ? '<span class="omni-image-badge">Resolved</span>' : '') +
+          '<span class="omni-image-actions">' +
+          '<button class="omni-image-icon" data-action="reply" data-comment-id="' + escapeHtml(c.id) + '" title="Reply">↩</button>' +
+          '<button class="omni-image-icon" data-action="edit" data-comment-id="' + escapeHtml(c.id) + '" title="Edit">✎</button>' +
+          '<button class="omni-image-icon" data-action="resolve" data-comment-id="' + escapeHtml(c.id) + '" title="' + (c.resolved ? 'Reopen' : 'Resolve') + '">' + (c.resolved ? '↺' : '✓') + '</button>' +
+          '<button class="omni-image-icon" data-action="delete" data-comment-id="' + escapeHtml(c.id) + '" title="Delete">🗑</button>' +
+          '<button class="omni-image-icon" data-action="collapse" data-comment-id="' + escapeHtml(c.id) + '" title="Collapse">' + (isCol ? '▸' : '▾') + '</button>' +
+          '</span></div>';
+        if (!isCol) {
+          html += '<div class="omni-image-quote">▭ ' + escapeHtml(formatRegionLabel(c.anchor?.image?.rect)) + '</div>';
+          if (editState && editState.commentId === c.id) {
+            html +=
+              '<textarea id="omni-image-edit-input" rows="2">' + escapeHtml(editState.draftText) + '</textarea>' +
+              '<div class="omni-image-composer__actions">' +
+              '<button type="button" class="omni-image-btn" data-action="cancel-edit">Cancel</button>' +
+              '<button type="button" class="omni-image-btn is-primary" data-action="save-edit" data-comment-id="' + escapeHtml(c.id) + '">Save</button></div>';
+          } else if (c.content) {
+            html += '<div class="omni-image-body">' + escapeHtml(c.content).replace(/\n/g, '<br>') + '</div>';
+          }
+          html += renderVoiceHtml(c.voice);
+          html +=
+            '<div class="omni-image-color-row">' +
+            ['yellow', 'green', 'blue', 'pink', 'purple']
+              .map(col => '<button type="button" class="omni-image-color-dot is-' + col + (hlColor === col ? ' is-active' : '') + '" data-action="set-hl-color" data-comment-id="' + escapeHtml(c.id) + '" data-color="' + col + '" title="Highlight color: ' + col + '"></button>')
+              .join('') +
+            '</div>';
+          if (replies.length) {
+            html += '<div class="omni-image-replies">';
+            for (const r of replies) {
+              html +=
+                '<div><strong>' + escapeHtml(r.author) + '</strong>' +
+                '<div class="omni-image-body">' + escapeHtml(r.content).replace(/\n/g, '<br>') + '</div>' +
+                renderVoiceHtml(r.voice) + '</div>';
+            }
+            html += '</div>';
+          }
+          if (replyState && replyState.commentId === c.id) {
+            html +=
+              '<div style="margin-top:6px"><textarea id="omni-image-reply-input" rows="2" placeholder="Reply…"></textarea>' +
+              '<div class="omni-image-composer__actions">' +
+              '<button type="button" class="omni-image-btn" data-action="cancel-reply">Cancel</button>' +
+              '<button type="button" class="omni-image-btn is-primary" data-action="submit-reply" data-comment-id="' + escapeHtml(c.id) + '">Reply</button></div></div>';
+          }
+        }
+        html += '</div>';
+      });
+
+      cardsEl.innerHTML = html;
+      renderRegions();
+    }
+
+    panel.addEventListener('click', e => {
+      const btn = e.target.closest('[data-action]');
+      if (!btn) return;
+      const act = btn.getAttribute('data-action');
+      const id = btn.getAttribute('data-comment-id');
+      switch (act) {
+        case 'toggle-mark':
+          markMode = !markMode;
+          render();
+          return;
+        case 'toggle-panel': {
+          const isHidden = panel.classList.toggle('is-hidden');
+          document.body.classList.toggle('omni-image-panel-hidden', isHidden);
+          try { localStorage.setItem('omnicomment.image.panelHidden', isHidden ? '1' : '0'); } catch {}
+          render();
+          return;
+        }
+        case 'toggle-resolved':
+          showResolved = !showResolved;
+          render();
+          return;
+        case 'cycle-style':
+          uiStyle = STYLES[(STYLES.indexOf(uiStyle) + 1) % STYLES.length];
+          render();
+          return;
+        case 'toggle-collapse-all': {
+          const allCol = comments.length > 0 && comments.every(c => collapsed.has(c.id));
+          if (allCol) collapsed.clear();
+          else comments.forEach(c => collapsed.add(c.id));
+          render();
+          return;
+        }
+        case 'collapse':
+          collapsed.has(id) ? collapsed.delete(id) : collapsed.add(id);
+          render();
+          return;
+        case 'focus':
+          if (e.target.closest('.omni-image-actions')) return;
+          focusedId = id;
+          collapsed.delete(id);
+          render();
+          return;
+        case 'cancel-draft':
+          draft = null;
+          render();
+          return;
+        case 'submit-draft': {
+          const val = (cardsEl.querySelector('#omni-image-draft-input')?.value || '').trim();
+          if ((!val && !draft?.voice) || !draft) return;
+          const c = {
+            id: generateId(),
+            kind: 'comment',
+            highlightColor: 'yellow',
+            anchor: {
+              text: '[' + formatRegionLabel(draft.rect) + ']',
+              startLine: 0,
+              startChar: 0,
+              endLine: 0,
+              endChar: 0,
+              image: { rect: draft.rect }
+            },
+            content: val,
+            ...(draft.voice ? { voice: draft.voice } : {}),
+            author,
+            createdAt: new Date().toISOString()
+          };
+          comments.push(c);
+          focusedId = c.id;
+          draft = null;
+          save();
+          render();
+          return;
+        }
+        case 'image-voice-rec': {
+          if (hostVoiceRecording) {
+            send('omnicomment.hostVoiceRecord', { action: 'stop', target: 'image', webviewId, uri: documentUri });
+            return;
+          }
+          if (mediaRec && mediaRec.state !== 'inactive') {
+            mediaRec.stop();
+            return;
+          }
+          const startHost = () => send('omnicomment.hostVoiceRecord', { action: 'start', target: 'image', webviewId, uri: documentUri });
+          if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+            startHost();
+            return;
+          }
+          navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => {
+            recStream = stream;
+            const mimeType = MediaRecorder.isTypeSupported?.('audio/webm') ? 'audio/webm' : 'audio/ogg';
+            recChunks = [];
+            recStart = Date.now();
+            mediaRec = new MediaRecorder(stream, { mimeType });
+            mediaRec.ondataavailable = ev => { if (ev.data && ev.data.size > 0) recChunks.push(ev.data); };
+            mediaRec.onstop = () => {
+              if (recStream) recStream.getTracks().forEach(t => t.stop());
+              const durationSec = Math.max(0.1, Number(((Date.now() - recStart) / 1000).toFixed(1)));
+              const blob = new Blob(recChunks, { type: mimeType });
+              mediaRec = null;
+              const fr = new FileReader();
+              fr.onloadend = () => {
+                if (draft) {
+                  draft.voice = { audioUrl: String(fr.result || ''), mimeType, durationSec };
+                  render();
+                }
+              };
+              fr.readAsDataURL(blob);
+            };
+            mediaRec.start();
+            render();
+          }).catch(startHost);
+          return;
+        }
+        case 'resolve': {
+          const item = comments.find(c => c.id === id);
+          if (item) {
+            item.resolved = !item.resolved;
+            save();
+            render();
+          }
+          return;
+        }
+        case 'delete':
+          comments = comments.filter(c => c.id !== id);
+          save();
+          render();
+          return;
+        case 'reply':
+          collapsed.delete(id);
+          replyState = { commentId: id };
+          render();
+          cardsEl.querySelector('#omni-image-reply-input')?.focus();
+          return;
+        case 'cancel-reply':
+          replyState = null;
+          render();
+          return;
+        case 'submit-reply': {
+          const val = (cardsEl.querySelector('#omni-image-reply-input')?.value || '').trim();
+          const item = comments.find(c => c.id === id);
+          if (!val || !item) return;
+          item.replies = item.replies || [];
+          item.replies.push({ id: generateId(), content: val, author, createdAt: new Date().toISOString() });
+          replyState = null;
+          save();
+          render();
+          return;
+        }
+        case 'edit': {
+          const item = comments.find(c => c.id === id);
+          if (!item) return;
+          editState = { commentId: id, draftText: item.content || '' };
+          render();
+          cardsEl.querySelector('#omni-image-edit-input')?.focus();
+          return;
+        }
+        case 'cancel-edit':
+          editState = null;
+          render();
+          return;
+        case 'save-edit': {
+          const item = comments.find(c => c.id === id);
+          const val = (cardsEl.querySelector('#omni-image-edit-input')?.value || '').trim();
+          if (!item || !val) return;
+          item.content = val;
+          editState = null;
+          save();
+          render();
+          return;
+        }
+        case 'set-hl-color': {
+          const item = comments.find(c => c.id === id);
+          const color = btn.getAttribute('data-color');
+          if (item && color) {
+            item.highlightColor = color;
+            save();
+            render();
+          }
+          return;
+        }
+      }
+    });
+
+    panel.addEventListener('keydown', e => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && e.target.id === 'omni-image-draft-input') {
+        e.preventDefault();
+        cardsEl.querySelector('[data-action="submit-draft"]')?.click();
+      }
+    });
+
+    function onSetComments(payload) {
+      if (!payload) return;
+      const mine = payload.webviewId ? payload.webviewId === webviewId : !documentUri || payload.uri === documentUri;
+      if (!mine) return;
+      if (payload.hostVoiceEvent) {
+        const ev = payload.hostVoiceEvent;
+        if (ev.status === 'recording') hostVoiceRecording = true;
+        else {
+          hostVoiceRecording = false;
+          if (ev.status === 'stopped' && ev.clip && draft) draft.voice = ev.clip;
+        }
+        render();
+        return;
+      }
+      hostConnected = true;
+      clearInterval(helloTimer);
+      panel.classList.remove('is-disconnected');
+      if (payload.uri) documentUri = payload.uri;
+      if (payload.author) author = payload.author;
+      if (payload.commentBoxConfig) {
+        if (typeof payload.commentBoxConfig.voiceEnabled === 'boolean') voiceEnabled = payload.commentBoxConfig.voiceEnabled;
+        if (typeof payload.commentBoxConfig.showResolved === 'boolean') showResolved = payload.commentBoxConfig.showResolved;
+        if (STYLES.includes(payload.commentBoxConfig.uiStyle)) uiStyle = payload.commentBoxConfig.uiStyle;
+      }
+      comments = Array.isArray(payload.comments) ? payload.comments.filter(c => c.anchor && c.anchor.image) : [];
+      render();
+    }
+
+    window.addEventListener('message', event => {
+      const data = event?.data;
+      if (!data || typeof data !== 'object') return;
+      if (data.type === 'omniSetComments') onSetComments(data.content || data);
+      else if (data.type === 'omniFocusComment') {
+        const p = data.content || data;
+        if (p && p.uri === documentUri) {
+          focusedId = p.commentId;
+          collapsed.delete(p.commentId);
+          render();
+        }
+      } else if (data.type === 'omniUpdateCommentBoxConfig') {
+        const cfg = data.content || data;
+        if (cfg && typeof cfg === 'object') {
+          if (typeof cfg.voiceEnabled === 'boolean') voiceEnabled = cfg.voiceEnabled;
+          if (typeof cfg.showResolved === 'boolean') showResolved = cfg.showResolved;
+          if (STYLES.includes(cfg.uiStyle)) uiStyle = cfg.uiStyle;
+          render();
+        }
+      } else if (data.type === 'omniTriggerAddComment') {
+        markMode = true;
+        render();
+      }
+    });
+
+    if (!document.getElementById('omni-icon-hint')) {
+      const tip = document.createElement('div');
+      tip.id = 'omni-icon-hint';
+      tip.className = 'omni-icon-hint';
+      tip.setAttribute('role', 'tooltip');
+      document.body.appendChild(tip);
+      let activeTarget = null;
+      const showHint = el => {
+        const text = el.getAttribute('title') || el.getAttribute('data-omni-hint');
+        if (!text) return;
+        if (el.hasAttribute('title')) {
+          el.setAttribute('data-omni-hint', text);
+          el.removeAttribute('title');
+        }
+        activeTarget = el;
+        tip.textContent = text;
+        tip.classList.add('is-visible');
+        const rect = el.getBoundingClientRect();
+        const tipRect = tip.getBoundingClientRect();
+        const left = Math.max(6, Math.min(window.innerWidth - tipRect.width - 6, rect.left + (rect.width - tipRect.width) / 2));
+        let top = rect.top - tipRect.height - 6;
+        if (top < 6) top = rect.bottom + 6;
+        tip.style.left = Math.round(left) + 'px';
+        tip.style.top = Math.round(top) + 'px';
+      };
+      const hideHint = () => {
+        if (activeTarget && activeTarget.hasAttribute('data-omni-hint')) {
+          activeTarget.setAttribute('title', activeTarget.getAttribute('data-omni-hint'));
+        }
+        activeTarget = null;
+        tip.classList.remove('is-visible');
+      };
+      document.addEventListener('mouseover', e => {
+        const btn = e.target?.closest?.('#omni-image-panel button[title], #omni-image-panel button[data-omni-hint]');
+        if (btn) showHint(btn);
+        else hideHint();
+      });
+      document.addEventListener('mouseout', e => {
+        if (activeTarget && (!e.relatedTarget || !activeTarget.contains(e.relatedTarget))) hideHint();
+      });
+      document.addEventListener('mousedown', hideHint, true);
+      window.addEventListener('scroll', hideHint, true);
+    }
+
+    const sayHello = () => send('omnicomment.imageHello', { webviewId, uri: documentUri || undefined });
+    sayHello();
+    const helloTimer = setInterval(() => {
+      if (hostConnected) clearInterval(helloTimer);
+      else sayHello();
+    }, 500);
+
+    render();
+
+    window.__omniImageAnnotations = {
+      getState: () => ({
+        webviewId,
+        documentUri,
+        hostConnected,
+        commentCount: comments.length,
+        focusedId,
+        markMode,
+        panelHidden: panel.classList.contains('is-hidden'),
+        regionCount: overlay.querySelectorAll('.omni-image-region').length
+      }),
+      onSetComments,
+      renderRegions
+    };
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else {
+    boot();
+  }
+})();

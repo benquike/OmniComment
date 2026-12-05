@@ -91,6 +91,11 @@ export interface EpubCommentAnchor {
   occurrenceIndex?: number;
 }
 
+export interface ImageCommentAnchor {
+  /** Normalized bounding rectangle relative to the rendered image (0..1) */
+  rect: PdfRect;
+}
+
 export interface CommentAnchor {
   /** The highlighted text snippet (or "[Region on page N]" for PDF region comments) */
   text: string;
@@ -106,6 +111,8 @@ export interface CommentAnchor {
   pdf?: PdfCommentAnchor;
   /** Present when the comment is anchored inside an EPUB chapter */
   epub?: EpubCommentAnchor;
+  /** Present when the comment is anchored to a region on an image */
+  image?: ImageCommentAnchor;
   /** Stylus / pen ink strokes for non-PDF DOM surfaces */
   strokes?: InkStroke[];
 }

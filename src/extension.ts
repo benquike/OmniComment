@@ -38,6 +38,14 @@ import {
   registerEpubCommentBridge,
   syncEpubViewerIntegration
 } from './epub/EpubIntegration';
+import {
+  createImageDocumentAdapter,
+  emitHostVoiceEventToImage,
+  isImageUri,
+  pushConfigToImageViewers,
+  registerImageCommentBridge,
+  syncImageViewerIntegration
+} from './image/ImageIntegration';
 import { HostVoiceRecorder } from './audio/HostVoiceRecorder';
 import { CommentStorageMode } from './services/CommentService';
 import { CustomCommentBoxStyle, normalizeCustomStyle } from './core/commentBoxConfig';
@@ -272,6 +280,7 @@ function syncSingleMarkdownEditorInstallation(extPath: string, officeExtPath: st
     // Runs after the Markdown host patch: the PDF relay is registered next to its commands.
     syncPdfViewerIntegration(extPath, officeExtPath);
     syncEpubViewerIntegration(extPath, officeExtPath);
+    syncImageViewerIntegration(extPath, officeExtPath);
 }
 
 // Invariant: Syncs OmniComment PDF assets and host bridge into mathematic.vscode-pdf and tomoki1207.pdf independent of vscode-office.
@@ -403,6 +412,9 @@ export async function getActiveMarkdownContext(preferredUri?: vscode.Uri): Promi
   if (isEpubUri(preferredUri)) {
     return { document: createEpubDocumentAdapter(preferredUri!, commentService) };
   }
+  if (isImageUri(preferredUri)) {
+    return { document: createImageDocumentAdapter(preferredUri!, commentService) };
+  }
   // 0. If a preferred URI was passed (e.g. from editor/title menu command argument), check it first
   if (preferredUri && isMarkdownCompatibleUri(preferredUri)) {
     try {
@@ -437,6 +449,10 @@ export async function getActiveMarkdownContext(preferredUri?: vscode.Uri): Promi
   if (tabUri && isEpubUri(tabUri)) {
     lastActiveMarkdownUri = tabUri;
     return { document: createEpubDocumentAdapter(tabUri, commentService) };
+  }
+  if (tabUri && isImageUri(tabUri)) {
+    lastActiveMarkdownUri = tabUri;
+    return { document: createImageDocumentAdapter(tabUri, commentService) };
   }
   if (tabUri) {
     const existingDoc = vscode.workspace.textDocuments.find(
@@ -484,6 +500,9 @@ export async function getActiveMarkdownContext(preferredUri?: vscode.Uri): Promi
       }
       if (isEpubUri(lastActiveMarkdownUri)) {
         return { document: createEpubDocumentAdapter(lastActiveMarkdownUri, commentService) };
+      }
+      if (isImageUri(lastActiveMarkdownUri)) {
+        return { document: createImageDocumentAdapter(lastActiveMarkdownUri, commentService) };
       }
       try {
         const document = await vscode.workspace.openTextDocument(lastActiveMarkdownUri);
@@ -737,6 +756,17 @@ export function activate(context: vscode.ExtensionContext) {
     },
     getCommentBoxConfig
   );
+  registerImageCommentBridge(
+    context,
+    commentService,
+    async uri => {
+      const ctx = await getActiveMarkdownContext();
+      if (ctx && ctx.document.uri.toString() === uri.toString()) {
+        await refreshForContext(ctx.document, ctx.editor);
+      }
+    },
+    getCommentBoxConfig
+  );
   commentDecorator = new CommentDecorator(context.extensionUri);
   inlineCommentController = new InlineCommentController();
   context.subscriptions.push(inlineCommentController);
@@ -761,6 +791,12 @@ export function activate(context: vscode.ExtensionContext) {
         } else if (comment && isEpubUri(ctx.document.uri)) {
           await vscode.commands.executeCommand(
             'omnicomment.epubFocusComment',
+            ctx.document.uri.toString(),
+            comment.id
+          );
+        } else if (comment && isImageUri(ctx.document.uri)) {
+          await vscode.commands.executeCommand(
+            'omnicomment.imageFocusComment',
             ctx.document.uri.toString(),
             comment.id
           );
@@ -892,6 +928,12 @@ export function activate(context: vscode.ExtensionContext) {
         if (isEpubUri(ctx.document.uri)) {
           await vscode.commands
             .executeCommand('omnicomment.epubTriggerAddComment', ctx.document.uri.toString())
+            .then(undefined, () => {});
+          return;
+        }
+        if (isImageUri(ctx.document.uri)) {
+          await vscode.commands
+            .executeCommand('omnicomment.imageTriggerAddComment', ctx.document.uri.toString())
             .then(undefined, () => {});
           return;
         }
@@ -1482,6 +1524,9 @@ export function activate(context: vscode.ExtensionContext) {
       }
       if (isEpubUri(uri)) {
         return { document: createEpubDocumentAdapter(uri, commentService) };
+      }
+      if (isImageUri(uri)) {
+        return { document: createImageDocumentAdapter(uri, commentService) };
       }
       try {
         const doc = await vscode.workspace.openTextDocument(uri);
@@ -2075,6 +2120,11 @@ export async function broadcastCommentBoxConfig(customConfig?: CommentBoxConfig)
   } catch {
     // No active EPUB viewer; ignore
   }
+  try {
+    await pushConfigToImageViewers(cfg);
+  } catch {
+    // No active Image viewer; ignore
+  }
 }
 
 // Invariant: Prompts the user with density presets or custom pixel dimensions for comment box width.
@@ -2616,6 +2666,12 @@ async function addCommentCommand(arg?: unknown) {
         .then(undefined, () => {});
       return;
     }
+    if (isImageUri(ctx.document.uri)) {
+      await vscode.commands
+        .executeCommand('omnicomment.imageTriggerAddComment', ctx.document.uri.toString())
+        .then(undefined, () => {});
+      return;
+    }
 
     // Custom editor / viewer mode (e.g., "Markdown Editor")
     // Invariant: Do not run focusActiveEditorGroup / clipboardCopyAction when opening the inline webview composer.
@@ -2781,7 +2837,7 @@ const hostVoiceRecorder = new HostVoiceRecorder();
 // Example: webview -> omnicomment.hostVoiceRecord({ action: 'start' | 'stop', target: 'markdown' | 'pdf', webviewId, uri }).
 function registerHostVoiceRecordCommand(): vscode.Disposable {
   const pushVoiceEvent = async (
-    target: 'markdown' | 'pdf' | 'epub' | undefined,
+    target: 'markdown' | 'pdf' | 'epub' | 'image' | undefined,
     webviewId: string | undefined,
     uri: string | undefined,
     hostVoiceEvent: {
@@ -2796,6 +2852,8 @@ function registerHostVoiceRecordCommand(): vscode.Disposable {
       await emitHostVoiceEventToPdf(payload);
     } else if (target === 'epub') {
       await emitHostVoiceEventToEpub(payload);
+    } else if (target === 'image') {
+      await emitHostVoiceEventToImage(payload);
     } else {
       await vscode.commands
         .executeCommand('office.markdown.setOmniComments', payload)
@@ -2807,7 +2865,7 @@ function registerHostVoiceRecordCommand(): vscode.Disposable {
     'omnicomment.hostVoiceRecord',
     async (payload?: {
       action?: 'start' | 'stop';
-      target?: 'markdown' | 'pdf' | 'epub';
+      target?: 'markdown' | 'pdf' | 'epub' | 'image';
       webviewId?: string;
       uri?: string;
     }) => {
@@ -2863,8 +2921,8 @@ async function refreshForContext(
   for (const e of matchingEditors) {
     commentDecorator.applyDecorations(e, comments);
   }
-  // PDFs and EPUBs have no text editor; their comments render in their viewer's own margin.
-  if (!isPdfUri(document.uri) && !isEpubUri(document.uri)) {
+  // PDFs, EPUBs, and images have no text editor; their comments render in their viewer's own margin.
+  if (!isPdfUri(document.uri) && !isEpubUri(document.uri) && !isImageUri(document.uri)) {
     inlineCommentController.syncDocumentComments(document, comments);
   }
   // Sort comments by line number for logical ordering
