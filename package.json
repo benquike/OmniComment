@@ -44,6 +44,12 @@
     "onCommand:omnicomment.pdfSaveComments",
     "onCommand:omnicomment.pdfFocusComment",
     "onCommand:omnicomment.pdfTriggerAddComment",
+    "onCommand:omnicomment.epubHello",
+    "onCommand:omnicomment.epubSaveComments",
+    "onCommand:omnicomment.imageHello",
+    "onCommand:omnicomment.imageSaveComments",
+    "onCommand:omnicomment.openImageAnnotator",
+    "onCustomEditor:omnicomment.imageViewer",
     "onCommand:omnicomment.editorCommentAction",
     "onCommand:omnicomment.configureCommentBox",
     "onCommand:omnicomment.openUiCustomizer",
@@ -265,6 +271,32 @@
         "title": "Edit Markdown in VS Code Text Editor",
         "category": "OmniComment",
         "icon": "$(edit)"
+      },
+      {
+        "command": "omnicomment.openImageAnnotator",
+        "title": "Annotate Image with OmniComment",
+        "category": "OmniComment",
+        "icon": "$(comment-discussion)"
+      }
+    ],
+    "customEditors": [
+      {
+        "viewType": "omnicomment.imageViewer",
+        "displayName": "OmniComment Image Preview",
+        "priority": "default",
+        "selector": [
+          { "filenamePattern": "*.png" },
+          { "filenamePattern": "*.jpg" },
+          { "filenamePattern": "*.jpeg" },
+          { "filenamePattern": "*.gif" },
+          { "filenamePattern": "*.webp" },
+          { "filenamePattern": "*.bmp" },
+          { "filenamePattern": "*.svg" },
+          { "filenamePattern": "*.ico" },
+          { "filenamePattern": "*.avif" },
+          { "filenamePattern": "*.tif" },
+          { "filenamePattern": "*.tiff" }
+        ]
       }
     ],
     "menus": {
@@ -295,7 +327,12 @@
       ],
       "editor/title": [
         {
-          "when": "editorTextFocus || resourceScheme =~ /^(file|untitled|vscode-vfs|vscode-remote|git|vscode-notebook-cell)$/ || activeCustomEditorId == cweijan.markdownViewer || activeCustomEditorId == zaaack.markdown-editor || activeCustomEditorId == cweijan.officeViewer || activeCustomEditorId == vscode.markdown.editor || activeCustomEditorId == pdf.view || activeCustomEditorId == pdf.preview",
+          "when": "activeCustomEditorId == imagePreview.previewEditor",
+          "command": "omnicomment.openImageAnnotator",
+          "group": "navigation@1"
+        },
+        {
+          "when": "editorTextFocus || resourceScheme =~ /^(file|untitled|vscode-vfs|vscode-remote|git|vscode-notebook-cell)$/ || activeCustomEditorId == cweijan.markdownViewer || activeCustomEditorId == zaaack.markdown-editor || activeCustomEditorId == cweijan.officeViewer || activeCustomEditorId == vscode.markdown.editor || activeCustomEditorId == pdf.view || activeCustomEditorId == pdf.preview || activeCustomEditorId == omnicomment.imageViewer",
           "command": "omnicomment.addComment",
           "group": "navigation@1"
         },
@@ -305,7 +342,7 @@
           "group": "navigation@2"
         },
         {
-          "when": "editorTextFocus || resourceScheme =~ /^(file|untitled|vscode-vfs|vscode-remote|git|vscode-notebook-cell)$/ || activeCustomEditorId == cweijan.markdownViewer || activeCustomEditorId == zaaack.markdown-editor || activeCustomEditorId == cweijan.officeViewer || activeCustomEditorId == vscode.markdown.editor || activeCustomEditorId == pdf.view || activeCustomEditorId == pdf.preview",
+          "when": "editorTextFocus || resourceScheme =~ /^(file|untitled|vscode-vfs|vscode-remote|git|vscode-notebook-cell)$/ || activeCustomEditorId == cweijan.markdownViewer || activeCustomEditorId == zaaack.markdown-editor || activeCustomEditorId == cweijan.officeViewer || activeCustomEditorId == vscode.markdown.editor || activeCustomEditorId == pdf.view || activeCustomEditorId == pdf.preview || activeCustomEditorId == omnicomment.imageViewer",
           "command": "omnicomment.configureCommentBox",
           "group": "navigation@3"
         }

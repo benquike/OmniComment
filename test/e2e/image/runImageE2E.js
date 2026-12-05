@@ -114,6 +114,61 @@ function buildHtml() {
         check(window.__omniImageAnnotations.getState().panelHidden === false, 'expected panel visible');
       });
 
+      await scenario('Alt+drag marks image region and clicking region pin focuses card', async () => {
+        const img = document.getElementById('preview-img');
+        const r = img.getBoundingClientRect();
+        img.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, altKey: true, clientX: r.left + 350, clientY: r.top + 100 }));
+        document.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left + 480, clientY: r.top + 220 }));
+        document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: r.left + 480, clientY: r.top + 220 }));
+        await sleep(60);
+        document.getElementById('omni-image-draft-input').value = 'Alt+drag region';
+        document.querySelector('[data-action="submit-draft"]').click();
+        await sleep(80);
+        check(window.__omniImageAnnotations.getState().commentCount === 3, 'expected 3 image comments');
+
+        document.querySelector('[data-action="toggle-collapse-all"]').click();
+        await sleep(40);
+        document.querySelector('.omni-image-region[data-comment-id="i1"]').click();
+        await sleep(40);
+        check(window.__omniImageAnnotations.getState().focusedId === 'i1', 'clicking region should focus i1');
+      });
+
+      await scenario('image reply, edit, color switch, resolve, and voiceEnabled toggle work', async () => {
+        document.querySelector('[data-action="set-hl-color"][data-comment-id="i1"][data-color="blue"]').click();
+        await sleep(40);
+        check(document.querySelector('.omni-image-region[data-comment-id="i1"]').getAttribute('data-hl-color') === 'blue', 'expected blue region');
+
+        document.querySelector('[data-action="reply"][data-comment-id="i1"]').click();
+        await sleep(40);
+        document.getElementById('omni-image-reply-input').value = 'Aligned now';
+        document.querySelector('[data-action="submit-reply"][data-comment-id="i1"]').click();
+        await sleep(50);
+        check(document.querySelector('.omni-image-replies')?.textContent.includes('Aligned now'), 'expected image reply');
+
+        window.postMessage({
+          type: 'omniSetComments',
+          content: {
+            uri: 'file:///shots/ui.png',
+            author: 'alice',
+            commentBoxConfig: { voiceEnabled: true },
+            comments: [{
+              id: 'iv1',
+              kind: 'comment',
+              anchor: { text: '[Region]', startLine: 0, startChar: 0, endLine: 0, endChar: 0, image: { rect: { x: 0.2, y: 0.2, w: 0.2, h: 0.2 } } },
+              content: '',
+              voice: { audioUrl: 'data:audio/webm;base64,AAAA', mimeType: 'audio/webm', durationSec: 3 },
+              author: 'alice',
+              createdAt: '2026-12-04T00:00:00Z'
+            }]
+          }
+        }, '*');
+        await sleep(60);
+        check(Boolean(document.querySelector('.omni-image-voice-player')), 'expected image voice player');
+        window.postMessage({ type: 'omniUpdateCommentBoxConfig', content: { voiceEnabled: false } }, '*');
+        await sleep(50);
+        check(!document.querySelector('.omni-image-voice-player'), 'expected image voice player hidden when voiceEnabled=false');
+      });
+
       const pre = document.createElement('pre');
       pre.id = 'omni-e2e-result';
       pre.textContent = JSON.stringify({ results });

@@ -794,6 +794,21 @@
       check($('[data-action="pdf-voice-rec"]'), 'PDF inline voice record button missing in draft');
       $('[data-action="cancel-draft"]').click();
     });
+
+    await scenario('PDF icon hover hints (#omni-icon-hint) and voiceEnabled=false toggle work', async () => {
+      const btn = $('#omni-pdf-panel [data-action="toggle-resolved"]');
+      btn.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      await sleep(40);
+      const tip = document.getElementById('omni-icon-hint');
+      check(tip && tip.classList.contains('is-visible') && tip.textContent.length > 0, 'PDF icon hover hint did not appear');
+      btn.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+
+      window.postMessage({ type: 'omniUpdateCommentBoxConfig', content: { voiceEnabled: false } }, '*');
+      await sleep(80);
+      check(!$('.omni-pdf-voice-player'), 'PDF voice player should hide when voiceEnabled=false');
+      window.postMessage({ type: 'omniUpdateCommentBoxConfig', content: { voiceEnabled: true } }, '*');
+      await sleep(60);
+    });
   }
 
   window.addEventListener('load', () =>

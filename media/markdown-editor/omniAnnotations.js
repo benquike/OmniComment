@@ -4345,7 +4345,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
       tip.classList.remove('is-visible');
     };
     document.addEventListener('mouseover', e => {
-      const btn = e.target?.closest?.('#omni-comments-layer button[title], #omni-comments-layer button[data-omni-hint], .omni-selection-chipbar button[title], .omni-selection-chipbar button[data-omni-hint]');
+      const btn = e.target?.closest?.('.omni-inline-zone button[title], .omni-inline-zone button[data-omni-hint], .omni-selection-chipbar button[title], .omni-selection-chipbar button[data-omni-hint]');
       if (btn) showHint(btn);
       else hideHint();
     });

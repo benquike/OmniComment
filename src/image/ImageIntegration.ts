@@ -4,6 +4,7 @@ import * as vscode from 'vscode';
 import type { Comment } from '../core/types';
 import type { CommentBoxConfig } from '../core/commentBoxConfig';
 import type { CommentService } from '../services/CommentService';
+import { ImageCustomEditorProvider } from './ImageCustomEditor';
 
 const IMAGE_ASSETS = ['omniImageAnnotations.js', 'omniImageAnnotations.css'];
 const IMAGE_VSCODE_SHIM =
@@ -107,6 +108,7 @@ export function createImageDocumentAdapter(
 }
 
 async function emitToImageViewers(type: string, payload: unknown): Promise<void> {
+  ImageCustomEditorProvider.postToAllPanels(type, payload);
   await vscode.commands.executeCommand('office.pdf.omniEmit', type, payload).then(undefined, () => undefined);
 }
 

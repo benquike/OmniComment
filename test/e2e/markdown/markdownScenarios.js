@@ -474,6 +474,22 @@
       check($('.omni-inline-status-badge.is-note'), 'note badge missing for voice note');
       check($('.omni-voice-player') && $('.omni-voice-transcript')?.textContent.includes('Spoken note'), 'voice player or transcript missing in Markdown');
     });
+
+    await scenario('Markdown hover hints (#omni-icon-hint) and voiceEnabled=false toggle work', async () => {
+      const btn = $('.omni-inline-header-btn[data-action="open-reply"]');
+      check(Boolean(btn), 'reply icon button missing');
+      btn.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      await sleep(40);
+      const tip = document.getElementById('omni-icon-hint');
+      check(tip && tip.classList.contains('is-visible') && tip.textContent.length > 0, 'Markdown icon hover hint did not appear');
+      btn.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+
+      window.postMessage({ type: 'updateOmniCommentConfig', content: { voiceEnabled: false } }, '*');
+      await sleep(80);
+      check(!$('.omni-voice-player'), 'voice player should hide when voiceEnabled=false');
+      window.postMessage({ type: 'updateOmniCommentConfig', content: { voiceEnabled: true } }, '*');
+      await sleep(60);
+    });
   }
 
   window.addEventListener('load', () =>

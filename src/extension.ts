@@ -46,6 +46,7 @@ import {
   registerImageCommentBridge,
   syncImageViewerIntegration
 } from './image/ImageIntegration';
+import { ImageCustomEditorProvider } from './image/ImageCustomEditor';
 import { HostVoiceRecorder } from './audio/HostVoiceRecorder';
 import { CommentStorageMode } from './services/CommentService';
 import { CustomCommentBoxStyle, normalizeCustomStyle } from './core/commentBoxConfig';
@@ -766,6 +767,20 @@ export function activate(context: vscode.ExtensionContext) {
       }
     },
     getCommentBoxConfig
+  );
+  context.subscriptions.push(
+    vscode.window.registerCustomEditorProvider(
+      ImageCustomEditorProvider.viewType,
+      new ImageCustomEditorProvider(context.extensionUri),
+      { webviewOptions: { retainContextWhenHidden: true } }
+    ),
+    vscode.commands.registerCommand('omnicomment.openImageAnnotator', async (uri?: vscode.Uri) => {
+      const activeTab = vscode.window.tabGroups?.activeTabGroup?.activeTab;
+      const targetUri = uri ?? getUriFromTabInput(activeTab?.input);
+      if (targetUri && isImageUri(targetUri)) {
+        await vscode.commands.executeCommand('vscode.openWith', targetUri, ImageCustomEditorProvider.viewType);
+      }
+    })
   );
   commentDecorator = new CommentDecorator(context.extensionUri);
   inlineCommentController = new InlineCommentController();

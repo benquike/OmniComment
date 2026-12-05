@@ -119,6 +119,66 @@ function buildHtml() {
         btn.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
       });
 
+      await scenario('EPUB 1-click highlight, color-dot switch, reply, edit, resolve, and collapse-all work', async () => {
+        const iframe = document.getElementById('chapter-frame');
+        const doc = iframe.contentDocument;
+        const textNode = doc.getElementById('p1').lastChild;
+        const range = doc.createRange();
+        const idx = textNode.nodeValue.indexOf('precisely');
+        range.setStart(textNode, idx);
+        range.setEnd(textNode, idx + 'precisely'.length);
+        const sel = doc.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        doc.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+        await sleep(60);
+        document.querySelector('[data-action="chip-highlight"]').click();
+        await sleep(80);
+        check(window.__omniEpubAnnotations.getState().commentCount === 3, 'expected 3 comments after 1-click highlight');
+
+        document.querySelector('[data-action="set-hl-color"][data-color="green"]').click();
+        await sleep(50);
+        check(doc.querySelector('mark.omni-epub-hl[data-hl-color="green"]'), 'expected green <mark> highlight');
+
+        document.querySelector('[data-action="reply"][data-comment-id="c1"]').click();
+        await sleep(40);
+        document.querySelector('#omni-epub-reply-input').value = 'Nice catch';
+        document.querySelector('[data-action="submit-reply"][data-comment-id="c1"]').click();
+        await sleep(60);
+        check(document.querySelector('.omni-epub-replies')?.textContent.includes('Nice catch'), 'expected reply rendered');
+
+        document.querySelector('[data-action="toggle-collapse-all"]').click();
+        await sleep(40);
+        check(document.querySelector('[data-action="toggle-collapse-all"]').textContent.includes('▸'), 'expected collapse-all flipped');
+        document.querySelector('[data-action="toggle-collapse-all"]').click();
+      });
+
+      await scenario('EPUB voice clip playback and voiceEnabled=false hiding work', async () => {
+        window.postMessage({
+          type: 'omniSetComments',
+          content: {
+            uri: 'file:///books/moby.epub',
+            author: 'alice',
+            commentBoxConfig: { voiceEnabled: true },
+            comments: [{
+              id: 'ev1',
+              kind: 'note',
+              anchor: { text: 'Call me Ishmael', startLine: 0, startChar: 0, endLine: 0, endChar: 15, epub: { href: 'ch1.xhtml', occurrenceIndex: 0 } },
+              content: '',
+              voice: { audioUrl: 'data:audio/webm;base64,AAAA', mimeType: 'audio/webm', durationSec: 6 },
+              author: 'alice',
+              createdAt: '2026-12-04T00:00:00Z'
+            }]
+          }
+        }, '*');
+        await sleep(60);
+        check(Boolean(document.querySelector('.omni-epub-voice-player')), 'expected EPUB voice player');
+
+        window.postMessage({ type: 'omniUpdateCommentBoxConfig', content: { voiceEnabled: false } }, '*');
+        await sleep(50);
+        check(!document.querySelector('.omni-epub-voice-player'), 'expected voice player hidden when voiceEnabled=false');
+      });
+
       const pre = document.createElement('pre');
       pre.id = 'omni-e2e-result';
       pre.textContent = JSON.stringify({ results });

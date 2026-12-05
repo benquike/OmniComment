@@ -44,14 +44,15 @@ body.omni-pdf-panel-hidden #viewerContainer {
 }
 .omni-pdf-panel__header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   padding: 6px 8px;
   border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
 }
 .omni-pdf-panel__title {
   font-weight: 600;
-  flex: 1;
+  flex: 1 1 110px;
 }
 .omni-pdf-panel__cards {
   position: relative;
