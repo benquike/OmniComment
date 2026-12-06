@@ -676,9 +676,28 @@
             const mimeType = MediaRecorder.isTypeSupported?.('audio/webm') ? 'audio/webm' : 'audio/ogg';
             recChunks = [];
             recStart = Date.now();
+            let transcript = '';
+            let speechRec = null;
+            const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (SpeechRec) {
+              try {
+                speechRec = new SpeechRec();
+                speechRec.lang = navigator.language || 'en-US';
+                speechRec.continuous = true;
+                speechRec.onresult = ev => {
+                  for (let i = ev.resultIndex; i < ev.results.length; i += 1) {
+                    if (ev.results[i].isFinal && ev.results[i][0]) {
+                      transcript += (transcript ? ' ' : '') + ev.results[i][0].transcript.trim();
+                    }
+                  }
+                };
+                speechRec.start();
+              } catch { speechRec = null; }
+            }
             mediaRec = new MediaRecorder(stream, { mimeType });
             mediaRec.ondataavailable = ev => { if (ev.data && ev.data.size > 0) recChunks.push(ev.data); };
             mediaRec.onstop = () => {
+              if (speechRec) { try { speechRec.stop(); } catch {} }
               if (recStream) recStream.getTracks().forEach(t => t.stop());
               const durationSec = Math.max(0.1, Number(((Date.now() - recStart) / 1000).toFixed(1)));
               const blob = new Blob(recChunks, { type: mimeType });
@@ -686,7 +705,7 @@
               const fr = new FileReader();
               fr.onloadend = () => {
                 if (draft) {
-                  draft.voice = { audioUrl: String(fr.result || ''), mimeType, durationSec };
+                  draft.voice = { audioUrl: String(fr.result || ''), mimeType, durationSec, ...(transcript ? { transcript } : {}) };
                   render();
                 }
               };
@@ -735,9 +754,28 @@
             recStream = stream;
             const mimeType = MediaRecorder.isTypeSupported?.('audio/webm') ? 'audio/webm' : 'audio/ogg';
             recChunks = []; recStart = Date.now();
+            let transcript = '';
+            let speechRec = null;
+            const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (SpeechRec) {
+              try {
+                speechRec = new SpeechRec();
+                speechRec.lang = navigator.language || 'en-US';
+                speechRec.continuous = true;
+                speechRec.onresult = ev => {
+                  for (let i = ev.resultIndex; i < ev.results.length; i += 1) {
+                    if (ev.results[i].isFinal && ev.results[i][0]) {
+                      transcript += (transcript ? ' ' : '') + ev.results[i][0].transcript.trim();
+                    }
+                  }
+                };
+                speechRec.start();
+              } catch { speechRec = null; }
+            }
             mediaRec = new MediaRecorder(stream, { mimeType });
             mediaRec.ondataavailable = ev => { if (ev.data && ev.data.size > 0) recChunks.push(ev.data); };
             mediaRec.onstop = () => {
+              if (speechRec) { try { speechRec.stop(); } catch {} }
               if (recStream) recStream.getTracks().forEach(t => t.stop());
               const durationSec = Math.max(0.1, Number(((Date.now() - recStart) / 1000).toFixed(1)));
               const blob = new Blob(recChunks, { type: mimeType });
@@ -745,7 +783,7 @@
               const fr = new FileReader();
               fr.onloadend = () => {
                 if (replyState) {
-                  replyState.voice = { audioUrl: String(fr.result || ''), mimeType, durationSec };
+                  replyState.voice = { audioUrl: String(fr.result || ''), mimeType, durationSec, ...(transcript ? { transcript } : {}) };
                   render();
                 }
               };

@@ -110,3 +110,63 @@ export function formatPdfXfdf(pdfFileName: string, comments: Comment[]): string 
     '</xfdf>'
   ].join('\n');
 }
+
+function unescapeXml(raw: string): string {
+  return String(raw || '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+/**
+ * Parses an XFDF annotation payload back into OmniComment `Comment` objects.
+ */
+export function parsePdfXfdf(xml: string, defaultAuthor = 'Reviewer'): Comment[] {
+  const out: Comment[] = [];
+  const tagRe = /<(highlight|text|ink)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
+  let match: RegExpExecArray | null;
+  let idx = 0;
+  while ((match = tagRe.exec(xml))) {
+    idx += 1;
+    const tag = match[1].toLowerCase();
+    const attrs = match[2] || '';
+    const body = match[3] || '';
+    const attr = (name: string) => {
+      const m = new RegExp(`\\b${name}="([^"]*)"`, 'i').exec(attrs);
+      return m ? unescapeXml(m[1]) : '';
+    };
+    const pageZero = Math.max(0, Number(attr('page') || 0) || 0);
+    const rectNums = attr('rect').split(',').map(Number);
+    let rect = { x: 0.1, y: 0.1, w: 0.2, h: 0.04 };
+    if (rectNums.length === 4 && rectNums.every(n => Number.isFinite(n))) {
+      const [x1, y1, x2, y2] = rectNums;
+      rect = {
+        x: Math.max(0, Math.min(1, x1 / 612)),
+        y: Math.max(0, Math.min(1, 1 - y2 / 792)),
+        w: Math.max(0.01, Math.min(1, (x2 - x1) / 612)),
+        h: Math.max(0.01, Math.min(1, (y2 - y1) / 792))
+      };
+    }
+    const contentsMatch = /<contents>([\s\S]*?)<\/contents>/i.exec(body);
+    const content = contentsMatch ? unescapeXml(contentsMatch[1]).trim() : '';
+    const kind = tag === 'ink' ? 'ink' : tag === 'text' ? 'note' : 'highlight';
+    out.push({
+      id: attr('name') || `xfdf_${Date.now().toString(36)}_${idx}`,
+      kind,
+      anchor: {
+        text: content || `[XFDF ${tag} on p.${pageZero + 1}]`,
+        startLine: 0,
+        startChar: 0,
+        endLine: 0,
+        endChar: 0,
+        pdf: { page: pageZero + 1, kind: kind === 'ink' ? 'ink' : 'text', rects: [rect] }
+      },
+      content,
+      author: attr('title') || defaultAuthor,
+      createdAt: new Date().toISOString()
+    });
+  }
+  return out;
+}

@@ -53,6 +53,7 @@
     "onCommand:omnicomment.openImageAnnotator",
     "onCommand:omnicomment.exportReviewSummary",
     "onCommand:omnicomment.exportPdfXfdf",
+    "onCommand:omnicomment.importPdfXfdf",
     "onCommand:omnicomment.searchWorkspaceComments",
     "onCustomEditor:omnicomment.imageViewer",
     "onCommand:omnicomment.editorCommentAction",
@@ -296,6 +297,12 @@
         "icon": "$(file-code)"
       },
       {
+        "command": "omnicomment.importPdfXfdf",
+        "title": "Import PDF Annotations (XFDF)...",
+        "category": "OmniComment",
+        "icon": "$(cloud-download)"
+      },
+      {
         "command": "omnicomment.searchWorkspaceComments",
         "title": "Search All Workspace Comments...",
         "category": "OmniComment",
@@ -319,6 +326,19 @@
           { "filenamePattern": "*.avif" },
           { "filenamePattern": "*.tif" },
           { "filenamePattern": "*.tiff" }
+        ]
+      },
+      {
+        "viewType": "omnicomment.mediaViewer",
+        "displayName": "OmniComment Media Timeline",
+        "priority": "default",
+        "selector": [
+          { "filenamePattern": "*.mp3" },
+          { "filenamePattern": "*.wav" },
+          { "filenamePattern": "*.ogg" },
+          { "filenamePattern": "*.m4a" },
+          { "filenamePattern": "*.mp4" },
+          { "filenamePattern": "*.webm" }
         ]
       }
     ],
@@ -664,7 +684,9 @@
     "test:e2e:image": "node test/e2e/image/runImageE2E.js",
     "test:e2e:markdown": "node test/e2e/markdown/runMarkdownE2E.js",
     "test:e2e:customizer": "node test/e2e/customizer/runCustomizerE2E.js",
-    "test:e2e": "npm run test:e2e:pdf && npm run test:e2e:epub && npm run test:e2e:image && npm run test:e2e:markdown && npm run test:e2e:customizer",
+    "test:e2e:office": "node test/e2e/office/runOfficeE2E.js",
+    "test:e2e:media": "node test/e2e/media/runMediaE2E.js",
+    "test:e2e": "npm run test:e2e:pdf && npm run test:e2e:epub && npm run test:e2e:image && npm run test:e2e:markdown && npm run test:e2e:customizer && npm run test:e2e:office && npm run test:e2e:media",
     "test:unit": "npm run compile && node --test --test-reporter=spec 'test/unit/*.test.mjs'",
     "test:watch": "npm run compile && npm run test",
     "build:vscode": "npm run compile && npx --yes @vscode/vsce package --allow-missing-repository",

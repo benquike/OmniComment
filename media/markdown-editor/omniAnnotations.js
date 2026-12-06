@@ -1120,6 +1120,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
   const collapsedComments = new Set(); // commentIds whose inline box is collapsed to a 1-line header bar
   const collapsedReplies = new Set(); // commentIds whose responses list is collapsed
   const draftReplyTexts = new Map(); // commentId -> unposted reply text preserved when hidden via Esc
+  const draftReplyVoices = new Map(); // commentId -> unposted reply VoiceClip
   const draftEditTexts = new Map(); // commentId -> unposted edit text preserved across re-renders
   let activeEditCommentId = null;
   let activeReplyCommentId = null;
@@ -1302,13 +1303,15 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
       case 'addReply': {
         const target = comments.find(c => c.id === actionPayload.commentId);
         const content = (actionPayload.content || '').trim();
-        if (!target || !content) return;
+        const voice = actionPayload.voice;
+        if (!target || (!content && !voice)) return;
         if (!Array.isArray(target.replies)) {
           target.replies = [];
         }
         const newReply = {
           id: generateId(),
-          content,
+          content: content || '(voice reply)',
+          ...(voice ? { voice } : {}),
           author: cachedAuthor,
           createdAt: nowIso
         };
@@ -2545,7 +2548,9 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
                   data-comment-id="${escapeHtml(comment.id)}"
                   placeholder="Reply... (${commentBoxConfig.enableMarkdown ? 'Markdown supported, ' : ''}Ctrl+Enter to reply, Esc to hide)"
                 >${escapeHtml(draftReplyTexts.get(comment.id) || '')}</textarea>
+                ${draftReplyVoices.get(comment.id) ? renderVoicePlayerHtml(draftReplyVoices.get(comment.id), commentBoxConfig.voiceEnabled !== false) : ''}
                 <div class="omni-inline-reply-actions">
+                  ${commentBoxConfig.voiceEnabled !== false ? `<button type="button" class="omni-inline-btn is-secondary" data-action="reply-voice-rec" data-comment-id="${escapeHtml(comment.id)}" title="Record voice for this reply">🎙</button>` : ''}
                   <button type="button" class="omni-inline-btn is-secondary" data-action="cancel-reply" data-comment-id="${escapeHtml(
                     comment.id
                   )}">Cancel</button>
@@ -2836,9 +2841,11 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
                 `#omni-reply-input-${CSS.escape(commentId)}`
               );
               const content = input ? input.value.trim() : '';
-              if (content) {
+              const voice = draftReplyVoices.get(commentId);
+              if (content || voice) {
                 const inReplyTo = activeReplyTargetId || undefined;
                 draftReplyTexts.delete(commentId);
+                draftReplyVoices.delete(commentId);
                 activeReplyCommentId = null;
                 activeReplyTargetId = null;
                 collapsedReplies.delete(commentId);
@@ -2846,8 +2853,73 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
                   type: 'addReply',
                   commentId,
                   content,
+                  ...(voice ? { voice } : {}),
                   inReplyTo
                 });
+              }
+            }
+            break;
+          case 'reply-voice-rec':
+            if (commentId) {
+              if (hostVoiceRecording) {
+                window.vscodeEvent?.emit('command', [
+                  'omnicomment.hostVoiceRecord',
+                  { action: 'stop', target: 'markdown', webviewId, uri: externalStore?.uri || documentUri }
+                ]);
+              } else {
+                const startHost = () => window.vscodeEvent?.emit('command', [
+                  'omnicomment.hostVoiceRecord',
+                  { action: 'start', target: 'markdown', webviewId, uri: externalStore?.uri || documentUri }
+                ]);
+                if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+                  startHost();
+                } else {
+                  navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => {
+                    const mimeType = MediaRecorder.isTypeSupported?.('audio/webm') ? 'audio/webm' : 'audio/ogg';
+                    const chunks = [];
+                    const startedAt = Date.now();
+                    let transcript = '';
+                    let speechRec = null;
+                    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+                    if (SpeechRec) {
+                      try {
+                        speechRec = new SpeechRec();
+                        speechRec.lang = navigator.language || 'en-US';
+                        speechRec.continuous = true;
+                        speechRec.onresult = ev => {
+                          for (let i = ev.resultIndex; i < ev.results.length; i += 1) {
+                            if (ev.results[i].isFinal && ev.results[i][0]) {
+                              transcript += (transcript ? ' ' : '') + ev.results[i][0].transcript.trim();
+                            }
+                          }
+                        };
+                        speechRec.start();
+                      } catch { speechRec = null; }
+                    }
+                    const rec = new MediaRecorder(stream, { mimeType });
+                    rec.ondataavailable = ev => { if (ev.data && ev.data.size > 0) chunks.push(ev.data); };
+                    rec.onstop = () => {
+                      if (speechRec) { try { speechRec.stop(); } catch {} }
+                      stream.getTracks().forEach(t => t.stop());
+                      const durationSec = Math.max(0.1, Number(((Date.now() - startedAt) / 1000).toFixed(1)));
+                      const blob = new Blob(chunks, { type: mimeType });
+                      const fr = new FileReader();
+                      fr.onloadend = () => {
+                        draftReplyVoices.set(commentId, {
+                          audioUrl: String(fr.result || ''),
+                          mimeType,
+                          durationSec,
+                          ...(transcript ? { transcript } : {})
+                        });
+                        renderInlineZones();
+                      };
+                      fr.readAsDataURL(blob);
+                    };
+                    rec.start();
+                    btn.textContent = '⏹';
+                    btn.onclick = () => { if (rec.state !== 'inactive') rec.stop(); };
+                  }).catch(startHost);
+                }
               }
             }
             break;
@@ -3182,9 +3254,28 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
             const mimeType = MediaRecorder.isTypeSupported?.('audio/webm') ? 'audio/webm' : 'audio/ogg';
             recChunks = [];
             recStart = Date.now();
+            let transcript = '';
+            let speechRec = null;
+            const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (SpeechRec) {
+              try {
+                speechRec = new SpeechRec();
+                speechRec.lang = navigator.language || 'en-US';
+                speechRec.continuous = true;
+                speechRec.onresult = ev => {
+                  for (let i = ev.resultIndex; i < ev.results.length; i += 1) {
+                    if (ev.results[i].isFinal && ev.results[i][0]) {
+                      transcript += (transcript ? ' ' : '') + ev.results[i][0].transcript.trim();
+                    }
+                  }
+                };
+                speechRec.start();
+              } catch { speechRec = null; }
+            }
             mediaRec = new MediaRecorder(recStream, { mimeType });
             mediaRec.ondataavailable = ev => { if (ev.data && ev.data.size > 0) recChunks.push(ev.data); };
             mediaRec.onstop = async () => {
+              if (speechRec) { try { speechRec.stop(); } catch {} }
               clearInterval(recTimer);
               if (recStream) recStream.getTracks().forEach(t => t.stop());
               const durationSec = Math.max(0.1, Number(((Date.now() - recStart) / 1000).toFixed(1)));
@@ -3195,7 +3286,7 @@ export function initOmniAnnotations(getMarkdownValue, options = {}) {
                 fr.readAsDataURL(blob);
               });
               if (newCommentDraft) {
-                newCommentDraft.voice = { audioUrl, mimeType, durationSec };
+                newCommentDraft.voice = { audioUrl, mimeType, durationSec, ...(transcript ? { transcript } : {}) };
               }
               if (voicePreviewBox) voicePreviewBox.hidden = false;
               if (voiceAudioEl) voiceAudioEl.src = audioUrl;

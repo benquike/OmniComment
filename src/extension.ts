@@ -54,11 +54,12 @@ import {
   syncOfficeViewerIntegration
 } from './office/OfficeIntegration';
 import { ImageCustomEditorProvider } from './image/ImageCustomEditor';
+import { MediaCustomEditorProvider } from './media/MediaCustomEditor';
 import { HostVoiceRecorder } from './audio/HostVoiceRecorder';
 import { CommentStorageMode } from './services/CommentService';
 import { CustomCommentBoxStyle, normalizeCustomStyle } from './core/commentBoxConfig';
 import { openUiCustomizerPanel } from './ui/commentBoxCustomizerPanel';
-import { formatPdfXfdf, formatReviewSummaryMarkdown } from './core/reviewSummary';
+import { formatPdfXfdf, formatReviewSummaryMarkdown, parsePdfXfdf } from './core/reviewSummary';
 import {
   CommentBoxConfig,
   CommentBoxWidthMode,
@@ -804,6 +805,19 @@ export function activate(context: vscode.ExtensionContext) {
       new ImageCustomEditorProvider(context.extensionUri),
       { webviewOptions: { retainContextWhenHidden: true } }
     ),
+    vscode.window.registerCustomEditorProvider(
+      MediaCustomEditorProvider.viewType,
+      new MediaCustomEditorProvider(
+        context.extensionUri,
+        uri => commentService.getCommentsForUri(uri),
+        (uri, comments) => {
+          commentStore.save(uri.toString(), comments as any);
+          sidebarProvider.refresh(commentService.hydrateVoiceClips(comments as any), 'Reviewer');
+        },
+        () => vscode.workspace.getConfiguration('omnicomment').get<string>('author') || 'Reviewer'
+      ),
+      { webviewOptions: { retainContextWhenHidden: true } }
+    ),
     vscode.commands.registerCommand('omnicomment.openImageAnnotator', async (uri?: vscode.Uri) => {
       const activeTab = vscode.window.tabGroups?.activeTabGroup?.activeTab;
       const targetUri = uri ?? getUriFromTabInput(activeTab?.input);
@@ -832,6 +846,36 @@ export function activate(context: vscode.ExtensionContext) {
       const xfdf = formatPdfXfdf(path.basename(ctx.document.fileName || ctx.document.uri.path), comments);
       const doc = await vscode.workspace.openTextDocument({ content: xfdf, language: 'xml' });
       await vscode.window.showTextDocument(doc, { preview: false });
+    }),
+    vscode.commands.registerCommand('omnicomment.importPdfXfdf', async () => {
+      const ctx = await getActiveMarkdownContext();
+      if (!ctx || !isPdfUri(ctx.document.uri)) {
+        vscode.window.showInformationMessage('Open a PDF with OmniComment first to import XFDF into it.');
+        return;
+      }
+      const picked = await vscode.window.showOpenDialog({
+        canSelectMany: false,
+        filters: { 'XFDF Annotations': ['xfdf', 'xml'] },
+        openLabel: 'Import XFDF'
+      });
+      if (!picked || !picked.length) return;
+      const bytes = await vscode.workspace.fs.readFile(picked[0]);
+      const author = await commentService.getAuthorForUri(ctx.document.uri);
+      const imported = parsePdfXfdf(Buffer.from(bytes).toString('utf8'), author);
+      if (!imported.length) {
+        vscode.window.showWarningMessage('No XFDF annotations found in selected file.');
+        return;
+      }
+      const existing = commentService.getCommentsForUri(ctx.document.uri);
+      const existingIds = new Set(existing.map(c => c.id));
+      const merged = [...existing, ...imported.filter(c => !existingIds.has(c.id))];
+      commentStore.save(ctx.document.uri.toString(), merged);
+      const payload = { uri: ctx.document.uri.toString(), author, comments: merged };
+      for (const emitCmd of ['office.pdf.omniEmit', 'vscodePdf.omniEmit', 'tomokiPdf.omniEmit']) {
+        vscode.commands.executeCommand(emitCmd, 'omniSetComments', payload).then(undefined, () => {});
+      }
+      sidebarProvider.refresh(commentService.hydrateVoiceClips(merged), author);
+      vscode.window.showInformationMessage(`Imported ${merged.length - existing.length} XFDF annotation(s).`);
     }),
     vscode.commands.registerCommand('omnicomment.searchWorkspaceComments', async () => {
       const records = commentStore.listRecords();

@@ -703,3 +703,58 @@ test('OfficeIntegration: stores .docx/.xlsx/.pptx comments cleanly in CommentSto
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('reviewSummary: parsePdfXfdf round-trips exported PDF annotations', () => {
+  const { formatPdfXfdf, parsePdfXfdf } = out('reviewSummary.js');
+  const xml = formatPdfXfdf('spec.pdf', [
+    {
+      id: 'x1',
+      kind: 'highlight',
+      anchor: { text: 'Latency', startLine: 0, startChar: 0, endLine: 0, endChar: 7, pdf: { page: 3, kind: 'text', rects: [{ x: 0.2, y: 0.3, w: 0.25, h: 0.05 }] } },
+      content: 'Check p99',
+      author: 'alice',
+      createdAt: '2026-12-05T00:00:00Z'
+    },
+    {
+      id: 'x2',
+      kind: 'ink',
+      anchor: { text: '[Ink]', startLine: 0, startChar: 0, endLine: 0, endChar: 0, pdf: { page: 1, kind: 'ink', rects: [{ x: 0.1, y: 0.1, w: 0.1, h: 0.1 }] } },
+      content: 'Diagram sketch',
+      author: 'bob',
+      createdAt: '2026-12-05T00:00:00Z'
+    }
+  ]);
+  const parsed = parsePdfXfdf(xml);
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].id, 'x1');
+  assert.equal(parsed[0].kind, 'highlight');
+  assert.equal(parsed[0].anchor.pdf.page, 3);
+  assert.equal(parsed[0].content, 'Check p99');
+  assert.equal(parsed[1].kind, 'ink');
+  assert.equal(parsed[1].author, 'bob');
+});
+
+test('MediaCustomEditor: stores timestamped audio/video comments in CommentStore', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const sdk = require(path.join(REPO, 'out', 'sdk', 'index.js'));
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-media-store-'));
+  try {
+    const store = sdk.openCommentStore(dir);
+    store.save('file:///demo.mp4', [{
+      id: 'md1',
+      kind: 'comment',
+      anchor: { text: '[@ 1:23]', startLine: 0, startChar: 0, endLine: 0, endChar: 8, media: { timestampSec: 83 } },
+      content: 'Frame drops here',
+      author: 'alice',
+      createdAt: '2026-12-05T00:00:00Z'
+    }]);
+    const loaded = store.load('file:///demo.mp4');
+    assert.equal(loaded.length, 1);
+    assert.equal(loaded[0].anchor.media.timestampSec, 83);
+    store.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -37,7 +37,7 @@ export type CommentStorageMode = 'database' | 'inFile';
 // Example: isStoreOnlyUri(Uri.file('/w/shot.png')) => true; isStoreOnlyUri(Uri.parse('git:/w/a.ts')) => true.
 export function isStoreOnlyUri(uri: vscode.Uri): boolean {
   return (
-    /\.(?:pdf|epub|png|jpe?g|gif|webp|bmp|svg|ico|avif|tiff?|docx?|dotx|xlsx?|xlsm|ods|pptx?|pptm)$/i.test(
+    /\.(?:pdf|epub|png|jpe?g|gif|webp|bmp|svg|ico|avif|tiff?|docx?|dotx|xlsx?|xlsm|ods|pptx?|pptm|mp3|wav|ogg|m4a|mp4|webm)$/i.test(
       uri.path
     ) || uri.scheme === 'git'
   );

@@ -1,6 +1,7 @@
 /* OmniComment overlay for Word / Excel / PowerPoint in vscode-office */
 :root {
   --omni-office-panel-width: 300px;
+  --omni-office-font-size: 12px;
 }
 
 body.omni-office-active #root {
@@ -13,6 +14,26 @@ body.omni-office-active #root {
 body.omni-office-active.omni-office-panel-hidden #root {
   width: calc(100vw - 34px) !important;
   max-width: calc(100vw - 34px) !important;
+}
+
+body.omni-office-pen-mode #root {
+  cursor: crosshair !important;
+  user-select: none !important;
+  touch-action: none !important;
+}
+
+#omni-office-ink-layer {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: calc(100vw - var(--omni-office-panel-width, 300px));
+  height: 100vh;
+  pointer-events: none;
+  z-index: 880;
+}
+
+body.omni-office-panel-hidden #omni-office-ink-layer {
+  width: calc(100vw - 34px);
 }
 
 #omni-office-panel {
@@ -28,7 +49,7 @@ body.omni-office-active.omni-office-panel-hidden #root {
   border-left: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
   color: var(--vscode-foreground, #cccccc);
   font-family: var(--vscode-font-family, system-ui, sans-serif);
-  font-size: 12px;
+  font-size: var(--omni-office-font-size, 12px);
 }
 
 #omni-office-panel.is-hidden {
@@ -41,7 +62,8 @@ body.omni-office-active.omni-office-panel-hidden #root {
 }
 
 #omni-office-panel.is-hidden .omni-office-panel__header > *:not([data-action='toggle-panel']),
-#omni-office-panel.is-hidden .omni-office-panel__cards {
+#omni-office-panel.is-hidden .omni-office-panel__cards,
+#omni-office-panel.is-hidden #omni-office-config-popover {
   display: none !important;
 }
 
@@ -56,7 +78,7 @@ body.omni-office-active.omni-office-panel-hidden #root {
 
 .omni-office-panel__title {
   font-weight: 600;
-  flex: 1 1 100px;
+  flex: 1 1 80px;
 }
 
 .omni-office-btn {
@@ -73,6 +95,11 @@ body.omni-office-active.omni-office-panel-hidden #root {
   background: var(--vscode-button-background, #0e639c);
   border-color: transparent;
   color: var(--vscode-button-foreground, #fff);
+}
+
+.omni-office-btn.is-active {
+  background: rgba(26, 115, 232, 0.22);
+  border-color: #1a73e8;
 }
 
 .omni-office-panel__cards {
@@ -100,34 +127,108 @@ body.omni-office-active.omni-office-panel-hidden #root {
 }
 
 .omni-office-quote {
-  border-left: 3px solid #fbbc04;
-  padding: 2px 6px;
-  margin-bottom: 6px;
   font-size: 11px;
-  opacity: 0.85;
+  opacity: 0.78;
+  border-left: 2px solid #f59e0b;
+  padding-left: 6px;
+  margin: 4px 0;
 }
 
 .omni-office-card textarea {
   width: 100%;
   box-sizing: border-box;
-  border: 1px solid rgba(128, 128, 128, 0.4);
-  border-radius: 6px;
+  margin-top: 6px;
   background: var(--vscode-input-background, rgba(0, 0, 0, 0.2));
   color: inherit;
-  padding: 6px;
+  border: 1px solid rgba(128, 128, 128, 0.35);
+  border-radius: 6px;
+  padding: 5px 7px;
+  font: inherit;
+}
+
+.omni-office-replies {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(128, 128, 128, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.omni-office-reply {
+  padding-left: 8px;
+  border-left: 2px solid rgba(128, 128, 128, 0.3);
+}
+
+.omni-office-voice-player {
+  width: 100%;
+  height: 28px;
+  margin-top: 4px;
+}
+
+.omni-office-ink-preview {
+  width: 100%;
+  height: 44px;
+  border: 1px solid rgba(128, 128, 128, 0.25);
+  border-radius: 6px;
+  margin: 4px 0;
+  background: rgba(0, 0, 0, 0.08);
+}
+
+.omni-office-cfg-pop {
+  padding: 8px;
+  border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  background: var(--vscode-editorWidget-background, rgba(0, 0, 0, 0.2));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.omni-office-cfg-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .omni-office-chipbar {
   position: fixed;
-  z-index: 1000;
-  display: inline-flex;
-  gap: 4px;
-  padding: 4px 6px;
-  border-radius: 999px;
+  z-index: 950;
   background: var(--vscode-editorWidget-background, #252526);
-  border: 1px solid rgba(128, 128, 128, 0.4);
+  border: 1px solid rgba(128, 128, 128, 0.45);
+  border-radius: 6px;
+  padding: 3px 5px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
 }
 
-.omni-office-chipbar[hidden] {
-  display: none !important;
+.omni-math-inline {
+  font-family: 'Cambria Math', 'Times New Roman', serif;
+  font-style: italic;
+  padding: 0 2px;
+}
+
+.omni-math-block {
+  font-family: 'Cambria Math', 'Times New Roman', serif;
+  padding: 4px 6px;
+  margin: 4px 0;
+  background: rgba(128, 128, 128, 0.12);
+  border-radius: 4px;
+}
+
+#omni-icon-hint {
+  position: fixed;
+  z-index: 9999;
+  pointer-events: none;
+  opacity: 0;
+  background: #111827;
+  color: #f9fafb;
+  font-size: 11px;
+  padding: 3px 7px;
+  border-radius: 4px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  transition: opacity 80ms ease;
+}
+
+#omni-icon-hint.is-visible {
+  opacity: 1;
 }
