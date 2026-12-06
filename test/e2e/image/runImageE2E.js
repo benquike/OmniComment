@@ -209,6 +209,12 @@ function buildHtml() {
         document.querySelector('[data-action="thumbs-up"][data-comment-id="im-math"]').click();
         await sleep(40);
         check(document.querySelector('[data-action="thumbs-up"][data-comment-id="im-math"]').classList.contains('is-active'), 'expected thumbs-up active');
+
+        window.postMessage({ type: 'omniUpdateCommentBoxConfig', content: { voiceEnabled: true } }, '*');
+        await sleep(40);
+        document.querySelector('[data-action="reply"][data-comment-id="im-math"]').click();
+        await sleep(40);
+        check(Boolean(document.querySelector('[data-action="image-reply-voice-rec"]')), 'expected image reply voice button');
       });
 
       const pre = document.createElement('pre');

@@ -210,6 +210,26 @@ function buildHtml() {
         check(document.querySelector('[data-action="thumbs-up"][data-comment-id="ep-math"]').classList.contains('is-active'), 'expected EPUB thumbs-up active');
       });
 
+      await scenario('EPUB pen ink mode and reply voice button work', async () => {
+        window.postMessage({ type: 'omniUpdateCommentBoxConfig', content: { voiceEnabled: true } }, '*');
+        await sleep(40);
+        document.querySelector('[data-action="reply"][data-comment-id="ep-math"]').click();
+        await sleep(40);
+        check(Boolean(document.querySelector('[data-action="epub-reply-voice-rec"]')), 'expected EPUB reply voice button');
+        document.querySelector('[data-action="cancel-reply"]').click();
+        await sleep(30);
+
+        document.querySelector('#omni-epub-panel [data-action="toggle-pen"]').click();
+        await sleep(40);
+        check(window.__omniEpubAnnotations.getState().penMode === true, 'EPUB penMode should activate');
+        const doc = document.getElementById('chapter-frame').contentDocument;
+        doc.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'pen', clientX: 30, clientY: 30 }));
+        doc.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'pen', clientX: 120, clientY: 90 }));
+        doc.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'pen', clientX: 120, clientY: 90 }));
+        await sleep(60);
+        check(Boolean(doc.querySelector('svg.omni-epub-ch-ink path')), 'expected EPUB ink SVG path in chapter');
+      });
+
       const pre = document.createElement('pre');
       pre.id = 'omni-e2e-result';
       pre.textContent = JSON.stringify({ results });

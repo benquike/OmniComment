@@ -386,3 +386,16 @@ body.omni-epub-active.omni-epub-panel-hidden #root {
   color: #1a73e8;
   font-weight: 700;
 }
+
+.omni-epub-ink-svg {
+  position: fixed;
+  pointer-events: none;
+  z-index: 850;
+  overflow: visible;
+}
+
+.omni-epub-ink-path {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}

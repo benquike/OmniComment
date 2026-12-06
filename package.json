@@ -48,8 +48,11 @@
     "onCommand:omnicomment.epubSaveComments",
     "onCommand:omnicomment.imageHello",
     "onCommand:omnicomment.imageSaveComments",
+    "onCommand:omnicomment.officeHello",
+    "onCommand:omnicomment.officeSaveComments",
     "onCommand:omnicomment.openImageAnnotator",
     "onCommand:omnicomment.exportReviewSummary",
+    "onCommand:omnicomment.exportPdfXfdf",
     "onCommand:omnicomment.searchWorkspaceComments",
     "onCustomEditor:omnicomment.imageViewer",
     "onCommand:omnicomment.editorCommentAction",
@@ -285,6 +288,12 @@
         "title": "Export Review Summary (.md)",
         "category": "OmniComment",
         "icon": "$(export)"
+      },
+      {
+        "command": "omnicomment.exportPdfXfdf",
+        "title": "Export PDF Annotations (XFDF)",
+        "category": "OmniComment",
+        "icon": "$(file-code)"
       },
       {
         "command": "omnicomment.searchWorkspaceComments",

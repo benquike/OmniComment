@@ -530,7 +530,9 @@
           if (replyState && replyState.commentId === c.id) {
             html +=
               '<div style="margin-top:6px"><textarea id="omni-image-reply-input" rows="2" placeholder="Reply…"></textarea>' +
+              (replyState.voice ? renderVoiceHtml(replyState.voice) : '') +
               '<div class="omni-image-composer__actions">' +
+              (voiceEnabled ? '<button type="button" class="omni-image-btn" data-action="image-reply-voice-rec" data-comment-id="' + escapeHtml(c.id) + '" title="Record voice for this reply">' + (mediaRec || hostVoiceRecording ? '⏹ Stop' : '🎙') + '</button>' : '') +
               '<button type="button" class="omni-image-btn" data-action="cancel-reply">Cancel</button>' +
               '<button type="button" class="omni-image-btn is-primary" data-action="submit-reply" data-comment-id="' + escapeHtml(c.id) + '">Reply</button></div></div>';
           }
@@ -719,14 +721,50 @@
           replyState = null;
           render();
           return;
+        case 'image-reply-voice-rec': {
+          if (hostVoiceRecording) {
+            send('omnicomment.hostVoiceRecord', { action: 'stop', target: 'image', webviewId, uri: documentUri });
+            return;
+          }
+          const startHost = () => send('omnicomment.hostVoiceRecord', { action: 'start', target: 'image', webviewId, uri: documentUri });
+          if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+            startHost();
+            return;
+          }
+          navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => {
+            recStream = stream;
+            const mimeType = MediaRecorder.isTypeSupported?.('audio/webm') ? 'audio/webm' : 'audio/ogg';
+            recChunks = []; recStart = Date.now();
+            mediaRec = new MediaRecorder(stream, { mimeType });
+            mediaRec.ondataavailable = ev => { if (ev.data && ev.data.size > 0) recChunks.push(ev.data); };
+            mediaRec.onstop = () => {
+              if (recStream) recStream.getTracks().forEach(t => t.stop());
+              const durationSec = Math.max(0.1, Number(((Date.now() - recStart) / 1000).toFixed(1)));
+              const blob = new Blob(recChunks, { type: mimeType });
+              mediaRec = null;
+              const fr = new FileReader();
+              fr.onloadend = () => {
+                if (replyState) {
+                  replyState.voice = { audioUrl: String(fr.result || ''), mimeType, durationSec };
+                  render();
+                }
+              };
+              fr.readAsDataURL(blob);
+            };
+            mediaRec.start();
+            render();
+          }).catch(startHost);
+          return;
+        }
         case 'submit-reply': {
           const val = (cardsEl.querySelector('#omni-image-reply-input')?.value || '').trim();
           const item = comments.find(c => c.id === id);
-          if (!val || !item) return;
+          if ((!val && !replyState?.voice) || !item) return;
           item.replies = item.replies || [];
           item.replies.push({
             id: generateId(),
             content: val,
+            ...(replyState?.voice ? { voice: replyState.voice } : {}),
             ...(replyState?.targetId ? { inReplyTo: replyState.targetId } : {}),
             author,
             createdAt: new Date().toISOString()
@@ -787,7 +825,10 @@
         if (ev.status === 'recording') hostVoiceRecording = true;
         else {
           hostVoiceRecording = false;
-          if (ev.status === 'stopped' && ev.clip && draft) draft.voice = ev.clip;
+          if (ev.status === 'stopped' && ev.clip) {
+            if (draft) draft.voice = ev.clip;
+            else if (replyState) replyState.voice = ev.clip;
+          }
         }
         render();
         return;

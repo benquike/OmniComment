@@ -31,6 +31,7 @@
     let uiStyle = 'default';
     let widthMode = 'standard';
     let configOpen = false;
+    let penMode = false;
     let voiceEnabled = true;
     let hostConnected = false;
     let hostVoiceRecording = false;
@@ -152,6 +153,7 @@
       '<button type="button" class="omni-epub-btn" data-action="cycle-kind" title="Filter by kind">All</button>' +
       '<button type="button" class="omni-epub-btn" data-action="toggle-resolved" title="Show/hide resolved">✓</button>' +
       '<button type="button" class="omni-epub-btn" data-action="cycle-style" title="Cycle UI style">◐</button>' +
+      '<button type="button" class="omni-epub-btn" data-action="toggle-pen" title="Draw with stylus / pen on chapter">✒ Pen</button>' +
       '<button type="button" class="omni-epub-btn" data-action="toggle-config" title="Configure comment box UI">⚙</button>' +
       '<button type="button" class="omni-epub-btn" data-action="toggle-collapse-all" title="Collapse/expand all">▾ All</button>' +
       '<button type="button" class="omni-epub-btn" data-action="toggle-panel" title="Hide comments">⇥</button>' +
@@ -222,7 +224,9 @@
         'mark.omni-epub-hl[data-hl-color="blue"]{background:rgba(96,165,250,.34);border-bottom-color:#3b82f6;}' +
         'mark.omni-epub-hl[data-hl-color="pink"]{background:rgba(244,114,182,.34);border-bottom-color:#ec4899;}' +
         'mark.omni-epub-hl[data-hl-color="purple"]{background:rgba(192,132,252,.34);border-bottom-color:#a855f7;}' +
-        'mark.omni-epub-hl.is-focused{outline:2px solid #1a73e8;}';
+        'mark.omni-epub-hl.is-focused{outline:2px solid #1a73e8;}' +
+        'body.omni-epub-pen-mode{touch-action:none!important;user-select:none!important;cursor:crosshair!important;}' +
+        'svg.omni-epub-ch-ink{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:9999;}';
       doc.head.appendChild(st);
     }
 
@@ -239,8 +243,32 @@
 
     function highlightCommentsInDoc(doc) {
       if (!doc.body) return;
+      doc.body.classList.toggle('omni-epub-pen-mode', penMode);
+      doc.querySelectorAll('svg.omni-epub-ch-ink').forEach(s => s.remove());
       clearIframeHighlights(doc);
       const visible = comments.filter(c => showResolved || !c.resolved);
+      const inkItems = visible.filter(c => Array.isArray(c.anchor?.strokes) && c.anchor.strokes.length);
+      if (inkItems.length) {
+        const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('class', 'omni-epub-ch-ink');
+        svg.setAttribute('viewBox', '0 0 1000 1000');
+        svg.setAttribute('preserveAspectRatio', 'none');
+        for (const ic of inkItems) {
+          for (const s of ic.anchor.strokes) {
+            const pts = s.points || [];
+            if (!pts.length) continue;
+            const d = pts.map((p, i) => (i === 0 ? 'M ' : 'L ') + (p.x * 1000).toFixed(1) + ' ' + (p.y * 1000).toFixed(1)).join(' ');
+            const path = doc.createElementNS('http://www.w3.org/2000/svg', 'path');
+            path.setAttribute('d', d);
+            path.setAttribute('fill', 'none');
+            path.setAttribute('stroke', s.color || '#ef4444');
+            path.setAttribute('stroke-width', String((s.width || 2.5) * 1.5));
+            path.setAttribute('stroke-linecap', 'round');
+            svg.appendChild(path);
+          }
+        }
+        doc.body.appendChild(svg);
+      }
       for (const c of visible) {
         const needle = c.anchor?.text?.trim();
         if (!needle) continue;
@@ -293,6 +321,64 @@
                 render();
               }
             });
+            let epubInk = null;
+            doc.addEventListener('pointerdown', e => {
+              const isStylus = e.pointerType === 'pen';
+              if (!isStylus && !penMode) return;
+              e.preventDefault();
+              const vw = doc.documentElement.clientWidth || iframe.clientWidth || 800;
+              const vh = doc.documentElement.clientHeight || iframe.clientHeight || 600;
+              const x = Math.max(0, Math.min(1, e.clientX / vw));
+              const y = Math.max(0, Math.min(1, e.clientY / vh));
+              const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+              svg.setAttribute('class', 'omni-epub-ch-ink');
+              svg.setAttribute('viewBox', '0 0 1000 1000');
+              svg.setAttribute('preserveAspectRatio', 'none');
+              const p = doc.createElementNS('http://www.w3.org/2000/svg', 'path');
+              p.setAttribute('fill', 'none');
+              p.setAttribute('stroke', '#ef4444');
+              p.setAttribute('stroke-width', '3.5');
+              p.setAttribute('stroke-linecap', 'round');
+              p.setAttribute('d', 'M ' + (x * 1000).toFixed(1) + ' ' + (y * 1000).toFixed(1));
+              svg.appendChild(p);
+              doc.body.appendChild(svg);
+              epubInk = { svg, path: p, points: [{ x, y }], vw, vh };
+            }, true);
+            doc.addEventListener('pointermove', e => {
+              if (!epubInk) return;
+              if (e.cancelable) e.preventDefault();
+              const x = Math.max(0, Math.min(1, e.clientX / epubInk.vw));
+              const y = Math.max(0, Math.min(1, e.clientY / epubInk.vh));
+              epubInk.points.push({ x, y });
+              epubInk.path.setAttribute('d', epubInk.points.map((pt, i) => (i === 0 ? 'M ' : 'L ') + (pt.x * 1000).toFixed(1) + ' ' + (pt.y * 1000).toFixed(1)).join(' '));
+            }, { capture: true, passive: false });
+            const endEpubInk = () => {
+              if (!epubInk) return;
+              const { svg, points } = epubInk;
+              epubInk = null;
+              svg.remove();
+              if (!points.length) return;
+              const c = {
+                id: generateId(),
+                kind: 'ink',
+                highlightColor: 'pink',
+                anchor: {
+                  text: '[Ink annotation in EPUB]',
+                  startLine: 0, startChar: 0, endLine: 0, endChar: 0,
+                  epub: { href: getChapterHref(doc), occurrenceIndex: 0 },
+                  strokes: [{ color: '#ef4444', width: 2.5, tool: 'pen', points }]
+                },
+                content: '',
+                author,
+                createdAt: new Date().toISOString()
+              };
+              comments.push(c);
+              focusedId = c.id;
+              save();
+              render();
+            };
+            doc.addEventListener('pointerup', endEpubInk);
+            doc.addEventListener('pointercancel', endEpubInk);
           }
           highlightCommentsInDoc(doc);
         } catch {}
@@ -344,6 +430,8 @@
       const countEl = panel.querySelector('.omni-epub-count');
       if (countEl) countEl.textContent = visible.length ? '(' + visible.length + ')' : '';
       panel.setAttribute('data-omni-style', uiStyle);
+      const penBtn = panel.querySelector('[data-action="toggle-pen"]');
+      if (penBtn) penBtn.classList.toggle('is-primary', penMode);
       document.documentElement.style.setProperty('--omni-epub-panel-width', (widthMode === 'compact' ? 260 : widthMode === 'wide' ? 380 : 300) + 'px');
       renderConfigPopover();
       const toggleBtn = panel.querySelector('[data-action="toggle-panel"]');
@@ -432,7 +520,9 @@
           if (replyState && replyState.commentId === c.id) {
             html +=
               '<div style="margin-top:6px"><textarea id="omni-epub-reply-input" rows="2" placeholder="Reply…"></textarea>' +
+              (replyState.voice ? renderVoiceHtml(replyState.voice) : '') +
               '<div class="omni-epub-composer__actions">' +
+              (voiceEnabled ? '<button type="button" class="omni-epub-btn" data-action="epub-reply-voice-rec" data-comment-id="' + escapeHtml(c.id) + '" title="Record voice for this reply">' + (mediaRec || hostVoiceRecording ? '⏹ Stop' : '🎙') + '</button>' : '') +
               '<button type="button" class="omni-epub-btn" data-action="cancel-reply">Cancel</button>' +
               '<button type="button" class="omni-epub-btn is-primary" data-action="submit-reply" data-comment-id="' + escapeHtml(c.id) + '">Reply</button></div></div>';
           }
@@ -509,6 +599,10 @@
           return;
         case 'cycle-style':
           uiStyle = STYLES[(STYLES.indexOf(uiStyle) + 1) % STYLES.length];
+          render();
+          return;
+        case 'toggle-pen':
+          penMode = !penMode;
           render();
           return;
         case 'toggle-config':
@@ -663,14 +757,50 @@
           replyState = null;
           render();
           return;
+        case 'epub-reply-voice-rec': {
+          if (hostVoiceRecording) {
+            send('omnicomment.hostVoiceRecord', { action: 'stop', target: 'epub', webviewId, uri: documentUri });
+            return;
+          }
+          const startHost = () => send('omnicomment.hostVoiceRecord', { action: 'start', target: 'epub', webviewId, uri: documentUri });
+          if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+            startHost();
+            return;
+          }
+          navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => {
+            recStream = stream;
+            const mimeType = MediaRecorder.isTypeSupported?.('audio/webm') ? 'audio/webm' : 'audio/ogg';
+            recChunks = []; recStart = Date.now();
+            mediaRec = new MediaRecorder(stream, { mimeType });
+            mediaRec.ondataavailable = ev => { if (ev.data && ev.data.size > 0) recChunks.push(ev.data); };
+            mediaRec.onstop = () => {
+              if (recStream) recStream.getTracks().forEach(t => t.stop());
+              const durationSec = Math.max(0.1, Number(((Date.now() - recStart) / 1000).toFixed(1)));
+              const blob = new Blob(recChunks, { type: mimeType });
+              mediaRec = null;
+              const fr = new FileReader();
+              fr.onloadend = () => {
+                if (replyState) {
+                  replyState.voice = { audioUrl: String(fr.result || ''), mimeType, durationSec };
+                  render();
+                }
+              };
+              fr.readAsDataURL(blob);
+            };
+            mediaRec.start();
+            render();
+          }).catch(startHost);
+          return;
+        }
         case 'submit-reply': {
           const val = (cardsEl.querySelector('#omni-epub-reply-input')?.value || '').trim();
           const item = comments.find(c => c.id === id);
-          if (!val || !item) return;
+          if ((!val && !replyState?.voice) || !item) return;
           item.replies = item.replies || [];
           item.replies.push({
             id: generateId(),
             content: val,
+            ...(replyState?.voice ? { voice: replyState.voice } : {}),
             ...(replyState?.targetId ? { inReplyTo: replyState.targetId } : {}),
             author,
             createdAt: new Date().toISOString()
@@ -731,7 +861,10 @@
         if (ev.status === 'recording') hostVoiceRecording = true;
         else {
           hostVoiceRecording = false;
-          if (ev.status === 'stopped' && ev.clip && draft) draft.voice = ev.clip;
+          if (ev.status === 'stopped' && ev.clip) {
+            if (draft) draft.voice = ev.clip;
+            else if (replyState) replyState.voice = ev.clip;
+          }
         }
         render();
         return;
@@ -792,6 +925,7 @@
         focusedId,
         panelHidden: panel.classList.contains('is-hidden'),
         configOpen,
+        penMode,
         uiStyle
       }),
       onSetComments,

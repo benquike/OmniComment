@@ -46,12 +46,19 @@ import {
   registerImageCommentBridge,
   syncImageViewerIntegration
 } from './image/ImageIntegration';
+import {
+  createOfficeDocumentAdapter,
+  isOfficeUri,
+  pushConfigToOfficeViewers,
+  registerOfficeCommentBridge,
+  syncOfficeViewerIntegration
+} from './office/OfficeIntegration';
 import { ImageCustomEditorProvider } from './image/ImageCustomEditor';
 import { HostVoiceRecorder } from './audio/HostVoiceRecorder';
 import { CommentStorageMode } from './services/CommentService';
 import { CustomCommentBoxStyle, normalizeCustomStyle } from './core/commentBoxConfig';
 import { openUiCustomizerPanel } from './ui/commentBoxCustomizerPanel';
-import { formatReviewSummaryMarkdown } from './core/reviewSummary';
+import { formatPdfXfdf, formatReviewSummaryMarkdown } from './core/reviewSummary';
 import {
   CommentBoxConfig,
   CommentBoxWidthMode,
@@ -283,6 +290,7 @@ function syncSingleMarkdownEditorInstallation(extPath: string, officeExtPath: st
     syncPdfViewerIntegration(extPath, officeExtPath);
     syncEpubViewerIntegration(extPath, officeExtPath);
     syncImageViewerIntegration(extPath, officeExtPath);
+    syncOfficeViewerIntegration(extPath, officeExtPath);
 }
 
 // Invariant: Syncs OmniComment PDF assets and host bridge into mathematic.vscode-pdf and tomoki1207.pdf independent of vscode-office.
@@ -417,6 +425,9 @@ export async function getActiveMarkdownContext(preferredUri?: vscode.Uri): Promi
   if (isImageUri(preferredUri)) {
     return { document: createImageDocumentAdapter(preferredUri!, commentService) };
   }
+  if (isOfficeUri(preferredUri)) {
+    return { document: createOfficeDocumentAdapter(preferredUri!, commentService) };
+  }
   // 0. If a preferred URI was passed (e.g. from editor/title menu command argument), check it first
   if (preferredUri && isMarkdownCompatibleUri(preferredUri)) {
     try {
@@ -455,6 +466,10 @@ export async function getActiveMarkdownContext(preferredUri?: vscode.Uri): Promi
   if (tabUri && isImageUri(tabUri)) {
     lastActiveMarkdownUri = tabUri;
     return { document: createImageDocumentAdapter(tabUri, commentService) };
+  }
+  if (tabUri && isOfficeUri(tabUri)) {
+    lastActiveMarkdownUri = tabUri;
+    return { document: createOfficeDocumentAdapter(tabUri, commentService) };
   }
   if (tabUri) {
     const existingDoc = vscode.workspace.textDocuments.find(
@@ -505,6 +520,9 @@ export async function getActiveMarkdownContext(preferredUri?: vscode.Uri): Promi
       }
       if (isImageUri(lastActiveMarkdownUri)) {
         return { document: createImageDocumentAdapter(lastActiveMarkdownUri, commentService) };
+      }
+      if (isOfficeUri(lastActiveMarkdownUri)) {
+        return { document: createOfficeDocumentAdapter(lastActiveMarkdownUri, commentService) };
       }
       try {
         const document = await vscode.workspace.openTextDocument(lastActiveMarkdownUri);
@@ -769,6 +787,17 @@ export function activate(context: vscode.ExtensionContext) {
     },
     getCommentBoxConfig
   );
+  registerOfficeCommentBridge(
+    context,
+    commentService,
+    async uri => {
+      const ctx = await getActiveMarkdownContext();
+      if (ctx && ctx.document.uri.toString() === uri.toString()) {
+        await refreshForContext(ctx.document, ctx.editor);
+      }
+    },
+    getCommentBoxConfig
+  );
   context.subscriptions.push(
     vscode.window.registerCustomEditorProvider(
       ImageCustomEditorProvider.viewType,
@@ -791,6 +820,17 @@ export function activate(context: vscode.ExtensionContext) {
       const comments = commentService.getComments(ctx.document);
       const md = formatReviewSummaryMarkdown(path.basename(ctx.document.fileName || ctx.document.uri.path), comments);
       const doc = await vscode.workspace.openTextDocument({ content: md, language: 'markdown' });
+      await vscode.window.showTextDocument(doc, { preview: false });
+    }),
+    vscode.commands.registerCommand('omnicomment.exportPdfXfdf', async () => {
+      const ctx = await getActiveMarkdownContext();
+      if (!ctx || !isPdfUri(ctx.document.uri)) {
+        vscode.window.showInformationMessage('Open a PDF with OmniComment annotations first.');
+        return;
+      }
+      const comments = commentService.getCommentsForUri(ctx.document.uri);
+      const xfdf = formatPdfXfdf(path.basename(ctx.document.fileName || ctx.document.uri.path), comments);
+      const doc = await vscode.workspace.openTextDocument({ content: xfdf, language: 'xml' });
       await vscode.window.showTextDocument(doc, { preview: false });
     }),
     vscode.commands.registerCommand('omnicomment.searchWorkspaceComments', async () => {
@@ -2189,6 +2229,11 @@ export async function broadcastCommentBoxConfig(customConfig?: CommentBoxConfig)
   } catch {
     // No active Image viewer; ignore
   }
+  try {
+    await pushConfigToOfficeViewers(cfg);
+  } catch {
+    // No active Office viewer; ignore
+  }
 }
 
 // Invariant: Prompts the user with density presets or custom pixel dimensions for comment box width.
@@ -2986,7 +3031,7 @@ async function refreshForContext(
     commentDecorator.applyDecorations(e, comments);
   }
   // PDFs, EPUBs, and images have no text editor; their comments render in their viewer's own margin.
-  if (!isPdfUri(document.uri) && !isEpubUri(document.uri) && !isImageUri(document.uri)) {
+  if (!isPdfUri(document.uri) && !isEpubUri(document.uri) && !isImageUri(document.uri) && !isOfficeUri(document.uri)) {
     inlineCommentController.syncDocumentComments(document, comments);
   }
   // Sort comments by line number for logical ordering

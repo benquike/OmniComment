@@ -649,3 +649,57 @@ test('reviewSummary: formats Markdown summary for PDF, EPUB, Image, and text ann
   assert.ok(md.includes('Updated to 12ms'));
   assert.ok(md.includes('Region (20%, 30%)'));
 });
+
+test('reviewSummary: formatPdfXfdf exports PDF highlight, text, and ink XFDF XML', () => {
+  const { formatPdfXfdf } = out('reviewSummary.js');
+  const xfdf = formatPdfXfdf('spec.pdf', [
+    {
+      id: 'p1',
+      kind: 'highlight',
+      highlightColor: 'green',
+      anchor: { text: 'Core invariant', startLine: 0, startChar: 0, endLine: 0, endChar: 14, pdf: { page: 2, kind: 'text', rects: [{ x: 0.1, y: 0.2, w: 0.3, h: 0.04 }] } },
+      content: 'Keep this invariant',
+      author: 'alice',
+      createdAt: '2026-12-05T00:00:00Z'
+    },
+    {
+      id: 'p2',
+      kind: 'ink',
+      anchor: { text: '[Ink]', startLine: 0, startChar: 0, endLine: 0, endChar: 0, pdf: { page: 1, kind: 'ink', rects: [], inkStrokes: [[{ x: 0.1, y: 0.1 }, { x: 0.2, y: 0.2 }]] } },
+      content: '',
+      author: 'bob',
+      createdAt: '2026-12-05T00:00:00Z'
+    }
+  ]);
+  assert.ok(xfdf.includes('<xfdf xmlns="http://ns.adobe.com/xfdf/"'));
+  assert.ok(xfdf.includes('<f href="spec.pdf" />'));
+  assert.ok(xfdf.includes('<highlight page="1"'));
+  assert.ok(xfdf.includes('<ink page="0"'));
+  assert.ok(xfdf.includes('Keep this invariant'));
+});
+
+test('OfficeIntegration: stores .docx/.xlsx/.pptx comments cleanly in CommentStore', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const sdk = require(path.join(REPO, 'out', 'sdk', 'index.js'));
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-office-store-'));
+  try {
+    const store = sdk.openCommentStore(dir);
+    store.save('file:///spec.docx', [{
+      id: 'of1',
+      kind: 'comment',
+      anchor: { text: 'Quarterly Revenue', startLine: 0, startChar: 0, endLine: 0, endChar: 17, office: { kind: 'word', location: 'Q4 Summary' } },
+      content: 'Check Q4 numbers',
+      author: 'alice',
+      createdAt: '2026-12-05T00:00:00Z'
+    }]);
+    const loaded = store.load('file:///spec.docx');
+    assert.equal(loaded.length, 1);
+    assert.equal(loaded[0].anchor.office.kind, 'word');
+    assert.equal(loaded[0].anchor.office.location, 'Q4 Summary');
+    store.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

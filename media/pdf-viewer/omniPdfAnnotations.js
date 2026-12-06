@@ -1061,7 +1061,8 @@
                     '<button class="omni-pdf-icon is-danger" data-action="delete-reply" data-comment-id="' + escapeHtml(c.id) + '" data-reply-id="' + escapeHtml(r.id) + '" title="Delete reply">🗑</button>' +
                     '</span></div>' +
                     (t ? '<div class="omni-pdf-reply-quote">↪ <b>@' + escapeHtml(t.author) + '</b>: “' + escapeHtml(snippet(t.content)) + '”</div>' : '') +
-                    bodyOrEditorHtml(c.id, r.id, r.content) + '</div>'
+                    bodyOrEditorHtml(c.id, r.id, r.content) +
+                    (r.voice ? renderPdfVoiceHtml(r.voice) : '') + '</div>'
                   );
                 })
                 .join('') +
@@ -1075,7 +1076,10 @@
                 ? '<div class="omni-pdf-reply-quote">Replying to <b>@' + escapeHtml(target.author) + '</b>: “' + escapeHtml(snippet(target.content, 50)) + '” <button class="omni-pdf-icon" data-action="clear-target" data-comment-id="' + escapeHtml(c.id) + '" title="Reply to the whole thread">✕</button></div>'
                 : '') +
               '<textarea id="omni-pdf-reply-input" rows="2" placeholder="Reply… (Ctrl+Enter to send, Esc to cancel)"></textarea>' +
-              '<div class="omni-pdf-composer__actions"><button class="omni-pdf-btn" data-action="cancel-reply">Cancel</button>' +
+              (replyState && replyState.voice ? renderPdfVoiceHtml(replyState.voice) : '') +
+              '<div class="omni-pdf-composer__actions">' +
+              (voiceEnabled ? '<button type="button" class="omni-pdf-btn" data-action="pdf-reply-voice-rec" title="Record voice for this reply">' + (pdfMediaRec || pdfHostRecording ? '⏹ Stop' : '🎙') + '</button>' : '') +
+              '<button class="omni-pdf-btn" data-action="cancel-reply">Cancel</button>' +
               '<button class="omni-pdf-btn is-primary" data-action="submit-reply" data-comment-id="' + escapeHtml(c.id) + '">Reply</button></div></div>'
             : '<button class="omni-pdf-reply-trigger" data-action="reply" data-comment-id="' + escapeHtml(c.id) + '">↩ Reply…</button>')) +
       '</div>'
@@ -1447,9 +1451,11 @@
   function submitReply(commentId) {
     const input = panel.querySelector('#omni-pdf-reply-input');
     const content = input ? input.value.trim() : '';
+    const voice = replyState && replyState.voice ? replyState.voice : undefined;
     const c = comments.find(x => x.id === commentId);
-    if (!content || !c) return;
-    const reply = { id: generateId(), content, author, createdAt: new Date().toISOString() };
+    if ((!content && !voice) || !c) return;
+    const reply = { id: generateId(), content: content || '(voice reply)', author, createdAt: new Date().toISOString() };
+    if (voice) reply.voice = voice;
     if (replyState && findThreadItem(c, replyState.targetId)) reply.inReplyTo = replyState.targetId;
     (c.replies = c.replies || []).push(reply);
     draftReplies.delete(commentId);
@@ -1558,7 +1564,9 @@
         render();
         return;
       }
-      case 'pdf-voice-rec': {
+      case 'pdf-voice-rec':
+      case 'pdf-reply-voice-rec': {
+        const isReply = action === 'pdf-reply-voice-rec';
         if (pdfHostRecording) {
           send('omnicomment.hostVoiceRecord', { action: 'stop', target: 'pdf', webviewId, uri: documentUri });
           return;
@@ -1579,17 +1587,46 @@
           const mimeType = MediaRecorder.isTypeSupported?.('audio/webm') ? 'audio/webm' : 'audio/ogg';
           pdfRecChunks = [];
           pdfRecStart = Date.now();
+          let transcript = '';
+          let speechRec = null;
+          const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+          if (SpeechRec) {
+            try {
+              speechRec = new SpeechRec();
+              speechRec.lang = navigator.language || 'en-US';
+              speechRec.continuous = true;
+              speechRec.interimResults = false;
+              speechRec.onresult = ev => {
+                for (let i = ev.resultIndex; i < ev.results.length; i += 1) {
+                  if (ev.results[i].isFinal && ev.results[i][0]) {
+                    transcript += (transcript ? ' ' : '') + ev.results[i][0].transcript.trim();
+                  }
+                }
+              };
+              speechRec.start();
+            } catch { speechRec = null; }
+          }
           pdfMediaRec = new MediaRecorder(stream, { mimeType });
           pdfMediaRec.ondataavailable = ev => { if (ev.data && ev.data.size > 0) pdfRecChunks.push(ev.data); };
           pdfMediaRec.onstop = () => {
+            if (speechRec) { try { speechRec.stop(); } catch {} }
             if (pdfRecStream) pdfRecStream.getTracks().forEach(t => t.stop());
             const durationSec = Math.max(0.1, Number(((Date.now() - pdfRecStart) / 1000).toFixed(1)));
             const blob = new Blob(pdfRecChunks, { type: mimeType });
             pdfMediaRec = null;
             const fr = new FileReader();
             fr.onloadend = () => {
-              if (draft) {
-                draft.voice = { audioUrl: String(fr.result || ''), mimeType, durationSec };
+              const clip = {
+                audioUrl: String(fr.result || ''),
+                mimeType,
+                durationSec,
+                ...(transcript ? { transcript } : {})
+              };
+              if (!isReply && draft) {
+                draft.voice = clip;
+                render();
+              } else if (isReply && replyState) {
+                replyState.voice = clip;
                 render();
               }
             };
@@ -2011,8 +2048,9 @@
         render();
       } else {
         pdfHostRecording = false;
-        if (ev.status === 'stopped' && ev.clip && draft) {
-          draft.voice = ev.clip;
+        if (ev.status === 'stopped' && ev.clip) {
+          if (draft) draft.voice = ev.clip;
+          else if (replyState) replyState.voice = ev.clip;
         }
         render();
       }

@@ -131,6 +131,23 @@ export class ImageCustomEditorProvider implements vscode.CustomReadonlyEditorPro
       document.getElementById('omni-zoom-in').onclick = function(){ zoom = Math.min(4, Number((zoom + 0.25).toFixed(2))); applyZoom(); };
       document.getElementById('omni-img-stage').addEventListener('scroll', function(){ window.__omniImageAnnotations?.renderRegions?.(); });
       img.addEventListener('load', function(){ window.__omniImageAnnotations?.renderRegions?.(); });
+      var stage = document.getElementById('omni-img-stage');
+      var pan = null;
+      stage.addEventListener('pointerdown', function(e) {
+        if (zoom <= 1 || e.button !== 0 || e.altKey || e.shiftKey || e.pointerType === 'pen') return;
+        var st = window.__omniImageAnnotations?.getState?.();
+        if (st && (st.markMode || st.penMode)) return;
+        pan = { x: e.clientX, y: e.clientY, sl: stage.scrollLeft, st: stage.scrollTop };
+        stage.style.cursor = 'grabbing';
+      });
+      window.addEventListener('pointermove', function(e) {
+        if (!pan) return;
+        stage.scrollLeft = pan.sl - (e.clientX - pan.x);
+        stage.scrollTop = pan.st - (e.clientY - pan.y);
+      });
+      window.addEventListener('pointerup', function() {
+        if (pan) { pan = null; stage.style.cursor = ''; }
+      });
     })();
   </script>
   <script src="${jsUri}"></script>

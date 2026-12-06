@@ -36,7 +36,11 @@ export type CommentStorageMode = 'database' | 'inFile';
 // Why: Binary files and virtual git:/... diff panes cannot carry an in-file <!-- omnicomment --> block.
 // Example: isStoreOnlyUri(Uri.file('/w/shot.png')) => true; isStoreOnlyUri(Uri.parse('git:/w/a.ts')) => true.
 export function isStoreOnlyUri(uri: vscode.Uri): boolean {
-  return /\.(?:pdf|epub|png|jpe?g|gif|webp|bmp|svg|ico|avif|tiff?)$/i.test(uri.path) || uri.scheme === 'git';
+  return (
+    /\.(?:pdf|epub|png|jpe?g|gif|webp|bmp|svg|ico|avif|tiff?|docx?|dotx|xlsx?|xlsm|ods|pptx?|pptm)$/i.test(
+      uri.path
+    ) || uri.scheme === 'git'
+  );
 }
 
 // Invariant: Normalizes git:/... diff URIs to their canonical file:// URI key in the store.

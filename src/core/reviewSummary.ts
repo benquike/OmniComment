@@ -69,3 +69,44 @@ export function formatReviewSummaryMarkdown(fileLabel: string, comments: Comment
 
   return lines.join('\n');
 }
+
+function escapeXml(s: string): string {
+  return String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+// Invariant: Exports PDF annotations to Adobe XFDF XML for interoperability with Acrobat/Preview/etc.
+// Why: Allows sharing PDF highlights, notes, and ink strokes in standard XFDF format without mutating the PDF binary.
+// Example: formatPdfXfdf('paper.pdf', comments) -> '<?xml version="1.0"...><xfdf ...>...</xfdf>'.
+export function formatPdfXfdf(pdfFileName: string, comments: Comment[]): string {
+  const annots: string[] = [];
+  for (const c of comments) {
+    const pdf = c.anchor.pdf;
+    if (!pdf) continue;
+    const page = Math.max(0, (pdf.page || 1) - 1);
+    const r = (pdf.rects && pdf.rects[0]) || { x: 0.1, y: 0.1, w: 0.2, h: 0.04 };
+    // Map normalized top-down rect to standard 612x792 US Letter PDF coordinates (bottom-up)
+    const x1 = (r.x * 612).toFixed(2);
+    const x2 = ((r.x + r.w) * 612).toFixed(2);
+    const y2 = ((1 - r.y) * 792).toFixed(2);
+    const y1 = ((1 - (r.y + r.h)) * 792).toFixed(2);
+    const contents = [c.content, ...(c.replies || []).map(rep => `${rep.author}: ${rep.content}`)].filter(Boolean).join('\n');
+    const tag = c.kind === 'ink' ? 'ink' : c.kind === 'note' ? 'text' : 'highlight';
+    annots.push(
+      `    <${tag} page="${page}" rect="${x1},${y1},${x2},${y2}" title="${escapeXml(c.author)}" name="${escapeXml(c.id)}">` +
+        `<contents>${escapeXml(contents)}</contents></${tag}>`
+    );
+  }
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<xfdf xmlns="http://ns.adobe.com/xfdf/" xml:space="preserve">',
+    `  <f href="${escapeXml(pdfFileName)}" />`,
+    '  <annots>',
+    ...annots,
+    '  </annots>',
+    '</xfdf>'
+  ].join('\n');
+}
