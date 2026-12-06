@@ -264,6 +264,7 @@ export type SidebarMessage =
     }
   | { type: 'fillAndSubmitForm'; content: string; anchorText?: string }
   | { type: 'configureCommentBox' }
+  | { type: 'exportSummary' }
   | { type: 'setCommentBoxConfig'; config: import('./commentBoxConfig').CommentBoxConfig };
 
 export * from './commentBoxConfig';

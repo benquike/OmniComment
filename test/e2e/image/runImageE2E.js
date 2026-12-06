@@ -169,6 +169,48 @@ function buildHtml() {
         check(!document.querySelector('.omni-image-voice-player'), 'expected image voice player hidden when voiceEnabled=false');
       });
 
+      await scenario('image stylus pen ink, config popover, LaTeX math, and thumbs-up work', async () => {
+        document.querySelector('#omni-image-panel [data-action="toggle-pen"]').click();
+        await sleep(40);
+        check(window.__omniImageAnnotations.getState().penMode === true, 'penMode should activate');
+        const img = document.getElementById('preview-img');
+        const r = img.getBoundingClientRect();
+        img.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'pen', clientX: r.left + 50, clientY: r.top + 50 }));
+        document.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'pen', clientX: r.left + 140, clientY: r.top + 110 }));
+        document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'pen', clientX: r.left + 140, clientY: r.top + 110 }));
+        await sleep(60);
+        check(Boolean(document.querySelector('.omni-image-ink-svg .omni-image-ink-path')), 'expected ink SVG path on image');
+
+        document.querySelector('#omni-image-panel [data-action="toggle-config"]').click();
+        await sleep(40);
+        check(window.__omniImageAnnotations.getState().configOpen === true, 'config popover should open');
+        document.querySelector('#omni-image-config-popover [data-action="cfg-set"][data-cfg-key="widthMode"][data-cfg-val="wide"]').click();
+        await sleep(40);
+        check(document.documentElement.style.getPropertyValue('--omni-image-panel-width') === '380px', 'expected 380px wide widthMode');
+        document.querySelector('#omni-image-panel [data-action="toggle-config"]').click();
+
+        window.postMessage({
+          type: 'omniSetComments',
+          content: {
+            uri: 'file:///shots/ui.png',
+            author: 'alice',
+            comments: [{
+              id: 'im-math',
+              kind: 'comment',
+              anchor: { text: '[Region]', startLine: 0, startChar: 0, endLine: 0, endChar: 0, image: { rect: { x: 0.1, y: 0.1, w: 0.2, h: 0.2 } } },
+              content: 'Area is $A = \\pi r^2$',
+              author: 'alice',
+              createdAt: '2026-12-05T00:00:00Z'
+            }]
+          }
+        }, '*');
+        await sleep(60);
+        check(Boolean(document.querySelector('.omni-math-inline')), 'expected LaTeX math inline span in image comment');
+        document.querySelector('[data-action="thumbs-up"][data-comment-id="im-math"]').click();
+        await sleep(40);
+        check(document.querySelector('[data-action="thumbs-up"][data-comment-id="im-math"]').classList.contains('is-active'), 'expected thumbs-up active');
+      });
+
       const pre = document.createElement('pre');
       pre.id = 'omni-e2e-result';
       pre.textContent = JSON.stringify({ results });

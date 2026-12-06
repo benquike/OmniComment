@@ -51,6 +51,7 @@ import { HostVoiceRecorder } from './audio/HostVoiceRecorder';
 import { CommentStorageMode } from './services/CommentService';
 import { CustomCommentBoxStyle, normalizeCustomStyle } from './core/commentBoxConfig';
 import { openUiCustomizerPanel } from './ui/commentBoxCustomizerPanel';
+import { formatReviewSummaryMarkdown } from './core/reviewSummary';
 import {
   CommentBoxConfig,
   CommentBoxWidthMode,
@@ -779,6 +780,54 @@ export function activate(context: vscode.ExtensionContext) {
       const targetUri = uri ?? getUriFromTabInput(activeTab?.input);
       if (targetUri && isImageUri(targetUri)) {
         await vscode.commands.executeCommand('vscode.openWith', targetUri, ImageCustomEditorProvider.viewType);
+      }
+    }),
+    vscode.commands.registerCommand('omnicomment.exportReviewSummary', async () => {
+      const ctx = await getActiveMarkdownContext();
+      if (!ctx) {
+        vscode.window.showInformationMessage('Open a document with OmniComment annotations first.');
+        return;
+      }
+      const comments = commentService.getComments(ctx.document);
+      const md = formatReviewSummaryMarkdown(path.basename(ctx.document.fileName || ctx.document.uri.path), comments);
+      const doc = await vscode.workspace.openTextDocument({ content: md, language: 'markdown' });
+      await vscode.window.showTextDocument(doc, { preview: false });
+    }),
+    vscode.commands.registerCommand('omnicomment.searchWorkspaceComments', async () => {
+      const records = commentStore.listRecords();
+      const items: Array<vscode.QuickPickItem & { uri: vscode.Uri; commentId: string }> = [];
+      for (const rec of records) {
+        const uri = vscode.Uri.parse(rec.fileKey);
+        const fileName = path.basename(uri.fsPath || rec.fileKey);
+        for (const c of rec.comments) {
+          items.push({
+            label: `${c.resolved ? '$(check)' : '$(comment)'} ${fileName}: ${c.content || c.anchor.text || '[Annotation]'}`,
+            description: `${c.author} · ${c.kind || 'comment'}`,
+            detail: c.anchor.text,
+            uri,
+            commentId: c.id
+          });
+        }
+      }
+      if (!items.length) {
+        vscode.window.showInformationMessage('OmniComment: no workspace comments found.');
+        return;
+      }
+      const picked = await vscode.window.showQuickPick(items, {
+        placeHolder: 'Search all OmniComment annotations across the workspace...',
+        matchOnDescription: true,
+        matchOnDetail: true
+      });
+      if (!picked) {
+        return;
+      }
+      await vscode.commands.executeCommand('vscode.open', picked.uri);
+      if (isPdfUri(picked.uri)) {
+        await vscode.commands.executeCommand('omnicomment.pdfFocusComment', picked.uri.toString(), picked.commentId);
+      } else if (isEpubUri(picked.uri)) {
+        await vscode.commands.executeCommand('omnicomment.epubFocusComment', picked.uri.toString(), picked.commentId);
+      } else if (isImageUri(picked.uri)) {
+        await vscode.commands.executeCommand('omnicomment.imageFocusComment', picked.uri.toString(), picked.commentId);
       }
     })
   );
@@ -2948,7 +2997,7 @@ async function refreshForContext(
     return a.anchor.startChar - b.anchor.startChar;
   });
   const currentUser = await commentService.getGitUserName(document);
-  sidebarProvider.refresh(sortedComments, currentUser);
+  sidebarProvider.refresh(commentService.hydrateVoiceClips(sortedComments), currentUser);
 }
 
 function refreshDecorations(editor: vscode.TextEditor) {

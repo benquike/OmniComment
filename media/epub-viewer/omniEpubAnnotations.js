@@ -29,6 +29,8 @@
     let showResolved = true;
     let kindFilter = 'all';
     let uiStyle = 'default';
+    let widthMode = 'standard';
+    let configOpen = false;
     let voiceEnabled = true;
     let hostConnected = false;
     let hostVoiceRecording = false;
@@ -79,6 +81,24 @@
     function snippet(s, max) {
       const flat = String(s || '').replace(/\s+/g, ' ').trim();
       return flat.length > max ? flat.slice(0, max - 1) + '…' : flat;
+    }
+
+    function renderBodyWithMath(text) {
+      const blocks = [];
+      let raw = String(text || '');
+      raw = raw.replace(/\$\$([\s\S]+?)\$\$/g, (_m, tex) => {
+        const idx = blocks.length;
+        blocks.push('<span class="omni-math-block">' + escapeHtml(tex.trim()) + '</span>');
+        return '@@EPUB_MATH_' + idx + '@@';
+      });
+      raw = raw.replace(/\$([^$\n]+?)\$/g, (_m, tex) => {
+        const idx = blocks.length;
+        blocks.push('<span class="omni-math-inline">' + escapeHtml(tex.trim()) + '</span>');
+        return '@@EPUB_MATH_' + idx + '@@';
+      });
+      let html = escapeHtml(raw).replace(/\n/g, '<br>');
+      html = html.replace(/@@EPUB_MATH_(\d+)@@/g, (_m, i) => blocks[Number(i)] || '');
+      return html;
     }
 
     function generateId() {
@@ -132,9 +152,11 @@
       '<button type="button" class="omni-epub-btn" data-action="cycle-kind" title="Filter by kind">All</button>' +
       '<button type="button" class="omni-epub-btn" data-action="toggle-resolved" title="Show/hide resolved">✓</button>' +
       '<button type="button" class="omni-epub-btn" data-action="cycle-style" title="Cycle UI style">◐</button>' +
+      '<button type="button" class="omni-epub-btn" data-action="toggle-config" title="Configure comment box UI">⚙</button>' +
       '<button type="button" class="omni-epub-btn" data-action="toggle-collapse-all" title="Collapse/expand all">▾ All</button>' +
       '<button type="button" class="omni-epub-btn" data-action="toggle-panel" title="Hide comments">⇥</button>' +
       '</div>' +
+      '<div id="omni-epub-config-popover" class="omni-epub-config-popover" hidden></div>' +
       '<div class="omni-epub-warning">⚠ Connecting to OmniComment...</div>' +
       '<div class="omni-epub-panel__cards"></div>';
     document.body.appendChild(panel);
@@ -291,6 +313,28 @@
       send('omnicomment.epubSaveComments', { uri: documentUri, comments });
     }
 
+    function renderConfigPopover() {
+      const pop = document.getElementById('omni-epub-config-popover');
+      if (!pop) return;
+      pop.hidden = !configOpen;
+      if (!configOpen) return;
+      pop.innerHTML =
+        '<div><div class="omni-epub-cfg-lbl">UI Style</div><div class="omni-epub-cfg-seg">' +
+        [['default', 'Default'], ['google-docs', 'Docs'], ['notion', 'Notion'], ['github', 'GitHub'], ['sticky-note', 'Sticky'], ['glass', 'Glass']].map(
+          ([v, l]) => '<button type="button" class="omni-epub-btn' + (uiStyle === v ? ' is-primary' : '') + '" data-action="cfg-set" data-cfg-key="uiStyle" data-cfg-val="' + v + '">' + l + '</button>'
+        ).join('') +
+        '</div></div>' +
+        '<div><div class="omni-epub-cfg-lbl">Width</div><div class="omni-epub-cfg-seg">' +
+        [['compact', 'Compact'], ['standard', 'Standard'], ['wide', 'Wide']].map(
+          ([v, l]) => '<button type="button" class="omni-epub-btn' + (widthMode === v ? ' is-primary' : '') + '" data-action="cfg-set" data-cfg-key="widthMode" data-cfg-val="' + v + '">' + l + '</button>'
+        ).join('') +
+        '</div></div>' +
+        '<div class="omni-epub-cfg-row">' +
+        '<label><input type="checkbox" data-action="cfg-toggle" data-cfg-key="showResolved"' + (showResolved ? ' checked' : '') + ' /> Resolved</label>' +
+        '<label><input type="checkbox" data-action="cfg-toggle" data-cfg-key="voiceEnabled"' + (voiceEnabled ? ' checked' : '') + ' /> Voice</label>' +
+        '</div>';
+    }
+
     function render() {
       const visible = comments.filter(c => {
         if (!showResolved && c.resolved) return false;
@@ -300,6 +344,8 @@
       const countEl = panel.querySelector('.omni-epub-count');
       if (countEl) countEl.textContent = visible.length ? '(' + visible.length + ')' : '';
       panel.setAttribute('data-omni-style', uiStyle);
+      document.documentElement.style.setProperty('--omni-epub-panel-width', (widthMode === 'compact' ? 260 : widthMode === 'wide' ? 380 : 300) + 'px');
+      renderConfigPopover();
       const toggleBtn = panel.querySelector('[data-action="toggle-panel"]');
       if (toggleBtn) {
         const isHidden = panel.classList.contains('is-hidden');
@@ -344,6 +390,7 @@
           (c.resolved ? '<span class="omni-epub-badge">Resolved</span>' : '') +
           '<span class="omni-epub-actions">' +
           '<button class="omni-epub-icon" data-action="reply" data-comment-id="' + escapeHtml(c.id) + '" title="Reply">↩</button>' +
+          '<button class="omni-epub-icon' + (Array.isArray(c.thumbsUp) && c.thumbsUp.includes(author) ? ' is-active' : '') + '" data-action="thumbs-up" data-comment-id="' + escapeHtml(c.id) + '" title="Thumbs up">👍' + (c.thumbsUp && c.thumbsUp.length ? ' ' + c.thumbsUp.length : '') + '</button>' +
           '<button class="omni-epub-icon" data-action="edit" data-comment-id="' + escapeHtml(c.id) + '" title="Edit">✎</button>' +
           '<button class="omni-epub-icon" data-action="resolve" data-comment-id="' + escapeHtml(c.id) + '" title="' + (c.resolved ? 'Reopen' : 'Resolve') + '">' + (c.resolved ? '↺' : '✓') + '</button>' +
           '<button class="omni-epub-icon" data-action="delete" data-comment-id="' + escapeHtml(c.id) + '" title="Delete">🗑</button>' +
@@ -358,7 +405,7 @@
               '<button type="button" class="omni-epub-btn" data-action="cancel-edit">Cancel</button>' +
               '<button type="button" class="omni-epub-btn is-primary" data-action="save-edit" data-comment-id="' + escapeHtml(c.id) + '">Save</button></div>';
           } else if (c.content) {
-            html += '<div class="omni-epub-body">' + escapeHtml(c.content).replace(/\n/g, '<br>') + '</div>';
+            html += '<div class="omni-epub-body">' + renderBodyWithMath(c.content) + '</div>';
           }
           html += renderVoiceHtml(c.voice);
           if (kind === 'highlight' || kind === 'note') {
@@ -372,9 +419,12 @@
           if (replies.length) {
             html += '<div class="omni-epub-replies">';
             for (const r of replies) {
+              const quoteTarget = r.inReplyTo ? (r.inReplyTo === c.id ? c : replies.find(x => x.id === r.inReplyTo)) : null;
               html +=
-                '<div><div class="omni-epub-reply__head"><strong>' + escapeHtml(r.author) + '</strong></div>' +
-                '<div class="omni-epub-body">' + escapeHtml(r.content).replace(/\n/g, '<br>') + '</div>' +
+                '<div><div class="omni-epub-reply__head"><strong>' + escapeHtml(r.author) + '</strong>' +
+                '<button class="omni-epub-icon" data-action="reply" data-comment-id="' + escapeHtml(c.id) + '" data-reply-to="' + escapeHtml(r.id) + '" title="Reply to this message">↩</button></div>' +
+                (quoteTarget ? '<div class="omni-epub-reply-quote">Replying to @' + escapeHtml(quoteTarget.author) + '</div>' : '') +
+                '<div class="omni-epub-body">' + renderBodyWithMath(r.content) + '</div>' +
                 renderVoiceHtml(r.voice) + '</div>';
             }
             html += '</div>';
@@ -461,6 +511,40 @@
           uiStyle = STYLES[(STYLES.indexOf(uiStyle) + 1) % STYLES.length];
           render();
           return;
+        case 'toggle-config':
+          configOpen = !configOpen;
+          render();
+          return;
+        case 'cfg-set': {
+          const key = btn.getAttribute('data-cfg-key');
+          const val = btn.getAttribute('data-cfg-val');
+          if (key === 'uiStyle' && val) uiStyle = val;
+          if (key === 'widthMode' && val) widthMode = val;
+          send('omnicomment.saveCommentBoxConfig', { [key]: val });
+          render();
+          return;
+        }
+        case 'cfg-toggle': {
+          const key = btn.getAttribute('data-cfg-key');
+          const checked = Boolean(btn.checked);
+          if (key === 'showResolved') showResolved = checked;
+          if (key === 'voiceEnabled') voiceEnabled = checked;
+          send('omnicomment.saveCommentBoxConfig', { [key]: checked });
+          render();
+          return;
+        }
+        case 'thumbs-up': {
+          const item = comments.find(c => c.id === id);
+          if (item) {
+            item.thumbsUp = Array.isArray(item.thumbsUp) ? item.thumbsUp : [];
+            const i = item.thumbsUp.indexOf(author);
+            if (i >= 0) item.thumbsUp.splice(i, 1);
+            else item.thumbsUp.push(author);
+            save();
+            render();
+          }
+          return;
+        }
         case 'cycle-kind': {
           const order = ['all', 'comment', 'highlight', 'note', 'bookmark'];
           kindFilter = order[(order.indexOf(kindFilter) + 1) % order.length];
@@ -571,7 +655,7 @@
           return;
         case 'reply':
           collapsed.delete(id);
-          replyState = { commentId: id, targetId: null, draftText: '' };
+          replyState = { commentId: id, targetId: btn.getAttribute('data-reply-to') || null, draftText: '' };
           render();
           cardsEl.querySelector('#omni-epub-reply-input')?.focus();
           return;
@@ -584,7 +668,13 @@
           const item = comments.find(c => c.id === id);
           if (!val || !item) return;
           item.replies = item.replies || [];
-          item.replies.push({ id: generateId(), content: val, author, createdAt: new Date().toISOString() });
+          item.replies.push({
+            id: generateId(),
+            content: val,
+            ...(replyState?.targetId ? { inReplyTo: replyState.targetId } : {}),
+            author,
+            createdAt: new Date().toISOString()
+          });
           replyState = null;
           save();
           render();
@@ -701,6 +791,7 @@
         commentCount: comments.length,
         focusedId,
         panelHidden: panel.classList.contains('is-hidden'),
+        configOpen,
         uiStyle
       }),
       onSetComments,

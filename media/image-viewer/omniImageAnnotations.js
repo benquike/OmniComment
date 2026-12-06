@@ -24,11 +24,15 @@
     let comments = [];
     let focusedId = null;
     let draft = null; // { rect: { x, y, w, h }, kind }
-    let replyState = null;
+    let replyState = null; // { commentId, targetId }
     let editState = null;
     let markMode = false;
+    let penMode = false;
+    let configOpen = false;
     let showResolved = true;
     let uiStyle = 'default';
+    let widthMode = 'standard';
+    let fontSize = 12;
     let voiceEnabled = true;
     let hostConnected = false;
     let hostVoiceRecording = false;
@@ -74,6 +78,24 @@
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;');
+    }
+
+    function renderBodyWithMath(text) {
+      const blocks = [];
+      let raw = String(text || '');
+      raw = raw.replace(/\$\$([\s\S]+?)\$\$/g, (_m, tex) => {
+        const idx = blocks.length;
+        blocks.push('<span class="omni-math-block">' + escapeHtml(tex.trim()) + '</span>');
+        return '@@IMG_MATH_' + idx + '@@';
+      });
+      raw = raw.replace(/\$([^$\n]+?)\$/g, (_m, tex) => {
+        const idx = blocks.length;
+        blocks.push('<span class="omni-math-inline">' + escapeHtml(tex.trim()) + '</span>');
+        return '@@IMG_MATH_' + idx + '@@';
+      });
+      let html = escapeHtml(raw).replace(/\n/g, '<br>');
+      html = html.replace(/@@IMG_MATH_(\d+)@@/g, (_m, i) => blocks[Number(i)] || '');
+      return html;
     }
 
     function generateId() {
@@ -128,11 +150,14 @@
       '<div class="omni-image-panel__header">' +
       '<span class="omni-image-panel__title">💬 Comments <span class="omni-image-count"></span></span>' +
       '<button type="button" class="omni-image-btn" data-action="toggle-mark" title="Mark a region on the image (or Alt+drag)">▭ Mark</button>' +
+      '<button type="button" class="omni-image-btn" data-action="toggle-pen" title="Draw with stylus / pen on image">✒ Pen</button>' +
       '<button type="button" class="omni-image-btn" data-action="toggle-resolved" title="Show or hide resolved comments">✓</button>' +
       '<button type="button" class="omni-image-btn" data-action="cycle-style" title="Cycle UI style preset">◐</button>' +
+      '<button type="button" class="omni-image-btn" data-action="toggle-config" title="Configure comment box UI">⚙</button>' +
       '<button type="button" class="omni-image-btn" data-action="toggle-collapse-all" title="Collapse or expand all comments">▾ All</button>' +
       '<button type="button" class="omni-image-btn" data-action="toggle-panel" title="Hide comments">⇥</button>' +
       '</div>' +
+      '<div id="omni-image-config-popover" class="omni-image-config-popover" hidden></div>' +
       '<div class="omni-image-warning">⚠ Connecting to OmniComment...</div>' +
       '<div class="omni-image-panel__cards"></div>';
     document.body.appendChild(panel);
@@ -168,6 +193,7 @@
       overlay.style.width = Math.round(r.width) + 'px';
       overlay.style.height = Math.round(r.height) + 'px';
       overlay.classList.toggle('is-mark-mode', markMode);
+      overlay.classList.toggle('is-pen-mode', penMode);
       return r;
     }
 
@@ -177,6 +203,25 @@
       if (!bounds) return;
       const visible = comments.filter(c => showResolved || !c.resolved);
       visible.forEach((c, idx) => {
+        const strokes = c.anchor?.strokes;
+        if (Array.isArray(strokes) && strokes.length) {
+          const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          svg.setAttribute('class', 'omni-image-ink-svg');
+          svg.setAttribute('viewBox', '0 0 1000 1000');
+          svg.setAttribute('preserveAspectRatio', 'none');
+          for (const s of strokes) {
+            const pts = s.points || [];
+            if (!pts.length) continue;
+            const d = pts.map((p, i) => (i === 0 ? 'M ' : 'L ') + (p.x * 1000).toFixed(1) + ' ' + (p.y * 1000).toFixed(1)).join(' ');
+            const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+            p.setAttribute('class', 'omni-image-ink-path');
+            p.setAttribute('stroke', s.color || '#ef4444');
+            p.setAttribute('stroke-width', String((s.width || 2.5) * 1.5));
+            p.setAttribute('d', d);
+            svg.appendChild(p);
+          }
+          overlay.appendChild(svg);
+        }
         const rect = c.anchor?.image?.rect;
         if (!rect) return;
         const box = document.createElement('div');
@@ -203,8 +248,39 @@
       });
     }
 
-    // Drag-to-mark a region on the image (via ▭ Mark mode or Alt/Shift + drag)
+    // Drag-to-mark a region OR draw stylus ink on the image
     let dragState = null;
+    let inkState = null;
+    function isStylusPointer(e) {
+      if (e.pointerType === 'pen') return true;
+      if (e.pointerType === 'touch') {
+        return (
+          (typeof e.tiltX === 'number' && e.tiltX !== 0) ||
+          (typeof e.tiltY === 'number' && e.tiltY !== 0) ||
+          (typeof e.twist === 'number' && e.twist !== 0)
+        );
+      }
+      return false;
+    }
+
+    function beginInk(e, bounds) {
+      const x = Math.max(0, Math.min(1, (e.clientX - bounds.left) / bounds.width));
+      const y = Math.max(0, Math.min(1, (e.clientY - bounds.top) / bounds.height));
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('class', 'omni-image-ink-svg');
+      svg.setAttribute('viewBox', '0 0 1000 1000');
+      svg.setAttribute('preserveAspectRatio', 'none');
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('class', 'omni-image-ink-path');
+      path.setAttribute('stroke', '#ef4444');
+      path.setAttribute('stroke-width', '3.5');
+      path.setAttribute('d', 'M ' + (x * 1000).toFixed(1) + ' ' + (y * 1000).toFixed(1));
+      svg.appendChild(path);
+      overlay.appendChild(svg);
+      inkState = { bounds, svg, path, points: [{ x, y }], pointerId: e.pointerId };
+      try { overlay.setPointerCapture(e.pointerId); } catch {}
+    }
+
     function beginDrag(clientX, clientY) {
       const bounds = syncOverlayBounds();
       if (!bounds || bounds.width < 10 || bounds.height < 10) return false;
@@ -256,7 +332,8 @@
 
     document.addEventListener('pointerdown', e => {
       if (e.target?.closest?.('#omni-image-panel') || e.target?.closest?.('.omni-image-region')) return;
-      if (!markMode && !e.altKey && !e.shiftKey) return;
+      const isStylus = isStylusPointer(e);
+      if (!isStylus && !penMode && !markMode && !e.altKey && !e.shiftKey) return;
       const bounds = syncOverlayBounds();
       if (!bounds) return;
       if (
@@ -268,16 +345,61 @@
         return;
       }
       e.preventDefault();
-      beginDrag(e.clientX, e.clientY);
+      if (isStylus || penMode) {
+        beginInk(e, bounds);
+      } else {
+        beginDrag(e.clientX, e.clientY);
+      }
     });
 
     document.addEventListener('pointermove', e => {
+      if (inkState) {
+        if (e.cancelable) e.preventDefault();
+        const { bounds, path, points } = inkState;
+        const x = Math.max(0, Math.min(1, (e.clientX - bounds.left) / bounds.width));
+        const y = Math.max(0, Math.min(1, (e.clientY - bounds.top) / bounds.height));
+        points.push({ x, y });
+        path.setAttribute('d', points.map((p, i) => (i === 0 ? 'M ' : 'L ') + (p.x * 1000).toFixed(1) + ' ' + (p.y * 1000).toFixed(1)).join(' '));
+        return;
+      }
       if (dragState) updateDrag(e.clientX, e.clientY);
-    });
+    }, { capture: true, passive: false });
 
-    document.addEventListener('pointerup', () => {
+    const finishPointer = () => {
+      if (inkState) {
+        const { svg, points, pointerId } = inkState;
+        inkState = null;
+        try { overlay.releasePointerCapture(pointerId); } catch {}
+        svg.remove();
+        if (points.length) {
+          const xs = points.map(p => p.x), ys = points.map(p => p.y);
+          const minX = Math.min(...xs), minY = Math.min(...ys);
+          const rect = { x: minX, y: minY, w: Math.max(0.02, Math.max(...xs) - minX), h: Math.max(0.02, Math.max(...ys) - minY) };
+          const c = {
+            id: generateId(),
+            kind: 'ink',
+            highlightColor: 'pink',
+            anchor: {
+              text: '[Ink annotation on image]',
+              startLine: 0, startChar: 0, endLine: 0, endChar: 0,
+              image: { rect },
+              strokes: [{ color: '#ef4444', width: 2.5, tool: 'pen', points }]
+            },
+            content: '',
+            author,
+            createdAt: new Date().toISOString()
+          };
+          comments.push(c);
+          focusedId = c.id;
+          save();
+          render();
+        }
+        return;
+      }
       if (dragState) endDrag();
-    });
+    };
+    document.addEventListener('pointerup', finishPointer);
+    document.addEventListener('pointercancel', finishPointer);
 
     window.addEventListener('resize', () => renderRegions());
     const mo = new MutationObserver(muts => {
@@ -292,13 +414,40 @@
       send('omnicomment.imageSaveComments', { uri: documentUri, comments });
     }
 
+    function renderConfigPopover() {
+      const pop = document.getElementById('omni-image-config-popover');
+      if (!pop) return;
+      pop.hidden = !configOpen;
+      if (!configOpen) return;
+      pop.innerHTML =
+        '<div><div class="omni-image-cfg-lbl">UI Style</div><div class="omni-image-cfg-seg">' +
+        [['default', 'Default'], ['google-docs', 'Docs'], ['notion', 'Notion'], ['github', 'GitHub'], ['sticky-note', 'Sticky'], ['glass', 'Glass']].map(
+          ([v, l]) => '<button type="button" class="omni-image-btn' + (uiStyle === v ? ' is-active' : '') + '" data-action="cfg-set" data-cfg-key="uiStyle" data-cfg-val="' + v + '">' + l + '</button>'
+        ).join('') +
+        '</div></div>' +
+        '<div><div class="omni-image-cfg-lbl">Width</div><div class="omni-image-cfg-seg">' +
+        [['compact', 'Compact'], ['standard', 'Standard'], ['wide', 'Wide']].map(
+          ([v, l]) => '<button type="button" class="omni-image-btn' + (widthMode === v ? ' is-active' : '') + '" data-action="cfg-set" data-cfg-key="widthMode" data-cfg-val="' + v + '">' + l + '</button>'
+        ).join('') +
+        '</div></div>' +
+        '<div class="omni-image-cfg-row">' +
+        '<label><input type="checkbox" data-action="cfg-toggle" data-cfg-key="showResolved"' + (showResolved ? ' checked' : '') + ' /> Resolved</label>' +
+        '<label><input type="checkbox" data-action="cfg-toggle" data-cfg-key="voiceEnabled"' + (voiceEnabled ? ' checked' : '') + ' /> Voice</label>' +
+        '</div>';
+    }
+
     function render() {
       const visible = comments.filter(c => showResolved || !c.resolved);
       const countEl = panel.querySelector('.omni-image-count');
       if (countEl) countEl.textContent = visible.length ? '(' + visible.length + ')' : '';
       panel.setAttribute('data-omni-style', uiStyle);
+      document.documentElement.style.setProperty('--omni-image-panel-width', (widthMode === 'compact' ? 260 : widthMode === 'wide' ? 380 : 300) + 'px');
+      panel.style.fontSize = fontSize + 'px';
       const markBtn = panel.querySelector('[data-action="toggle-mark"]');
       if (markBtn) markBtn.classList.toggle('is-active', markMode);
+      const penBtn = panel.querySelector('[data-action="toggle-pen"]');
+      if (penBtn) penBtn.classList.toggle('is-active', penMode);
+      renderConfigPopover();
       const toggleBtn = panel.querySelector('[data-action="toggle-panel"]');
       if (toggleBtn) {
         const isHidden = panel.classList.contains('is-hidden');
@@ -341,6 +490,7 @@
           (c.resolved ? '<span class="omni-image-badge">Resolved</span>' : '') +
           '<span class="omni-image-actions">' +
           '<button class="omni-image-icon" data-action="reply" data-comment-id="' + escapeHtml(c.id) + '" title="Reply">↩</button>' +
+          '<button class="omni-image-icon' + (Array.isArray(c.thumbsUp) && c.thumbsUp.includes(author) ? ' is-active' : '') + '" data-action="thumbs-up" data-comment-id="' + escapeHtml(c.id) + '" title="Thumbs up">👍' + (c.thumbsUp && c.thumbsUp.length ? ' ' + c.thumbsUp.length : '') + '</button>' +
           '<button class="omni-image-icon" data-action="edit" data-comment-id="' + escapeHtml(c.id) + '" title="Edit">✎</button>' +
           '<button class="omni-image-icon" data-action="resolve" data-comment-id="' + escapeHtml(c.id) + '" title="' + (c.resolved ? 'Reopen' : 'Resolve') + '">' + (c.resolved ? '↺' : '✓') + '</button>' +
           '<button class="omni-image-icon" data-action="delete" data-comment-id="' + escapeHtml(c.id) + '" title="Delete">🗑</button>' +
@@ -355,7 +505,7 @@
               '<button type="button" class="omni-image-btn" data-action="cancel-edit">Cancel</button>' +
               '<button type="button" class="omni-image-btn is-primary" data-action="save-edit" data-comment-id="' + escapeHtml(c.id) + '">Save</button></div>';
           } else if (c.content) {
-            html += '<div class="omni-image-body">' + escapeHtml(c.content).replace(/\n/g, '<br>') + '</div>';
+            html += '<div class="omni-image-body">' + renderBodyWithMath(c.content) + '</div>';
           }
           html += renderVoiceHtml(c.voice);
           html +=
@@ -367,9 +517,12 @@
           if (replies.length) {
             html += '<div class="omni-image-replies">';
             for (const r of replies) {
+              const quoteTarget = r.inReplyTo ? (r.inReplyTo === c.id ? c : replies.find(x => x.id === r.inReplyTo)) : null;
               html +=
-                '<div><strong>' + escapeHtml(r.author) + '</strong>' +
-                '<div class="omni-image-body">' + escapeHtml(r.content).replace(/\n/g, '<br>') + '</div>' +
+                '<div><div style="display:flex;align-items:center;gap:6px;"><strong>' + escapeHtml(r.author) + '</strong>' +
+                '<button class="omni-image-icon" data-action="reply" data-comment-id="' + escapeHtml(c.id) + '" data-reply-to="' + escapeHtml(r.id) + '" title="Reply to this message">↩</button></div>' +
+                (quoteTarget ? '<div class="omni-image-reply-quote">Replying to @' + escapeHtml(quoteTarget.author) + '</div>' : '') +
+                '<div class="omni-image-body">' + renderBodyWithMath(r.content) + '</div>' +
                 renderVoiceHtml(r.voice) + '</div>';
             }
             html += '</div>';
@@ -397,8 +550,48 @@
       switch (act) {
         case 'toggle-mark':
           markMode = !markMode;
+          if (markMode) penMode = false;
           render();
           return;
+        case 'toggle-pen':
+          penMode = !penMode;
+          if (penMode) markMode = false;
+          render();
+          return;
+        case 'toggle-config':
+          configOpen = !configOpen;
+          render();
+          return;
+        case 'cfg-set': {
+          const key = btn.getAttribute('data-cfg-key');
+          const val = btn.getAttribute('data-cfg-val');
+          if (key === 'uiStyle' && val) uiStyle = val;
+          if (key === 'widthMode' && val) widthMode = val;
+          send('omnicomment.saveCommentBoxConfig', { [key]: val });
+          render();
+          return;
+        }
+        case 'cfg-toggle': {
+          const key = btn.getAttribute('data-cfg-key');
+          const checked = Boolean(btn.checked);
+          if (key === 'showResolved') showResolved = checked;
+          if (key === 'voiceEnabled') voiceEnabled = checked;
+          send('omnicomment.saveCommentBoxConfig', { [key]: checked });
+          render();
+          return;
+        }
+        case 'thumbs-up': {
+          const item = comments.find(c => c.id === id);
+          if (item) {
+            item.thumbsUp = Array.isArray(item.thumbsUp) ? item.thumbsUp : [];
+            const i = item.thumbsUp.indexOf(author);
+            if (i >= 0) item.thumbsUp.splice(i, 1);
+            else item.thumbsUp.push(author);
+            save();
+            render();
+          }
+          return;
+        }
         case 'toggle-panel': {
           const isHidden = panel.classList.toggle('is-hidden');
           document.body.classList.toggle('omni-image-panel-hidden', isHidden);
@@ -518,7 +711,7 @@
           return;
         case 'reply':
           collapsed.delete(id);
-          replyState = { commentId: id };
+          replyState = { commentId: id, targetId: btn.getAttribute('data-reply-to') || null };
           render();
           cardsEl.querySelector('#omni-image-reply-input')?.focus();
           return;
@@ -531,7 +724,13 @@
           const item = comments.find(c => c.id === id);
           if (!val || !item) return;
           item.replies = item.replies || [];
-          item.replies.push({ id: generateId(), content: val, author, createdAt: new Date().toISOString() });
+          item.replies.push({
+            id: generateId(),
+            content: val,
+            ...(replyState?.targetId ? { inReplyTo: replyState.targetId } : {}),
+            author,
+            createdAt: new Date().toISOString()
+          });
           replyState = null;
           save();
           render();
@@ -693,6 +892,8 @@
         commentCount: comments.length,
         focusedId,
         markMode,
+        penMode,
+        configOpen,
         panelHidden: panel.classList.contains('is-hidden'),
         regionCount: overlay.querySelectorAll('.omni-image-region').length
       }),

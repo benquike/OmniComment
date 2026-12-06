@@ -49,6 +49,8 @@
     "onCommand:omnicomment.imageHello",
     "onCommand:omnicomment.imageSaveComments",
     "onCommand:omnicomment.openImageAnnotator",
+    "onCommand:omnicomment.exportReviewSummary",
+    "onCommand:omnicomment.searchWorkspaceComments",
     "onCustomEditor:omnicomment.imageViewer",
     "onCommand:omnicomment.editorCommentAction",
     "onCommand:omnicomment.configureCommentBox",
@@ -277,6 +279,18 @@
         "title": "Annotate Image with OmniComment",
         "category": "OmniComment",
         "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "omnicomment.exportReviewSummary",
+        "title": "Export Review Summary (.md)",
+        "category": "OmniComment",
+        "icon": "$(export)"
+      },
+      {
+        "command": "omnicomment.searchWorkspaceComments",
+        "title": "Search All Workspace Comments...",
+        "category": "OmniComment",
+        "icon": "$(search)"
       }
     ],
     "customEditors": [

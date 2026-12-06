@@ -618,3 +618,34 @@ test('ImageIntegration: stores image region comments cleanly in CommentStore', (
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('reviewSummary: formats Markdown summary for PDF, EPUB, Image, and text annotations', () => {
+  const { formatReviewSummaryMarkdown } = out('reviewSummary.js');
+  const md = formatReviewSummaryMarkdown('design.pdf', [
+    {
+      id: 'c1',
+      kind: 'comment',
+      anchor: { text: 'Latency target', startLine: 2, startChar: 0, endLine: 2, endChar: 14, pdf: { page: 3, kind: 'text', rects: [] } },
+      content: 'Verify p99 bound',
+      voice: { audioUrl: 'https://cdn.example.com/1.webm', mimeType: 'audio/webm', durationSec: 7, transcript: 'Check p99' },
+      replies: [{ id: 'r1', content: 'Updated to 12ms', author: 'bob', createdAt: '2026-12-05T00:00:00Z' }],
+      author: 'alice',
+      createdAt: '2026-12-05T00:00:00Z'
+    },
+    {
+      id: 'c2',
+      kind: 'ink',
+      resolved: true,
+      anchor: { text: '[Ink annotation on image]', startLine: 0, startChar: 0, endLine: 0, endChar: 0, image: { rect: { x: 0.2, y: 0.3, w: 0.1, h: 0.1 } } },
+      content: '',
+      author: 'alice',
+      createdAt: '2026-12-05T00:00:00Z'
+    }
+  ]);
+  assert.ok(md.includes('# Review Summary: design.pdf'));
+  assert.ok(md.includes('Total Annotations:** 2 (1 open, 1 resolved)'));
+  assert.ok(md.includes('Page 3'));
+  assert.ok(md.includes('Check p99'));
+  assert.ok(md.includes('Updated to 12ms'));
+  assert.ok(md.includes('Region (20%, 30%)'));
+});

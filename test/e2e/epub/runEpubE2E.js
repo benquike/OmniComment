@@ -179,6 +179,37 @@ function buildHtml() {
         check(!document.querySelector('.omni-epub-voice-player'), 'expected voice player hidden when voiceEnabled=false');
       });
 
+      await scenario('EPUB config popover, LaTeX math, and thumbs-up reactions work', async () => {
+        document.querySelector('#omni-epub-panel [data-action="toggle-config"]').click();
+        await sleep(40);
+        check(window.__omniEpubAnnotations.getState().configOpen === true, 'EPUB config popover should open');
+        document.querySelector('#omni-epub-config-popover [data-action="cfg-set"][data-cfg-key="widthMode"][data-cfg-val="wide"]').click();
+        await sleep(40);
+        check(document.documentElement.style.getPropertyValue('--omni-epub-panel-width') === '380px', 'expected 380px wide widthMode');
+        document.querySelector('#omni-epub-panel [data-action="toggle-config"]').click();
+
+        window.postMessage({
+          type: 'omniSetComments',
+          content: {
+            uri: 'file:///books/moby.epub',
+            author: 'alice',
+            comments: [{
+              id: 'ep-math',
+              kind: 'comment',
+              anchor: { text: 'Call me Ishmael', startLine: 0, startChar: 0, endLine: 0, endChar: 15, epub: { href: 'ch1.xhtml', occurrenceIndex: 0 } },
+              content: 'Formula $E = mc^2$',
+              author: 'alice',
+              createdAt: '2026-12-05T00:00:00Z'
+            }]
+          }
+        }, '*');
+        await sleep(60);
+        check(Boolean(document.querySelector('.omni-math-inline')), 'expected LaTeX math inline span in EPUB comment');
+        document.querySelector('[data-action="thumbs-up"][data-comment-id="ep-math"]').click();
+        await sleep(40);
+        check(document.querySelector('[data-action="thumbs-up"][data-comment-id="ep-math"]').classList.contains('is-active'), 'expected EPUB thumbs-up active');
+      });
+
       const pre = document.createElement('pre');
       pre.id = 'omni-e2e-result';
       pre.textContent = JSON.stringify({ results });

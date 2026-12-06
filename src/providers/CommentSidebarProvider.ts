@@ -152,6 +152,9 @@ export class CommentSidebarProvider implements vscode.WebviewViewProvider {
             await this._onThumbsUpReply(message.commentId, message.replyId);
           }
           break;
+        case 'exportSummary':
+          await vscode.commands.executeCommand('omnicomment.exportReviewSummary');
+          break;
         case 'webviewState': {
           const resolvers = this._stateResolvers.splice(0, this._stateResolvers.length);
           for (const resolve of resolvers) {
@@ -305,7 +308,7 @@ export class CommentSidebarProvider implements vscode.WebviewViewProvider {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource}; script-src 'unsafe-inline';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src data: blob: https:; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource}; script-src 'unsafe-inline';">
   <link href="${styleUri}" rel="stylesheet">
   <link href="${codiconsUri}" rel="stylesheet">
   <title>Comments</title>
@@ -321,10 +324,24 @@ export class CommentSidebarProvider implements vscode.WebviewViewProvider {
         <button id="toggle-resolved" class="btn-toggle" title="Toggle resolved comments">
           <i class="codicon codicon-eye"></i>
         </button>
+        <button id="export-summary-btn" class="btn-toggle" title="Export Review Summary (.md)">
+          <i class="codicon codicon-export"></i>
+        </button>
         <button id="configure-box-btn" class="btn-toggle" title="Configure Comment Box">
           <i class="codicon codicon-settings-gear"></i>
         </button>
       </div>
+    </div>
+    <div class="sidebar-filter-bar">
+      <input id="comment-search-input" class="sidebar-search-input" type="search" placeholder="Search comments, authors, quotes..." />
+      <select id="comment-kind-filter" class="sidebar-kind-select" title="Filter by annotation kind">
+        <option value="all">All</option>
+        <option value="comment">Comments</option>
+        <option value="highlight">Highlights</option>
+        <option value="note">Notes</option>
+        <option value="bookmark">Bookmarks</option>
+        <option value="ink">Ink</option>
+      </select>
     </div>
     
     <!-- Add Comment Form -->
@@ -452,7 +469,23 @@ export class CommentSidebarProvider implements vscode.WebviewViewProvider {
     function renderComments() {
       const container = document.getElementById('comments-list');
       const countEl = document.getElementById('comment-count');
-      const filteredComments = showResolved ? comments : comments.filter(c => !c.resolved);
+      const query = (document.getElementById('comment-search-input')?.value || '').trim().toLowerCase();
+      const kindVal = document.getElementById('comment-kind-filter')?.value || 'all';
+      const filteredComments = comments.filter(c => {
+        if (!showResolved && c.resolved) return false;
+        if (kindVal !== 'all' && (c.kind || 'comment') !== kindVal) return false;
+        if (query) {
+          const hay = [
+            c.content || '',
+            c.author || '',
+            c.anchor?.text || '',
+            c.voice?.transcript || '',
+            ...(c.replies || []).map(r => (r.content || '') + ' ' + (r.author || ''))
+          ].join(' ').toLowerCase();
+          if (!hay.includes(query)) return false;
+        }
+        return true;
+      });
       const resolvedCount = comments.filter(c => c.resolved).length;
       countEl.textContent = '(' + filteredComments.length + (resolvedCount > 0 && !showResolved ? ' / ' + comments.length : '') + ')';
 
@@ -492,6 +525,8 @@ export class CommentSidebarProvider implements vscode.WebviewViewProvider {
           </div>
           \${editingCommentId === comment.id ? renderEditCommentForm(comment) : \`
             <div class="comment-content">\${renderCommentMarkdown(comment.content)}</div>
+            \${renderSidebarVoiceHtml(comment.voice)}
+            \${renderSidebarInkHtml(comment)}
           \`}
           \${editingCommentId !== comment.id ? \`
             <div class="comment-actions">
@@ -703,6 +738,7 @@ export class CommentSidebarProvider implements vscode.WebviewViewProvider {
               \${editingReplyId && editingReplyId.replyId === reply.id ? renderEditReplyForm(comment.id, reply) : \`
                 \${renderReplyQuote(comment, reply.inReplyTo)}
                 <div class="reply-content">\${renderCommentMarkdown(reply.content)}</div>
+                \${renderSidebarVoiceHtml(reply.voice)}
                 <div class="reply-actions">
                   <button class="btn-icon btn-reply-to" onclick="startReply('\${comment.id}', '\${reply.id}')" title="Reply to this response"><i class="codicon codicon-reply"></i></button>
                   \${currentUser && reply.author === currentUser ? \`<button class="btn-icon btn-edit-reply" onclick="startEditReply('\${comment.id}', '\${reply.id}')" title="Edit"><i class="codicon codicon-edit"></i></button>\` : ''}
@@ -777,6 +813,29 @@ export class CommentSidebarProvider implements vscode.WebviewViewProvider {
         return codeBlocks[Number(idx)] || '';
       });
       return escaped;
+    }
+
+    function renderSidebarVoiceHtml(voice) {
+      if (!voice || typeof voice !== 'object' || typeof voice.audioUrl !== 'string') return '';
+      const url = voice.audioUrl.trim();
+      const safe = /^data:audio\\/[a-zA-Z0-9.+-]+(?:;[a-zA-Z0-9=._+-]+)*;base64,/i.test(url) || /^https:\\/\\//i.test(url) || /^http:\\/\\/(?:localhost|127\\.0\\.0\\.1)(?::\\d+)?\\//i.test(url);
+      if (!safe) return '';
+      const sec = Math.max(0, Math.round(Number(voice.durationSec) || 0));
+      const dur = Math.floor(sec / 60) + ':' + (sec % 60 < 10 ? '0' : '') + (sec % 60);
+      const tr = voice.transcript ? '<div class="sidebar-voice-tr">' + escapeHtml(voice.transcript) + '</div>' : '';
+      return '<div class="sidebar-voice-card" onclick="event.stopPropagation()"><span>🎙 ' + dur + '</span><audio controls preload="metadata" class="sidebar-voice-player" src="' + escapeHtml(url) + '"></audio>' + tr + '</div>';
+    }
+
+    function renderSidebarInkHtml(comment) {
+      const strokes = comment.anchor?.pdf?.strokes || comment.anchor?.strokes;
+      if (!Array.isArray(strokes) || !strokes.length) return '';
+      const paths = strokes.map(s => {
+        const pts = s.points || [];
+        if (!pts.length) return '';
+        const d = pts.map((p, i) => (i === 0 ? 'M ' : 'L ') + (p.x * 100).toFixed(1) + ' ' + (p.y * 100).toFixed(1)).join(' ');
+        return '<path d="' + d + '" fill="none" stroke="' + escapeHtml(s.color || '#ef4444') + '" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />';
+      }).join('');
+      return '<svg class="sidebar-ink-preview" viewBox="0 0 100 100" preserveAspectRatio="none">' + paths + '</svg>';
     }
 
     function truncate(text, length) {
@@ -887,6 +946,11 @@ export class CommentSidebarProvider implements vscode.WebviewViewProvider {
     
     // Setup toggle button
     document.getElementById('toggle-resolved').addEventListener('click', toggleResolved);
+    document.getElementById('comment-search-input')?.addEventListener('input', renderComments);
+    document.getElementById('comment-kind-filter')?.addEventListener('change', renderComments);
+    document.getElementById('export-summary-btn')?.addEventListener('click', function() {
+      vscode.postMessage({ type: 'exportSummary' });
+    });
 
     // Setup configure box button
     const configureBoxBtn = document.getElementById('configure-box-btn');
