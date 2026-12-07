@@ -102,6 +102,9 @@ export class CommentSidebarProvider implements vscode.WebviewViewProvider {
         case 'configureCommentBox':
           vscode.commands.executeCommand('omnicomment.configureCommentBox');
           break;
+        case 'copyAgentPrompt':
+          vscode.commands.executeCommand('omnicomment.copyPromptForAgent', message.commentId);
+          break;
         case 'ready':
           this._isReady = true;
           // Webview is ready, request current comments from extension
@@ -536,6 +539,7 @@ export class CommentSidebarProvider implements vscode.WebviewViewProvider {
                 <button class="btn-icon btn-thumbsup \${comment.thumbsUp && comment.thumbsUp.includes(currentUser) ? 'active' : ''}" onclick="event.stopPropagation(); toggleThumbsUpComment('\${comment.id}')" title="\${comment.thumbsUp && comment.thumbsUp.length ? comment.thumbsUp.join(', ') : 'No reactions'}"><i class="codicon codicon-thumbsup"></i>\${comment.thumbsUp && comment.thumbsUp.length > 1 ? \`<span class="thumbsup-count">\${comment.thumbsUp.length}</span>\` : ''}</button>
               </div>
               <div class="actions-right">
+                <button class="btn-icon btn-agent-prompt" onclick="event.stopPropagation(); vscode.postMessage({ type: 'copyAgentPrompt', commentId: '\${comment.id}' })" title="Copy prompt for AI agent"><i class="codicon codicon-sparkle"></i></button>
                 <button class="btn-icon btn-resolve \${comment.resolved ? 'resolved' : ''}" onclick="event.stopPropagation(); resolveComment('\${comment.id}')" title="\${comment.resolved ? 'Reopen' : 'Resolve'}"><i class="codicon codicon-\${comment.resolved ? 'issue-reopened' : 'check'}"></i></button>
                 <button class="btn-icon btn-delete" onclick="event.stopPropagation(); deleteComment('\${comment.id}')" title="Delete"><i class="codicon codicon-trash"></i></button>
               </div>

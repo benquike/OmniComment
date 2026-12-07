@@ -1,19 +1,22 @@
 # OmniComment - Universal Comments & Annotations
 
-[![Version](https://img.shields.io/badge/version-0.3.15-blue.svg?style=flat-square)](https://github.com/benquike/OmniComment)
+[![Version](https://img.shields.io/badge/version-0.3.25-blue.svg?style=flat-square)](https://github.com/benquike/OmniComment)
 [![License: MIT](https://img.shields.io/badge/License-MIT-emerald.svg?style=flat-square)](LICENSE)
 [![VS Code](https://img.shields.io/badge/VS%20Code-^1.85.0-007ACC.svg?style=flat-square&logo=visual-studio-code)](https://marketplace.visualstudio.com/)
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-FFDD00?style=flat-square&logo=buy-me-a-coffee&logoColor=black)](https://www.buymeacoffee.com/benquike)
 
-Universal commenting, inline highlight, and thread annotation system for editors (VS Code), embeddable web pages, browser extensions, and autonomous AI agents.
+**The universal human-in-the-loop review layer for VS Code, Cursor, and AI agents.** Comment on **code, Git diffs, Markdown, PDFs, EPUBs, images, Word/Excel/PowerPoint, and audio/video** with voice notes, live transcription, stylus ink, and LaTeX math — and hand any thread to an AI coding agent via MCP, CLI, or 1-click prompt copy.
 
 ## Key Highlights
 
 - **Universal Multi-Surface & All-File Support**:
-  - **All VS Code Editor Modes & File Types**: Standard text/code editors on **any language** (`.py`, `.ts`, `.js`, `.cc`, `.h`, `.go`, `.rs`, `.java`, `.json`, `.yaml`, `.toml`, `.html`, `.css`, `.sh`, `.sql`, `.md`, `.txt`, `.log`, `.skill`, etc.) with zero configuration, Git side-by-side & inline diffs (`git:` URI canonicalization), Jupyter Notebook cells (`.ipynb`), custom WYSIWYG Markdown editors (`cweijan.vscode-office` / Vditor), Markdown preview, and **PDF viewers** (`mathematic.vscode-pdf`, `tomoki1207.pdf`, and `cweijan.vscode-office`) with both text-selection highlights and rectangular region annotations.
-  - **Web Embeddable**: Zero-dependency web component (`<omni-comment>`) embeddable into any documentation site, blog, or CMS.
-  - **Browser Extension**: Chrome Manifest V3 extension for annotating arbitrary web pages.
-- **First-Class AI Agent Accessibility (4 Surfaces)**:
+  - **Code, Diffs, Markdown & Notebooks**: Standard text/code editors on **any language**, Git side-by-side & inline diffs (`git:` URI canonicalization), Jupyter Notebook cells (`.ipynb`), WYSIWYG Markdown (`cweijan.vscode-office` / Vditor), and VS Code Markdown preview.
+  - **PDF, EPUB, Images, Office & Audio/Video**: PDF viewers (`mathematic.vscode-pdf`, `tomoki1207.pdf`, `cweijan.vscode-office`) with text highlights, region boxes, stylus ink, and XFDF export/import; EPUB books; Image region & stylus annotator (`omnicomment.imageViewer`); Office (`.docx`/`.xlsx`/`.pptx`) overlay; and Audio/Video timeline commenting (`omnicomment.mediaViewer`).
+  - **Voice Notes + Live Transcription + LaTeX**: Inline voice recording (`🎙`), host OS mic fallback, optional SpeechRecognition transcript, and `$...$` / `$$...$$` math rendering + handwriting math pad.
+  - **Web & Browser**: Zero-dependency `<omni-comment>` web component and Chrome Manifest V3 extension.
+- **First-Class AI Agent Accessibility (4 Surfaces + 1-Click Prompt)**:
+  - **1-Click Agent Handoff**: Click the sparkle (`✨`) icon on any comment or run **OmniComment: Copy Comment Thread Prompt for AI Agent**; run **OmniComment: Copy MCP Server Config** to connect Claude, Cursor, or VS Code in seconds.
+  - **Git-Friendly Team Sharing & Review Navigation**: Export/merge `.omnicomment/comments.json` for PR branches, and step through unresolved threads with `Alt+]` / `Alt+[`.
   - **VS Code Extension Host Commands**: `omnicomment.agent.*` (`listFiles`, `getComments`, `getFileVersion`, `postComment`, `replyComment`, `resolveComment`, `deleteComment`).
   - **Standalone CLI (`bin/omnicomment`)**: Zero-dependency CLI with automatic workspace SQLite discovery (`~/.config/omnicomment/workspaces.json`) and live VS Code UI sync (`omnicomment.sync.json`).
   - **MCP Server (`bin/omnicomment-mcp`)**: Stdio JSON-RPC 2.0 server exposing 7 `omnicomment_*` tools for Claude Code, Claude Desktop, Cursor, and VS Code.

@@ -758,3 +758,23 @@ test('MediaCustomEditor: stores timestamped audio/video comments in CommentStore
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('reviewSummary: formatAgentPrompt generates self-contained AI agent prompt', () => {
+  const { formatAgentPrompt } = out('reviewSummary.js');
+  const prompt = formatAgentPrompt('src/server.ts', {
+    id: 'ag1',
+    kind: 'comment',
+    anchor: { text: 'retryCount = 3', startLine: 41, startChar: 0, endLine: 41, endChar: 14 },
+    content: 'Make this configurable via env',
+    voice: { audioUrl: 'https://cdn.example.com/v.webm', mimeType: 'audio/webm', durationSec: 4, transcript: 'Use OMNICOMMENT_RETRIES' },
+    replies: [{ id: 'r1', content: 'Default to 3 if unset', author: 'bob', createdAt: '2026-12-06T00:00:00Z' }],
+    author: 'alice',
+    createdAt: '2026-12-06T00:00:00Z'
+  });
+  assert.ok(prompt.includes('`src/server.ts`'));
+  assert.ok(prompt.includes('Line 42'));
+  assert.ok(prompt.includes('Make this configurable via env'));
+  assert.ok(prompt.includes('Use OMNICOMMENT_RETRIES'));
+  assert.ok(prompt.includes('Default to 3 if unset'));
+  assert.ok(prompt.includes('`ag1`'));
+});

@@ -55,6 +55,12 @@
     "onCommand:omnicomment.exportPdfXfdf",
     "onCommand:omnicomment.importPdfXfdf",
     "onCommand:omnicomment.searchWorkspaceComments",
+    "onCommand:omnicomment.copyPromptForAgent",
+    "onCommand:omnicomment.exportTeamJson",
+    "onCommand:omnicomment.importTeamJson",
+    "onCommand:omnicomment.nextUnresolvedComment",
+    "onCommand:omnicomment.prevUnresolvedComment",
+    "onCommand:omnicomment.copyMcpConfig",
     "onCustomEditor:omnicomment.imageViewer",
     "onCommand:omnicomment.editorCommentAction",
     "onCommand:omnicomment.configureCommentBox",
@@ -307,6 +313,42 @@
         "title": "Search All Workspace Comments...",
         "category": "OmniComment",
         "icon": "$(search)"
+      },
+      {
+        "command": "omnicomment.copyPromptForAgent",
+        "title": "Copy Comment Thread Prompt for AI Agent",
+        "category": "OmniComment",
+        "icon": "$(sparkle)"
+      },
+      {
+        "command": "omnicomment.exportTeamJson",
+        "title": "Export Team Comments (.omnicomment/comments.json)",
+        "category": "OmniComment",
+        "icon": "$(json)"
+      },
+      {
+        "command": "omnicomment.importTeamJson",
+        "title": "Import Team Comments (.omnicomment/comments.json)",
+        "category": "OmniComment",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "omnicomment.nextUnresolvedComment",
+        "title": "Next Unresolved Comment",
+        "category": "OmniComment",
+        "icon": "$(arrow-down)"
+      },
+      {
+        "command": "omnicomment.prevUnresolvedComment",
+        "title": "Previous Unresolved Comment",
+        "category": "OmniComment",
+        "icon": "$(arrow-up)"
+      },
+      {
+        "command": "omnicomment.copyMcpConfig",
+        "title": "Copy MCP Server Config (for AI Agents)",
+        "category": "OmniComment",
+        "icon": "$(plug)"
       }
     ],
     "customEditors": [
@@ -471,6 +513,41 @@
         "command": "omnicomment.inlineCancelComment",
         "key": "escape",
         "when": "commentController == omnicomment-inline || inCommentEditor || omnicomment.hasActiveCommentBox"
+      },
+      {
+        "command": "omnicomment.nextUnresolvedComment",
+        "key": "alt+]"
+      },
+      {
+        "command": "omnicomment.prevUnresolvedComment",
+        "key": "alt+["
+      }
+    ],
+    "walkthroughs": [
+      {
+        "id": "omnicomment.getStarted",
+        "title": "Get Started with OmniComment",
+        "description": "Comment across code, Markdown, PDF, EPUB, images, Office docs, and media — and let AI agents read and resolve threads via MCP.",
+        "steps": [
+          {
+            "id": "commentAnywhere",
+            "title": "Comment Anywhere",
+            "description": "Select text in any code/Markdown/PDF/EPUB/Office file, drag a region on an image, or pick a timestamp in audio/video to add a thread.\n[Search Comments](command:omnicomment.searchWorkspaceComments)",
+            "completionEvents": ["onCommand:omnicomment.addComment"]
+          },
+          {
+            "id": "voiceAndInk",
+            "title": "Voice Notes, LaTeX Math & Stylus Ink",
+            "description": "Record voice comments with live transcription, draw with a stylus/pen on PDFs, EPUBs, images, or Office docs, and render LaTeX equations inline.",
+            "completionEvents": ["onCommand:omnicomment.openUiCustomizer"]
+          },
+          {
+            "id": "connectAiAgent",
+            "title": "Connect Your AI Agent via MCP",
+            "description": "Copy the ready-to-use MCP config for Claude, Cursor, or VS Code, or click the sparkle icon on any comment to copy a prompt for your AI agent.\n[Copy MCP Config](command:omnicomment.copyMcpConfig)",
+            "completionEvents": ["onCommand:omnicomment.copyMcpConfig"]
+          }
+        ]
       }
     ],
     "configuration": {

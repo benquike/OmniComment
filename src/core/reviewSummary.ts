@@ -170,3 +170,33 @@ export function parsePdfXfdf(xml: string, defaultAuthor = 'Reviewer'): Comment[]
   }
   return out;
 }
+
+/**
+ * Formats a single comment thread into a concise, self-contained prompt for an AI coding agent.
+ */
+export function formatAgentPrompt(filePath: string, c: Comment): string {
+  const lines: string[] = [`Please address the following OmniComment review thread on \`${filePath}\`:`, ''];
+  const loc: string[] = [];
+  if (c.anchor.pdf) loc.push(`PDF Page ${c.anchor.pdf.page}`);
+  else if (c.anchor.epub) loc.push(`EPUB ${c.anchor.epub.href}`);
+  else if (c.anchor.image) {
+    const r = c.anchor.image.rect;
+    loc.push(`Image Region (${Math.round(r.x * 100)}%, ${Math.round(r.y * 100)}%)`);
+  } else if (c.anchor.media) {
+    const s = Math.max(0, Math.floor(c.anchor.media.timestampSec));
+    loc.push(`Timestamp ${Math.floor(s / 60)}:${s % 60 < 10 ? '0' : ''}${s % 60}`);
+  } else if (c.anchor.office) {
+    loc.push(`Office (${c.anchor.office.kind})`);
+  } else {
+    loc.push(`Line ${c.anchor.startLine + 1}`);
+  }
+  lines.push(`- **Location:** ${loc.join(', ')}`);
+  if (c.anchor.text) lines.push(`- **Target:** \`${c.anchor.text.replace(/\s+/g, ' ').trim()}\``);
+  if (c.content) lines.push(`- **Comment (${c.author}):** ${c.content}`);
+  if (c.voice?.transcript) lines.push(`- **Voice Transcript:** ${c.voice.transcript}`);
+  for (const r of c.replies || []) {
+    lines.push(`  - **Reply (${r.author}):** ${r.content}${r.voice?.transcript ? ` (Transcript: ${r.voice.transcript})` : ''}`);
+  }
+  lines.push('', `Comment ID: \`${c.id}\` (use OmniComment MCP/CLI to reply or resolve when done).`);
+  return lines.join('\n');
+}

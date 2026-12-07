@@ -59,7 +59,7 @@ import { HostVoiceRecorder } from './audio/HostVoiceRecorder';
 import { CommentStorageMode } from './services/CommentService';
 import { CustomCommentBoxStyle, normalizeCustomStyle } from './core/commentBoxConfig';
 import { openUiCustomizerPanel } from './ui/commentBoxCustomizerPanel';
-import { formatPdfXfdf, formatReviewSummaryMarkdown, parsePdfXfdf } from './core/reviewSummary';
+import { formatAgentPrompt, formatPdfXfdf, formatReviewSummaryMarkdown, parsePdfXfdf } from './core/reviewSummary';
 import {
   CommentBoxConfig,
   CommentBoxWidthMode,
@@ -876,6 +876,133 @@ export function activate(context: vscode.ExtensionContext) {
       }
       sidebarProvider.refresh(commentService.hydrateVoiceClips(merged), author);
       vscode.window.showInformationMessage(`Imported ${merged.length - existing.length} XFDF annotation(s).`);
+    }),
+    vscode.commands.registerCommand('omnicomment.copyPromptForAgent', async (commentId?: string) => {
+      const ctx = await getActiveMarkdownContext();
+      if (!ctx) {
+        vscode.window.showInformationMessage('Open a document with OmniComment comments first.');
+        return;
+      }
+      const comments = commentService.getCommentsForUri(ctx.document.uri);
+      const target = commentId ? comments.find(c => c.id === commentId) : comments.find(c => !c.resolved) || comments[0];
+      if (!target) {
+        vscode.window.showInformationMessage('No OmniComment thread found in the active document.');
+        return;
+      }
+      const prompt = formatAgentPrompt(vscode.workspace.asRelativePath(ctx.document.uri), target);
+      await vscode.env.clipboard.writeText(prompt);
+      vscode.window.showInformationMessage('Copied AI agent prompt for comment thread to clipboard.');
+    }),
+    vscode.commands.registerCommand('omnicomment.exportTeamJson', async () => {
+      const folder = vscode.workspace.workspaceFolders?.[0];
+      if (!folder) {
+        vscode.window.showInformationMessage('Open a workspace folder to export .omnicomment/comments.json.');
+        return;
+      }
+      const records = commentStore.listRecords().map(rec => {
+        const uri = vscode.Uri.parse(rec.fileKey);
+        const rel = uri.scheme === 'file' ? path.relative(folder.uri.fsPath, uri.fsPath) : rec.fileKey;
+        return {
+          file: rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel.replace(/\\/g, '/') : rec.fileKey,
+          comments: rec.comments
+        };
+      });
+      const outDir = vscode.Uri.joinPath(folder.uri, '.omnicomment');
+      await vscode.workspace.fs.createDirectory(outDir);
+      const outUri = vscode.Uri.joinPath(outDir, 'comments.json');
+      const payload = JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), files: records }, null, 2);
+      await vscode.workspace.fs.writeFile(outUri, Buffer.from(payload, 'utf8'));
+      const doc = await vscode.workspace.openTextDocument(outUri);
+      await vscode.window.showTextDocument(doc, { preview: false });
+      vscode.window.showInformationMessage(`Exported ${records.length} file(s) to .omnicomment/comments.json.`);
+    }),
+    vscode.commands.registerCommand('omnicomment.importTeamJson', async () => {
+      const folder = vscode.workspace.workspaceFolders?.[0];
+      if (!folder) return;
+      const inUri = vscode.Uri.joinPath(folder.uri, '.omnicomment', 'comments.json');
+      let raw: string;
+      try {
+        raw = Buffer.from(await vscode.workspace.fs.readFile(inUri)).toString('utf8');
+      } catch {
+        vscode.window.showInformationMessage('No .omnicomment/comments.json found in workspace.');
+        return;
+      }
+      const parsed = JSON.parse(raw) as { files?: Array<{ file: string; comments: any[] }> };
+      let importedFiles = 0;
+      for (const entry of parsed.files || []) {
+        if (!entry.file || !Array.isArray(entry.comments)) continue;
+        const targetUri = entry.file.includes('://')
+          ? vscode.Uri.parse(entry.file)
+          : vscode.Uri.file(path.resolve(folder.uri.fsPath, entry.file));
+        const key = targetUri.toString();
+        const existing = commentStore.load(key);
+        const seen = new Set(existing.map(c => c.id));
+        const merged = [...existing, ...entry.comments.filter(c => c && !seen.has(c.id))];
+        commentStore.save(key, merged);
+        importedFiles += 1;
+      }
+      vscode.window.showInformationMessage(`Merged .omnicomment/comments.json across ${importedFiles} file(s).`);
+    }),
+    vscode.commands.registerCommand('omnicomment.nextUnresolvedComment', async () => {
+      const records = commentStore.listRecords();
+      const openItems: Array<{ uri: vscode.Uri; comment: any }> = [];
+      for (const rec of records) {
+        const uri = vscode.Uri.parse(rec.fileKey);
+        for (const c of rec.comments) {
+          if (!c.resolved) openItems.push({ uri, comment: c });
+        }
+      }
+      if (!openItems.length) {
+        vscode.window.showInformationMessage('All OmniComment threads are resolved!');
+        return;
+      }
+      const activeUri = (await getActiveMarkdownContext())?.document.uri.toString();
+      const activeLine = vscode.window.activeTextEditor?.selection.active.line ?? -1;
+      const idx = openItems.findIndex(
+        x => x.uri.toString() === activeUri && (x.comment.anchor?.startLine ?? 0) > activeLine
+      );
+      const pick = openItems[idx >= 0 ? idx : 0];
+      await vscode.commands.executeCommand('vscode.open', pick.uri);
+      await vscode.commands.executeCommand('omnicomment.focusComment', pick.comment.id);
+    }),
+    vscode.commands.registerCommand('omnicomment.prevUnresolvedComment', async () => {
+      const records = commentStore.listRecords();
+      const openItems: Array<{ uri: vscode.Uri; comment: any }> = [];
+      for (const rec of records) {
+        const uri = vscode.Uri.parse(rec.fileKey);
+        for (const c of rec.comments) {
+          if (!c.resolved) openItems.push({ uri, comment: c });
+        }
+      }
+      if (!openItems.length) {
+        vscode.window.showInformationMessage('All OmniComment threads are resolved!');
+        return;
+      }
+      const activeUri = (await getActiveMarkdownContext())?.document.uri.toString();
+      const activeLine = vscode.window.activeTextEditor?.selection.active.line ?? Number.MAX_SAFE_INTEGER;
+      let pickIdx = openItems.length - 1;
+      for (let i = openItems.length - 1; i >= 0; i -= 1) {
+        if (openItems[i].uri.toString() === activeUri && (openItems[i].comment.anchor?.startLine ?? 0) < activeLine) {
+          pickIdx = i;
+          break;
+        }
+      }
+      const pick = openItems[pickIdx];
+      await vscode.commands.executeCommand('vscode.open', pick.uri);
+      await vscode.commands.executeCommand('omnicomment.focusComment', pick.comment.id);
+    }),
+    vscode.commands.registerCommand('omnicomment.copyMcpConfig', async () => {
+      const mcpBin = path.join(context.extensionPath, 'bin', 'omnicomment-mcp');
+      const snippet = JSON.stringify({
+        mcpServers: {
+          omnicomment: {
+            command: 'node',
+            args: [mcpBin]
+          }
+        }
+      }, null, 2);
+      await vscode.env.clipboard.writeText(snippet);
+      vscode.window.showInformationMessage('Copied OmniComment MCP server config to clipboard!');
     }),
     vscode.commands.registerCommand('omnicomment.searchWorkspaceComments', async () => {
       const records = commentStore.listRecords();

@@ -113,6 +113,10 @@ export interface CommentAnchor {
   epub?: EpubCommentAnchor;
   /** Present when the comment is anchored to a region on an image */
   image?: ImageCommentAnchor;
+  /** Present when the comment is anchored to an audio/video timestamp */
+  media?: { timestampSec: number };
+  /** Present when the comment is anchored inside an Office document */
+  office?: { kind: string; location?: string };
   /** Stylus / pen ink strokes for non-PDF DOM surfaces */
   strokes?: InkStroke[];
 }
@@ -264,6 +268,7 @@ export type SidebarMessage =
     }
   | { type: 'fillAndSubmitForm'; content: string; anchorText?: string }
   | { type: 'configureCommentBox' }
+  | { type: 'copyAgentPrompt'; commentId: string }
   | { type: 'exportSummary' }
   | { type: 'setCommentBoxConfig'; config: import('./commentBoxConfig').CommentBoxConfig };
 
