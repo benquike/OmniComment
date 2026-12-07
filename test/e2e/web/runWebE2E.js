@@ -91,6 +91,24 @@ function buildHtml() {
         await guestInst.refresh();
         await sleep(50);
         check(document.querySelectorAll('#panel-guest .omni-card').length === 1, 'guest should only see public comment');
+
+        // Admin triage filter: show only Admin-Only
+        const triageSel = document.querySelector('#panel-admin .omni-triage-select');
+        triageSel.value = 'admin';
+        triageSel.dispatchEvent(new Event('change', { bubbles: true }));
+        await sleep(40);
+        check(document.querySelectorAll('#panel-admin .omni-card').length === 1, 'admin triage filter should show 1 admin-only comment');
+
+        // Admin edits visibility of admin-only comment to public, then guest refreshes and sees both
+        const cardVisSel = document.querySelector('#panel-admin .omni-card-vis-select');
+        cardVisSel.value = 'public';
+        cardVisSel.dispatchEvent(new Event('change', { bubbles: true }));
+        await sleep(50);
+        triageSel.value = 'all';
+        triageSel.dispatchEvent(new Event('change', { bubbles: true }));
+        await guestInst.refresh();
+        await sleep(50);
+        check(document.querySelectorAll('#panel-guest .omni-card').length === 2, 'guest should see comment after admin publishes it');
       });
 
       const pre = document.createElement('pre');

@@ -82,6 +82,7 @@
     "onCommand:omnicomment.copyMcpConfig",
     "onCommand:omnicomment.importGitPrComments",
     "onCommand:omnicomment.exportGitPrComments",
+    "onCommand:omnicomment.copyAllOpenPrompts",
     "onCustomEditor:omnicomment.imageViewer",
     "onCommand:omnicomment.editorCommentAction",
     "onCommand:omnicomment.configureCommentBox",
@@ -382,6 +383,12 @@
         "title": "Export Unresolved Comments for GitHub PR / GitLab MR",
         "category": "OmniComment",
         "icon": "$(repo-push)"
+      },
+      {
+        "command": "omnicomment.copyAllOpenPrompts",
+        "title": "Copy All Open Comments as AI Agent Checklist",
+        "category": "OmniComment",
+        "icon": "$(checklist)"
       }
     ],
     "customEditors": [

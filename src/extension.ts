@@ -61,7 +61,7 @@ import { HostVoiceRecorder } from './audio/HostVoiceRecorder';
 import { CommentStorageMode } from './services/CommentService';
 import { CustomCommentBoxStyle, normalizeCustomStyle } from './core/commentBoxConfig';
 import { openUiCustomizerPanel } from './ui/commentBoxCustomizerPanel';
-import { formatAgentPrompt, formatPdfXfdf, formatReviewSummaryMarkdown, parsePdfXfdf } from './core/reviewSummary';
+import { formatAgentPrompt, formatPdfXfdf, formatReviewSummaryMarkdown, formatWorkspaceAgentPrompt, parsePdfXfdf } from './core/reviewSummary';
 import {
   formatOmniCommentForPrReview,
   mapGitHubReviewCommentToOmni,
@@ -1096,6 +1096,30 @@ export function activate(context: vscode.ExtensionContext) {
         remoteUrl = (await execFileAsync('git', ['remote', 'get-url', 'origin'], { cwd })).stdout.trim();
       } catch {}
       const target = parseGitRemoteUrl(remoteUrl);
+      const choice = await vscode.window.showQuickPick(
+        [
+          { label: '$(file-code) Open JSON Preview', value: 'preview' },
+          ...(target ? [{ label: `$(cloud-upload) Post Review Summary to ${target.provider === 'github' ? 'GitHub PR' : 'GitLab MR'}`, value: 'post' }] : [])
+        ],
+        { placeHolder: `Export ${reviewPayload.length} unresolved comment(s)` }
+      );
+      if (!choice) return;
+      if (choice.value === 'post' && target) {
+        const prNum = await vscode.window.showInputBox({ prompt: `Enter ${target.provider === 'github' ? 'GitHub PR' : 'GitLab MR'} number` });
+        if (!prNum) return;
+        const body = reviewPayload.map(r => `- **${r.path}:${r.line}** — ${r.body}`).join('\n');
+        try {
+          if (target.provider === 'github') {
+            await execFileAsync('gh', ['pr', 'review', prNum.trim(), '--comment', '--body', body], { cwd });
+          } else {
+            await execFileAsync('glab', ['mr', 'note', prNum.trim(), '--message', body], { cwd });
+          }
+          vscode.window.showInformationMessage(`Posted ${reviewPayload.length} comment(s) to ${target.provider} #${prNum.trim()}.`);
+        } catch (err: any) {
+          vscode.window.showErrorMessage(`PR/MR post failed: ${err?.message || String(err)}`);
+        }
+        return;
+      }
       const doc = await vscode.workspace.openTextDocument({
         content: JSON.stringify({ provider: target?.provider || 'github/gitlab', comments: reviewPayload }, null, 2),
         language: 'json'
@@ -1103,6 +1127,34 @@ export function activate(context: vscode.ExtensionContext) {
       await vscode.window.showTextDocument(doc, { preview: false });
       vscode.window.showInformationMessage(`Prepared ${reviewPayload.length} unresolved comment(s) for PR/MR review.`);
     }),
+    vscode.commands.registerCommand('omnicomment.copyAllOpenPrompts', async () => {
+      const folder = vscode.workspace.workspaceFolders?.[0];
+      const entries = commentStore.listRecords().map(rec => {
+        const uri = vscode.Uri.parse(rec.fileKey);
+        const rel = folder && uri.scheme === 'file' ? path.relative(folder.uri.fsPath, uri.fsPath) : rec.fileKey;
+        return { filePath: rel || rec.fileKey, comments: rec.comments };
+      });
+      const text = formatWorkspaceAgentPrompt(entries);
+      await vscode.env.clipboard.writeText(text);
+      vscode.window.showInformationMessage('Copied all open workspace comment threads as an AI agent checklist.');
+    }),
+    (() => {
+      const statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
+      statusBar.command = 'omnicomment.nextUnresolvedComment';
+      statusBar.tooltip = 'OmniComment: Jump to next unresolved comment (Alt+])';
+      const updateStatus = () => {
+        let openCount = 0;
+        for (const rec of commentStore.listRecords()) {
+          for (const c of rec.comments) if (!c.resolved) openCount += 1;
+        }
+        statusBar.text = `$(comment-discussion) ${openCount} open`;
+        if (openCount > 0) statusBar.show();
+        else statusBar.hide();
+      };
+      updateStatus();
+      const timer = setInterval(updateStatus, 4000);
+      return { dispose: () => { clearInterval(timer); statusBar.dispose(); } };
+    })(),
     vscode.commands.registerCommand('omnicomment.searchWorkspaceComments', async () => {
       const records = commentStore.listRecords();
       const items: Array<vscode.QuickPickItem & { uri: vscode.Uri; commentId: string }> = [];
@@ -1110,10 +1162,11 @@ export function activate(context: vscode.ExtensionContext) {
         const uri = vscode.Uri.parse(rec.fileKey);
         const fileName = path.basename(uri.fsPath || rec.fileKey);
         for (const c of rec.comments) {
+          const extra = [c.anchor.text, c.voice?.transcript, ...(c.tags || [])].filter(Boolean).join(' · ');
           items.push({
             label: `${c.resolved ? '$(check)' : '$(comment)'} ${fileName}: ${c.content || c.anchor.text || '[Annotation]'}`,
-            description: `${c.author} · ${c.kind || 'comment'}`,
-            detail: c.anchor.text,
+            description: `${c.author} · ${c.kind || 'comment'}${c.visibility && c.visibility !== 'public' ? ` · ${c.visibility}` : ''}`,
+            detail: extra,
             uri,
             commentId: c.id
           });

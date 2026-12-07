@@ -88,6 +88,7 @@ class UpdateCommentDto(CamelModel):
     resolved: Optional[bool] = None
     orphaned: Optional[bool] = None
     thumbs_up: Optional[List[str]] = None
+    visibility: Optional[str] = Field(None, pattern="^(public|author_and_admin|private)$")
 
 
 class AddReplyDto(CamelModel):
@@ -393,7 +394,26 @@ async def create_comment(doc_id: str, payload: CreateCommentDto) -> Dict[str, An
         await db.commit()
 
     await broadcast_doc_update(doc_id, "comment_created")
+    await notify_webhook(doc_id, new_comment)
     return {"success": True, "comment": new_comment.model_dump(by_alias=True)}
+
+
+async def notify_webhook(doc_id: str, comment: OmniComment) -> None:
+    """Sends a non-blocking JSON webhook notification when OMNICOMMENT_WEBHOOK_URL is configured."""
+    url = os.environ.get("OMNICOMMENT_WEBHOOK_URL", "").strip()
+    if not url:
+        return
+    try:
+        import urllib.request
+        body = json.dumps({
+            "event": "comment_created",
+            "documentId": doc_id,
+            "comment": comment.model_dump(by_alias=True),
+        }).encode("utf-8")
+        req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+        urllib.request.urlopen(req, timeout=3)
+    except Exception:
+        pass
 
 
 @app.websocket("/ws/documents/{doc_id}")
@@ -435,6 +455,9 @@ async def update_comment(doc_id: str, comment_id: str, payload: UpdateCommentDto
         if payload.thumbs_up is not None:
             updates.append("thumbs_up_json = ?")
             params.append(json.dumps(payload.thumbs_up))
+        if payload.visibility is not None:
+            updates.append("visibility = ?")
+            params.append(payload.visibility)
 
         params.extend([comment_id, doc_id])
         sql = f"UPDATE comments SET {', '.join(updates)} WHERE id = ? AND document_id = ?"

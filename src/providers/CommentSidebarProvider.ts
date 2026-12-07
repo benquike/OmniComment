@@ -344,6 +344,7 @@ export class CommentSidebarProvider implements vscode.WebviewViewProvider {
         <option value="note">Notes</option>
         <option value="bookmark">Bookmarks</option>
         <option value="ink">Ink</option>
+        <option value="author_and_admin">🔒 Admin-Only</option>
       </select>
     </div>
     
@@ -364,6 +365,11 @@ export class CommentSidebarProvider implements vscode.WebviewViewProvider {
         <textarea id="anchor-text-input" class="form-text-input" placeholder="Paste or type text from document to comment on..." rows="2"></textarea>
       </div>
       <textarea id="new-comment-input" class="form-input" placeholder="Type your comment..." rows="3"></textarea>
+      <div class="form-templates" style="display:flex;gap:4px;flex-wrap:wrap;margin:4px 0">
+        <button type="button" class="btn-secondary" style="font-size:11px;padding:2px 6px" onclick="document.getElementById('new-comment-input').value='Nit: '">Nit</button>
+        <button type="button" class="btn-secondary" style="font-size:11px;padding:2px 6px" onclick="document.getElementById('new-comment-input').value='Needs unit test coverage.'">Needs test</button>
+        <button type="button" class="btn-secondary" style="font-size:11px;padding:2px 6px" onclick="document.getElementById('new-comment-input').value='Security check: validate untrusted input.'">Security</button>
+      </div>
       <div class="form-actions">
         <button class="btn-secondary" onclick="hideAddCommentForm()">Cancel</button>
         <button class="btn-primary" onclick="submitNewComment()">Add Comment</button>
@@ -476,13 +482,18 @@ export class CommentSidebarProvider implements vscode.WebviewViewProvider {
       const kindVal = document.getElementById('comment-kind-filter')?.value || 'all';
       const filteredComments = comments.filter(c => {
         if (!showResolved && c.resolved) return false;
-        if (kindVal !== 'all' && (c.kind || 'comment') !== kindVal) return false;
+        if (kindVal === 'author_and_admin') {
+          if (c.visibility !== 'author_and_admin' && c.visibility !== 'private') return false;
+        } else if (kindVal !== 'all' && (c.kind || 'comment') !== kindVal) {
+          return false;
+        }
         if (query) {
           const hay = [
             c.content || '',
             c.author || '',
             c.anchor?.text || '',
             c.voice?.transcript || '',
+            ...(c.tags || []),
             ...(c.replies || []).map(r => (r.content || '') + ' ' + (r.author || ''))
           ].join(' ').toLowerCase();
           if (!hay.includes(query)) return false;

@@ -652,6 +652,7 @@ suite('Extension Test Suite', () => {
       const allCommands = await vscode.commands.getCommands(true);
       for (const cmd of [
         'omnicomment.copyPromptForAgent',
+        'omnicomment.copyAllOpenPrompts',
         'omnicomment.copyMcpConfig',
         'omnicomment.exportTeamJson',
         'omnicomment.importTeamJson',

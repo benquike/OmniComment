@@ -846,3 +846,20 @@ test('visibility: enforces public, author_and_admin, and private scopes in SDK a
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('reviewSummary: formatWorkspaceAgentPrompt builds multi-file unresolved checklist', () => {
+  const { formatWorkspaceAgentPrompt } = out('reviewSummary.js');
+  const outText = formatWorkspaceAgentPrompt([
+    {
+      filePath: 'src/a.ts',
+      comments: [
+        { id: 'c1', anchor: { text: 'foo()', startLine: 1, startChar: 0, endLine: 1, endChar: 5 }, content: 'Fix race', author: 'alice', createdAt: '2026-12-07T00:00:00Z' },
+        { id: 'c2', resolved: true, anchor: { text: 'bar()', startLine: 2, startChar: 0, endLine: 2, endChar: 5 }, content: 'Done', author: 'alice', createdAt: '2026-12-07T00:00:00Z' }
+      ]
+    }
+  ]);
+  assert.ok(outText.includes('1 open OmniComment review thread(s)'));
+  assert.ok(outText.includes('src/a.ts'));
+  assert.ok(outText.includes('Fix race'));
+  assert.ok(!outText.includes('Done'));
+});

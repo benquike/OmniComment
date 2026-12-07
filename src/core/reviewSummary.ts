@@ -200,3 +200,26 @@ export function formatAgentPrompt(filePath: string, c: Comment): string {
   lines.push('', `Comment ID: \`${c.id}\` (use OmniComment MCP/CLI to reply or resolve when done).`);
   return lines.join('\n');
 }
+
+/**
+ * Formats all unresolved threads across one or more files into a single AI agent checklist.
+ */
+export function formatWorkspaceAgentPrompt(entries: Array<{ filePath: string; comments: Comment[] }>): string {
+  const openThreads: Array<{ filePath: string; comment: Comment }> = [];
+  for (const e of entries) {
+    for (const c of e.comments) {
+      if (!c.resolved) openThreads.push({ filePath: e.filePath, comment: c });
+    }
+  }
+  if (!openThreads.length) {
+    return 'All OmniComment threads are resolved.';
+  }
+  const lines = [
+    `Please resolve the following ${openThreads.length} open OmniComment review thread(s):`,
+    ''
+  ];
+  openThreads.forEach((item, idx) => {
+    lines.push(`## ${idx + 1}. \`${item.filePath}\``, formatAgentPrompt(item.filePath, item.comment), '');
+  });
+  return lines.join('\n');
+}

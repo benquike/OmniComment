@@ -206,6 +206,15 @@ const WEB_JS_CORE = `/**
           return target;
         });
       },
+      updateVisibility: function (commentId, visibility) {
+        return this.loadComments().then(function (list) {
+          var target = list.find(function (c) { return c.id === commentId; });
+          if (!target) return null;
+          target.visibility = visibility;
+          localStorage.setItem(storageKey, JSON.stringify(list));
+          return target;
+        });
+      },
       deleteComment: function (commentId) {
         return this.loadComments().then(function (list) {
           var next = list.filter(function (c) { return c.id !== commentId; });
@@ -257,6 +266,15 @@ const WEB_JS_CORE = `/**
           method: 'PATCH',
           headers: baseHeaders,
           body: JSON.stringify({ thumbsUp: nextList })
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (data) { return data.comment; });
+      },
+      updateVisibility: function (commentId, visibility) {
+        return fetch(cleanEndpoint + '/' + encodeURIComponent(commentId), {
+          method: 'PATCH',
+          headers: baseHeaders,
+          body: JSON.stringify({ visibility: visibility })
         })
           .then(function (r) { return r.json(); })
           .then(function (data) { return data.comment; });
@@ -365,6 +383,11 @@ const WEB_JS_CORE = `/**
       box.style.left = Math.max(8, window.scrollX + rect.left) + 'px';
       box.innerHTML =
         '<div class="omni-inline-composer-quote">"' + escapeHtml(selectedText) + '"</div>' +
+        '<div class="omni-tpl-row" style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px">' +
+        '  <button type="button" class="omni-btn" data-tpl="Nit: ">Nit</button>' +
+        '  <button type="button" class="omni-btn" data-tpl="Needs test coverage.">Needs test</button>' +
+        '  <button type="button" class="omni-btn" data-tpl="LGTM">LGTM</button>' +
+        '</div>' +
         '<textarea placeholder="Write a comment... (Ctrl+Enter to submit, Esc to cancel)"></textarea>' +
         '<div class="omni-inline-composer-actions" style="justify-content:space-between;align-items:center">' +
         '  <select class="omni-visibility-select" title="Visibility">' +
@@ -382,6 +405,14 @@ const WEB_JS_CORE = `/**
       state.composerEl = box;
 
       var textarea = box.querySelector('textarea');
+      var tplBtns = box.querySelectorAll('[data-tpl]');
+      for (var ti = 0; ti < tplBtns.length; ti++) {
+        (function (b) {
+          b.addEventListener('click', function () {
+            if (textarea) { textarea.value = b.getAttribute('data-tpl') || ''; textarea.focus(); }
+          });
+        })(tplBtns[ti]);
+      }
       var visSelect = box.querySelector('.omni-visibility-select');
       var draftVoice = null;
       var voiceBtn = box.querySelector('[data-action="voice"]');
@@ -509,6 +540,7 @@ const WEB_JS_CORE = `/**
     var penMode = false;
     var activeInk = null;
     var focusedId = null;
+    var triageFilter = 'all';
 
     function unwrapOldHighlights(targetEl) {
       if (!targetEl) return;
@@ -559,8 +591,14 @@ const WEB_JS_CORE = `/**
 
     function renderPanel() {
       var targetEl = resolveTargetEl();
-      var visibleComments = state.comments.filter(function (c) { return canViewComment(c, viewer); });
-      highlightVisibleCommentsInDom(targetEl, visibleComments);
+      var visibleAll = state.comments.filter(function (c) { return canViewComment(c, viewer); });
+      highlightVisibleCommentsInDom(targetEl, visibleAll);
+      var visibleComments = visibleAll.filter(function (c) {
+        if (triageFilter === 'open') return !c.resolved;
+        if (triageFilter === 'resolved') return Boolean(c.resolved);
+        if (triageFilter === 'admin') return c.visibility === 'author_and_admin' || c.visibility === 'private';
+        return true;
+      });
       if (!state.panelContainer) return;
       state.panelContainer.innerHTML = '';
       var wrapper = document.createElement('div');
@@ -570,9 +608,19 @@ const WEB_JS_CORE = `/**
       header.innerHTML =
         '<strong>💬 Comments (' + visibleComments.length + ')</strong>' +
         '<span style="display:inline-flex;gap:6px;align-items:center">' +
+        '  <select class="omni-triage-select" title="Triage filter">' +
+        '    <option value="all"' + (triageFilter === 'all' ? ' selected' : '') + '>All</option>' +
+        '    <option value="open"' + (triageFilter === 'open' ? ' selected' : '') + '>Open</option>' +
+        '    <option value="admin"' + (triageFilter === 'admin' ? ' selected' : '') + '>🔒 Admin-Only</option>' +
+        '    <option value="resolved"' + (triageFilter === 'resolved' ? ' selected' : '') + '>Resolved</option>' +
+        '  </select>' +
         '  <button type="button" class="omni-pen-btn" data-act="toggle-pen">' + (penMode ? '✒ Pen ON' : '✒ Pen') + '</button>' +
         '  <span class="omni-badge">' + escapeHtml(config.preset || 'documentation-site') + '</span>' +
         '</span>';
+      header.querySelector('.omni-triage-select').addEventListener('change', function (ev) {
+        triageFilter = ev.target.value || 'all';
+        renderPanel();
+      });
       header.querySelector('[data-act="toggle-pen"]').addEventListener('click', function () {
         penMode = !penMode;
         renderPanel();
@@ -606,10 +654,18 @@ const WEB_JS_CORE = `/**
               }).join('') + '</svg>'
             : '';
           var thumbs = Array.isArray(comment.thumbsUp) ? comment.thumbsUp : [];
+          var canEditVis = Boolean(viewer && (viewer.isAdmin || (viewer.userId && viewer.userId === comment.author)));
+          var visControl = canEditVis
+            ? '<select class="omni-card-vis-select" title="Change visibility">' +
+              '<option value="public"' + (!comment.visibility || comment.visibility === 'public' ? ' selected' : '') + '>🌐 Public</option>' +
+              '<option value="author_and_admin"' + (comment.visibility === 'author_and_admin' ? ' selected' : '') + '>🔒 Admin</option>' +
+              '<option value="private"' + (comment.visibility === 'private' ? ' selected' : '') + '>👤 Private</option>' +
+              '</select>'
+            : '';
           card.innerHTML =
             '<div class="omni-card-meta">' +
             '  <strong>' + escapeHtml(comment.author) + ' ' + visBadge + '</strong>' +
-            '  <span>' + (comment.resolved ? '✓ Resolved' : 'Open') + '</span>' +
+            '  <span>' + visControl + ' ' + (comment.resolved ? '✓ Resolved' : 'Open') + '</span>' +
             '</div>' +
             '<blockquote class="omni-card-quote">"' + escapeHtml(comment.anchor && comment.anchor.text) + '"</blockquote>' +
             inkHtml +
@@ -624,6 +680,12 @@ const WEB_JS_CORE = `/**
             '  <button type="button" data-act="delete">Delete</button>' +
             '</div>';
 
+          var visSel = card.querySelector('.omni-card-vis-select');
+          if (visSel) {
+            visSel.addEventListener('change', function () {
+              adapter.updateVisibility(comment.id, visSel.value).then(function () { broadcastChange(); return refresh(); });
+            });
+          }
           var replyInput = card.querySelector('.omni-reply-input');
           card.querySelector('[data-act="thumbs"]').addEventListener('click', function () {
             var next = thumbs.slice();

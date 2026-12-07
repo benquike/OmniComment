@@ -115,10 +115,11 @@ func resolveViewer(c *gin.Context) (string, bool, bool) {
 
 // UpdateCommentDto represents mutable thread properties.
 type UpdateCommentDto struct {
-	Content  *string   `json:"content,omitempty"`
-	Resolved *bool     `json:"resolved,omitempty"`
-	Orphaned *bool     `json:"orphaned,omitempty"`
-	ThumbsUp *[]string `json:"thumbsUp,omitempty"`
+	Content    *string   `json:"content,omitempty"`
+	Resolved   *bool     `json:"resolved,omitempty"`
+	Orphaned   *bool     `json:"orphaned,omitempty"`
+	ThumbsUp   *[]string `json:"thumbsUp,omitempty"`
+	Visibility *string   `json:"visibility,omitempty"`
 }
 
 // AddReplyDto represents the payload to append a reply.
@@ -257,6 +258,9 @@ func (s *StorageEngine) UpdateComment(docID, commentID string, patch UpdateComme
 	}
 	if patch.ThumbsUp != nil {
 		comment.ThumbsUp = *patch.ThumbsUp
+	}
+	if patch.Visibility != nil && (*patch.Visibility == "public" || *patch.Visibility == "author_and_admin" || *patch.Visibility == "private") {
+		comment.Visibility = *patch.Visibility
 	}
 
 	if err := s.saveToDisk(); err != nil {
@@ -430,6 +434,12 @@ func main() {
 		if err := storage.CreateComment(docID, comment); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
 			return
+		}
+		if wh := os.Getenv("OMNICOMMENT_WEBHOOK_URL"); wh != "" {
+			go func(payload *OmniComment) {
+				b, _ := json.Marshal(gin.H{"event": "comment_created", "documentId": docID, "comment": payload})
+				_, _ = http.Post(wh, "application/json", strings.NewReader(string(b)))
+			}(comment)
 		}
 		c.JSON(http.StatusCreated, gin.H{"success": true, "comment": comment})
 	})
