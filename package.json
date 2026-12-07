@@ -83,6 +83,9 @@
     "onCommand:omnicomment.importGitPrComments",
     "onCommand:omnicomment.exportGitPrComments",
     "onCommand:omnicomment.copyAllOpenPrompts",
+    "onCommand:omnicomment.applySuggestion",
+    "onCommand:omnicomment.cleanupOrphaned",
+    "onView:omnicomment.workspaceComments",
     "onCustomEditor:omnicomment.imageViewer",
     "onCommand:omnicomment.editorCommentAction",
     "onCommand:omnicomment.configureCommentBox",
@@ -147,6 +150,10 @@
           "type": "webview",
           "id": "omnicomment.commentSidebar",
           "name": "Comments"
+        },
+        {
+          "id": "omnicomment.workspaceComments",
+          "name": "Workspace Review"
         }
       ]
     },
@@ -389,6 +396,18 @@
         "title": "Copy All Open Comments as AI Agent Checklist",
         "category": "OmniComment",
         "icon": "$(checklist)"
+      },
+      {
+        "command": "omnicomment.applySuggestion",
+        "title": "Apply Suggestion Block in Comment",
+        "category": "OmniComment",
+        "icon": "$(check-all)"
+      },
+      {
+        "command": "omnicomment.cleanupOrphaned",
+        "title": "Cleanup / Resolve Orphaned Comments",
+        "category": "OmniComment",
+        "icon": "$(clear-all)"
       }
     ],
     "customEditors": [

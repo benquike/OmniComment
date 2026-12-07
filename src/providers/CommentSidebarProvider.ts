@@ -105,6 +105,9 @@ export class CommentSidebarProvider implements vscode.WebviewViewProvider {
         case 'copyAgentPrompt':
           vscode.commands.executeCommand('omnicomment.copyPromptForAgent', message.commentId);
           break;
+        case 'applySuggestion':
+          vscode.commands.executeCommand('omnicomment.applySuggestion', message.commentId);
+          break;
         case 'ready':
           this._isReady = true;
           // Webview is ready, request current comments from extension
@@ -347,6 +350,12 @@ export class CommentSidebarProvider implements vscode.WebviewViewProvider {
         <option value="author_and_admin">🔒 Admin-Only</option>
       </select>
     </div>
+    <div class="sidebar-saved-filters" style="display:flex;gap:4px;padding:0 10px 6px;flex-wrap:wrap">
+      <button type="button" class="btn-secondary saved-filter-btn active" data-saved-filter="all" onclick="setSavedFilter('all')" style="font-size:11px;padding:2px 6px">All</button>
+      <button type="button" class="btn-secondary saved-filter-btn" data-saved-filter="me" onclick="setSavedFilter('me')" style="font-size:11px;padding:2px 6px">@Me</button>
+      <button type="button" class="btn-secondary saved-filter-btn" data-saved-filter="unanswered" onclick="setSavedFilter('unanswered')" style="font-size:11px;padding:2px 6px">Unanswered</button>
+      <button type="button" class="btn-secondary saved-filter-btn" data-saved-filter="voice" onclick="setSavedFilter('voice')" style="font-size:11px;padding:2px 6px">🎙 Voice</button>
+    </div>
     
     <!-- Add Comment Form -->
     <div id="add-comment-form" class="input-form hidden">
@@ -475,13 +484,71 @@ export class CommentSidebarProvider implements vscode.WebviewViewProvider {
       }
     }
 
+    function setSavedFilter(mode) {
+      window.__omniSavedFilter = mode || 'all';
+      document.querySelectorAll('.saved-filter-btn').forEach(b => {
+        b.classList.toggle('active', b.getAttribute('data-saved-filter') === window.__omniSavedFilter);
+      });
+      renderComments();
+    }
+
+    document.addEventListener('input', ev => {
+      const ta = ev.target;
+      if (!ta || (ta.id !== 'new-comment-input' && !ta.classList?.contains('reply-input'))) return;
+      const pos = ta.selectionStart || 0;
+      const before = (ta.value || '').slice(0, pos);
+      const m = /@([A-Za-z0-9_.-]*)$/.exec(before);
+      let box = document.getElementById('omni-mention-suggest');
+      if (!m) { if (box) box.remove(); return; }
+      const q = m[1].toLowerCase();
+      const authors = Array.from(new Set([
+        ...(currentUser ? [currentUser] : []),
+        ...comments.map(c => c.author).filter(Boolean),
+        ...comments.flatMap(c => (c.replies || []).map(r => r.author).filter(Boolean))
+      ])).filter(a => a.toLowerCase().startsWith(q)).slice(0, 6);
+      if (!authors.length) { if (box) box.remove(); return; }
+      if (!box) {
+        box = document.createElement('div');
+        box.id = 'omni-mention-suggest';
+        box.style.cssText = 'position:fixed;z-index:999;background:var(--vscode-menu-background,#252526);border:1px solid var(--vscode-menu-border,#454545);border-radius:6px;padding:3px;display:flex;gap:4px;flex-wrap:wrap;';
+        document.body.appendChild(box);
+      }
+      const r = ta.getBoundingClientRect();
+      box.style.left = Math.max(8, Math.round(r.left)) + 'px';
+      box.style.top = Math.max(8, Math.round(r.bottom + 2)) + 'px';
+      box.innerHTML = '';
+      authors.forEach(a => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn-secondary';
+        b.style.cssText = 'font-size:11px;padding:2px 6px;';
+        b.textContent = '@' + a;
+        b.onclick = () => {
+          const rest = (ta.value || '').slice(pos);
+          ta.value = before.slice(0, m.index) + '@' + a + ' ' + rest;
+          box.remove();
+          ta.focus();
+        };
+        box.appendChild(b);
+      });
+    });
+
     function renderComments() {
       const container = document.getElementById('comments-list');
       const countEl = document.getElementById('comment-count');
       const query = (document.getElementById('comment-search-input')?.value || '').trim().toLowerCase();
       const kindVal = document.getElementById('comment-kind-filter')?.value || 'all';
+      const savedFilter = window.__omniSavedFilter || 'all';
       const filteredComments = comments.filter(c => {
         if (!showResolved && c.resolved) return false;
+        if (savedFilter === 'me' && currentUser) {
+          const mentionHit = (c.content || '').includes('@' + currentUser) || (c.replies || []).some(r => (r.content || '').includes('@' + currentUser));
+          if (c.author !== currentUser && !mentionHit) return false;
+        } else if (savedFilter === 'unanswered' && (c.replies || []).length > 0) {
+          return false;
+        } else if (savedFilter === 'voice' && !c.voice && !(c.replies || []).some(r => r.voice)) {
+          return false;
+        }
         if (kindVal === 'author_and_admin') {
           if (c.visibility !== 'author_and_admin' && c.visibility !== 'private') return false;
         } else if (kindVal !== 'all' && (c.kind || 'comment') !== kindVal) {
@@ -540,6 +607,7 @@ export class CommentSidebarProvider implements vscode.WebviewViewProvider {
           </div>
           \${editingCommentId === comment.id ? renderEditCommentForm(comment) : \`
             <div class="comment-content">\${renderCommentMarkdown(comment.content)}</div>
+            \${(comment.content || '').indexOf('\x60\x60\x60suggestion') >= 0 || (comment.replies || []).some(r => (r.content || '').indexOf('\x60\x60\x60suggestion') >= 0) ? \`<button type="button" class="btn-primary btn-sm" style="margin:4px 0" onclick="event.stopPropagation(); vscode.postMessage({ type: 'applySuggestion', commentId: '\${comment.id}' })">✅ Apply Suggestion</button>\` : ''}
             \${renderSidebarVoiceHtml(comment.voice)}
             \${renderSidebarInkHtml(comment)}
           \`}

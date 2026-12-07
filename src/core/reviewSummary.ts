@@ -223,3 +223,16 @@ export function formatWorkspaceAgentPrompt(entries: Array<{ filePath: string; co
   });
   return lines.join('\n');
 }
+
+/**
+ * Extracts fenced ```suggestion blocks from a comment or reply body.
+ */
+export function extractSuggestionBlocks(content: string): string[] {
+  const out: string[] = [];
+  const re = /```suggestion\r?\n([\s\S]*?)```/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(String(content || '')))) {
+    out.push(m[1].replace(/\r?\n$/, ''));
+  }
+  return out;
+}

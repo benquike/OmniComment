@@ -61,7 +61,8 @@ import { HostVoiceRecorder } from './audio/HostVoiceRecorder';
 import { CommentStorageMode } from './services/CommentService';
 import { CustomCommentBoxStyle, normalizeCustomStyle } from './core/commentBoxConfig';
 import { openUiCustomizerPanel } from './ui/commentBoxCustomizerPanel';
-import { formatAgentPrompt, formatPdfXfdf, formatReviewSummaryMarkdown, formatWorkspaceAgentPrompt, parsePdfXfdf } from './core/reviewSummary';
+import { extractSuggestionBlocks, formatAgentPrompt, formatPdfXfdf, formatReviewSummaryMarkdown, formatWorkspaceAgentPrompt, parsePdfXfdf } from './core/reviewSummary';
+import { WorkspaceCommentsTreeProvider } from './providers/WorkspaceCommentsTreeProvider';
 import {
   formatOmniCommentForPrReview,
   mapGitHubReviewCommentToOmni,
@@ -1155,6 +1156,78 @@ export function activate(context: vscode.ExtensionContext) {
       const timer = setInterval(updateStatus, 4000);
       return { dispose: () => { clearInterval(timer); statusBar.dispose(); } };
     })(),
+    (() => {
+      const treeProvider = new WorkspaceCommentsTreeProvider(commentStore);
+      const treeView = vscode.window.createTreeView('omnicomment.workspaceComments', {
+        treeDataProvider: treeProvider,
+        showCollapseAll: true
+      });
+      const timer = setInterval(() => treeProvider.refresh(), 5000);
+      return { dispose: () => { clearInterval(timer); treeView.dispose(); } };
+    })(),
+    vscode.commands.registerCommand('omnicomment.openWorkspaceTreeComment', async (uri: vscode.Uri, commentId: string) => {
+      await vscode.commands.executeCommand('vscode.open', uri);
+      await vscode.commands.executeCommand('omnicomment.focusComment', commentId);
+    }),
+    vscode.commands.registerCommand('omnicomment.applySuggestion', async (commentId?: string) => {
+      const ctx = await getActiveMarkdownContext();
+      if (!ctx) return;
+      const comments = commentService.getCommentsForUri(ctx.document.uri);
+      const target = commentId ? comments.find(c => c.id === commentId) : comments.find(c => extractSuggestionBlocks(c.content).length > 0);
+      if (!target) {
+        vscode.window.showInformationMessage('No ```suggestion block found in comment.');
+        return;
+      }
+      const blocks = [
+        ...extractSuggestionBlocks(target.content),
+        ...(target.replies || []).flatMap(r => extractSuggestionBlocks(r.content))
+      ];
+      if (!blocks.length) {
+        vscode.window.showInformationMessage('No ```suggestion block found.');
+        return;
+      }
+      const range = new vscode.Range(
+        target.anchor.startLine,
+        target.anchor.startChar,
+        target.anchor.endLine,
+        target.anchor.endChar
+      );
+      const edit = new vscode.WorkspaceEdit();
+      edit.replace(ctx.document.uri, range, blocks[0]);
+      const applied = await vscode.workspace.applyEdit(edit);
+      if (applied) {
+        target.resolved = true;
+        commentStore.save(ctx.document.uri.toString(), comments);
+        sidebarProvider.refresh(commentService.hydrateVoiceClips(comments), target.author);
+        vscode.window.showInformationMessage('Applied suggestion and resolved thread.');
+      }
+    }),
+    vscode.commands.registerCommand('omnicomment.cleanupOrphaned', async () => {
+      const records = commentStore.listRecords();
+      let orphanCount = 0;
+      for (const rec of records) {
+        for (const c of rec.comments) if (c.orphaned && !c.resolved) orphanCount += 1;
+      }
+      if (!orphanCount) {
+        vscode.window.showInformationMessage('No open orphaned OmniComment threads found.');
+        return;
+      }
+      const pick = await vscode.window.showQuickPick(
+        [
+          { label: `$(check-all) Resolve ${orphanCount} orphaned thread(s)`, value: 'resolve' },
+          { label: `$(trash) Delete ${orphanCount} orphaned thread(s)`, value: 'delete' }
+        ],
+        { placeHolder: `Cleanup ${orphanCount} orphaned comment thread(s)` }
+      );
+      if (!pick) return;
+      for (const rec of records) {
+        const next = pick.value === 'delete'
+          ? rec.comments.filter(c => !(c.orphaned && !c.resolved))
+          : rec.comments.map(c => (c.orphaned && !c.resolved ? { ...c, resolved: true } : c));
+        commentStore.save(rec.fileKey, next);
+      }
+      vscode.window.showInformationMessage(`Cleaned up ${orphanCount} orphaned thread(s).`);
+    }),
     vscode.commands.registerCommand('omnicomment.searchWorkspaceComments', async () => {
       const records = commentStore.listRecords();
       const items: Array<vscode.QuickPickItem & { uri: vscode.Uri; commentId: string }> = [];

@@ -11,6 +11,7 @@ export {
   filterVisibleComments,
   normalizeVisibility
 } from '../core/visibility';
+export { extractSuggestionBlocks } from '../core/reviewSummary';
 export { AnchorEngine } from '../core/AnchorEngine';
 export {
   CommentBoxConfig,

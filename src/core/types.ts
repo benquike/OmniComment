@@ -272,6 +272,7 @@ export type SidebarMessage =
   | { type: 'fillAndSubmitForm'; content: string; anchorText?: string }
   | { type: 'configureCommentBox' }
   | { type: 'copyAgentPrompt'; commentId: string }
+  | { type: 'applySuggestion'; commentId: string }
   | { type: 'exportSummary' }
   | { type: 'setCommentBoxConfig'; config: import('./commentBoxConfig').CommentBoxConfig };
 

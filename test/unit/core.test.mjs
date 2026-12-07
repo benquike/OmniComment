@@ -863,3 +863,9 @@ test('reviewSummary: formatWorkspaceAgentPrompt builds multi-file unresolved che
   assert.ok(outText.includes('Fix race'));
   assert.ok(!outText.includes('Done'));
 });
+
+test('reviewSummary: extractSuggestionBlocks parses fenced suggestion blocks', () => {
+  const { extractSuggestionBlocks } = out('reviewSummary.js');
+  const blocks = extractSuggestionBlocks('Please use:\n```suggestion\nconst retries = Number(env.RETRIES ?? 3);\n```\nThanks!');
+  assert.deepEqual(blocks, ['const retries = Number(env.RETRIES ?? 3);']);
+});

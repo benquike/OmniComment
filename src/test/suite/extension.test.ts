@@ -646,6 +646,11 @@ suite('Extension Test Suite', () => {
         customEditors.some((e: { viewType: string }) => e.viewType === 'omnicomment.mediaViewer'),
         'omnicomment.mediaViewer should be registered'
       );
+      const sidebarViews = pkg?.contributes?.views?.['omnicomment-sidebar'] || [];
+      assert.ok(
+        sidebarViews.some((v: { id: string }) => v.id === 'omnicomment.workspaceComments'),
+        'omnicomment.workspaceComments TreeView should be registered'
+      );
     });
 
     test('Should register agent handoff, team JSON, GitHub/GitLab PR, and XFDF commands', async () => {
@@ -653,6 +658,8 @@ suite('Extension Test Suite', () => {
       for (const cmd of [
         'omnicomment.copyPromptForAgent',
         'omnicomment.copyAllOpenPrompts',
+        'omnicomment.applySuggestion',
+        'omnicomment.cleanupOrphaned',
         'omnicomment.copyMcpConfig',
         'omnicomment.exportTeamJson',
         'omnicomment.importTeamJson',
