@@ -152,6 +152,7 @@ export interface Reply {
 
 export type AnnotationKind = 'comment' | 'highlight' | 'note' | 'bookmark' | 'ink';
 export type HighlightColor = 'yellow' | 'green' | 'blue' | 'pink' | 'purple';
+export type CommentVisibility = 'public' | 'author_and_admin' | 'private';
 
 export interface VoiceClip {
   /** Base64 data URL (e.g. 'data:audio/webm;base64,...') or safe relative/https audio path */
@@ -177,6 +178,8 @@ export interface Comment {
   highlightColor?: HighlightColor;
   /** Optional user-defined tags for filtering and export across tools. */
   tags?: string[];
+  /** Visibility scope: 'public' (default), 'author_and_admin', or 'private'. */
+  visibility?: CommentVisibility;
   /** Optional recorded voice clip attached to a comment or voice note. */
   voice?: VoiceClip;
   thumbsUp?: string[];

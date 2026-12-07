@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import type { Comment, FileVersionInfo, StoredFileComments } from '../core/types';
+import { CommentViewer, filterVisibleComments } from '../core/visibility';
 
 /**
  * Extension-managed comment storage, kept outside the commented files.
@@ -22,6 +23,7 @@ export interface ICommentStore {
   readonly kind: 'sqlite' | 'json';
   readonly location: string;
   load(fileKey: string): Comment[];
+  loadForViewer(fileKey: string, viewer: CommentViewer): Comment[];
   loadRecord(fileKey: string): StoredFileComments | undefined;
   listRecords(): StoredFileComments[];
   save(fileKey: string, comments: Comment[], version?: FileVersionInfo): void;
@@ -399,6 +401,10 @@ class SqliteCommentStore implements ICommentStore {
     return this.loadRecord(fileKey)?.comments ?? [];
   }
 
+  loadForViewer(fileKey: string, viewer: CommentViewer): Comment[] {
+    return filterVisibleComments(this.load(fileKey), viewer);
+  }
+
   save(fileKey: string, comments: Comment[], version?: FileVersionInfo): void {
     if (comments.length === 0) {
       this.db.prepare('DELETE FROM file_comments WHERE file_key = ?').run(fileKey);
@@ -529,6 +535,10 @@ class JsonCommentStore implements ICommentStore {
 
   load(fileKey: string): Comment[] {
     return this.loadRecord(fileKey)?.comments ?? [];
+  }
+
+  loadForViewer(fileKey: string, viewer: CommentViewer): Comment[] {
+    return filterVisibleComments(this.load(fileKey), viewer);
   }
 
   save(fileKey: string, comments: Comment[], version?: FileVersionInfo): void {

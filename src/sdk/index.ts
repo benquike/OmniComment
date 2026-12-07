@@ -5,6 +5,12 @@
  * text/PDF anchoring, SQLite/JSON persistence, UI style presets, and the WYSIWYG
  * customizer into any editor, web app, browser extension, or CLI/MCP tool.
  */
+export {
+  canViewComment,
+  CommentViewer,
+  filterVisibleComments,
+  normalizeVisibility
+} from '../core/visibility';
 export { AnchorEngine } from '../core/AnchorEngine';
 export {
   CommentBoxConfig,
@@ -27,6 +33,7 @@ export {
   Comment,
   CommentAnchor,
   CommentData,
+  CommentVisibility,
   FileVersionInfo,
   HighlightColor,
   InkPoint,

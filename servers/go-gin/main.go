@@ -49,15 +49,29 @@ type OmniComment struct {
 	Resolved   bool           `json:"resolved"`
 	Orphaned   bool           `json:"orphaned"`
 	ThumbsUp   []string       `json:"thumbsUp"`
+	Visibility string         `json:"visibility,omitempty"`
 	Replies    []CommentReply `json:"replies"`
 }
 
 // CreateCommentDto represents the payload required to create a new thread.
 type CreateCommentDto struct {
-	ID      string        `json:"id,omitempty"`
-	Anchor  CommentAnchor `json:"anchor" binding:"required"`
-	Content string        `json:"content" binding:"required"`
-	Author  string        `json:"author" binding:"required"`
+	ID         string        `json:"id,omitempty"`
+	Anchor     CommentAnchor `json:"anchor" binding:"required"`
+	Content    string        `json:"content" binding:"required"`
+	Author     string        `json:"author" binding:"required"`
+	Visibility string        `json:"visibility,omitempty"`
+}
+
+func canViewComment(comment *OmniComment, viewerID string, isAdmin bool) bool {
+	vis := comment.Visibility
+	if vis == "" || vis == "public" {
+		return true
+	}
+	isAuthor := viewerID != "" && comment.Author == viewerID
+	if vis == "private" {
+		return isAuthor
+	}
+	return isAdmin || isAuthor
 }
 
 // UpdateCommentDto represents mutable thread properties.
@@ -300,8 +314,16 @@ func main() {
 		docID := c.Param("docId")
 		includeResolved := c.DefaultQuery("includeResolved", "true") != "false"
 		sortOrder := c.DefaultQuery("sort", "asc")
+		viewerID := c.GetHeader("X-Omni-User")
+		isAdmin := c.GetHeader("X-Omni-Admin") == "true" || c.GetHeader("X-Omni-Admin") == "1"
 
-		comments := storage.ListComments(docID, includeResolved, sortOrder)
+		all := storage.ListComments(docID, includeResolved, sortOrder)
+		comments := make([]*OmniComment, 0, len(all))
+		for _, item := range all {
+			if canViewComment(item, viewerID, isAdmin) {
+				comments = append(comments, item)
+			}
+		}
 		c.JSON(http.StatusOK, gin.H{
 			"success":  true,
 			"count":    len(comments),
@@ -312,10 +334,16 @@ func main() {
 	r.GET("/api/documents/:docId/comments/:commentId", func(c *gin.Context) {
 		docID := c.Param("docId")
 		commentID := c.Param("commentId")
+		viewerID := c.GetHeader("X-Omni-User")
+		isAdmin := c.GetHeader("X-Omni-Admin") == "true" || c.GetHeader("X-Omni-Admin") == "1"
 
 		comment, found := storage.GetComment(docID, commentID)
 		if !found {
 			c.JSON(http.StatusNotFound, gin.H{"success": false, "error": "Comment not found"})
+			return
+		}
+		if !canViewComment(comment, viewerID, isAdmin) {
+			c.JSON(http.StatusForbidden, gin.H{"success": false, "error": "Forbidden"})
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"success": true, "comment": comment})
@@ -335,6 +363,10 @@ func main() {
 		}
 
 		now := time.Now().UTC().Format(time.RFC3339)
+		visibility := dto.Visibility
+		if visibility != "author_and_admin" && visibility != "private" {
+			visibility = "public"
+		}
 		comment := &OmniComment{
 			ID:         commentID,
 			DocumentID: docID,
@@ -346,6 +378,7 @@ func main() {
 			Resolved:   false,
 			Orphaned:   false,
 			ThumbsUp:   []string{},
+			Visibility: visibility,
 			Replies:    []CommentReply{},
 		}
 

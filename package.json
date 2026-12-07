@@ -774,6 +774,17 @@
           "type": "object",
           "default": {},
           "description": "Optional HTTP headers (e.g., Authorization) sent to omnicomment.voice.uploadUrl when uploading voice clips"
+        },
+        "omnicomment.defaultVisibility": {
+          "type": "string",
+          "enum": ["public", "author_and_admin", "private"],
+          "enumDescriptions": [
+            "Visible to all viewers (default)",
+            "Visible only to the comment author and system admins",
+            "Visible only to the comment author"
+          ],
+          "default": "public",
+          "description": "Default visibility scope for newly created comments (enforced by web backends)"
         }
       }
     },

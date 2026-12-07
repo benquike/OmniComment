@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 import aiosqlite
-from fastapi import FastAPI, HTTPException, Query, status
+from fastapi import FastAPI, Header, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
@@ -66,6 +66,7 @@ class OmniComment(CamelModel):
     resolved: bool = False
     orphaned: bool = False
     thumbs_up: List[str] = Field(default_factory=list)
+    visibility: str = Field(default="public", pattern="^(public|author_and_admin|private)$")
     replies: List[CommentReply] = Field(default_factory=list)
 
 
@@ -75,6 +76,7 @@ class CreateCommentDto(CamelModel):
     anchor: CommentAnchor
     content: str = Field(..., min_length=1, max_length=10000)
     author: str = Field(..., min_length=1, max_length=100)
+    visibility: str = Field(default="public", pattern="^(public|author_and_admin|private)$")
 
 
 class UpdateCommentDto(CamelModel):
@@ -110,7 +112,8 @@ CREATE TABLE IF NOT EXISTS comments (
     updated_at TEXT NOT NULL,
     resolved INTEGER NOT NULL DEFAULT 0,
     orphaned INTEGER NOT NULL DEFAULT 0,
-    thumbs_up_json TEXT NOT NULL DEFAULT '[]'
+    thumbs_up_json TEXT NOT NULL DEFAULT '[]',
+    visibility TEXT NOT NULL DEFAULT 'public'
 );
 CREATE INDEX IF NOT EXISTS idx_comments_doc_id ON comments(document_id);
 CREATE INDEX IF NOT EXISTS idx_comments_created_at ON comments(created_at);
@@ -181,8 +184,20 @@ def map_comment_row(row: Any, replies: List[CommentReply]) -> OmniComment:
         resolved=bool(row[7]),
         orphaned=bool(row[8]),
         thumbs_up=json.loads(row[9]),
+        visibility=row[10] if len(row) > 10 and row[10] else "public",
         replies=replies,
     )
+
+
+def can_view_comment(comment: OmniComment, viewer_id: Optional[str], is_admin: bool) -> bool:
+    """Server-side visibility gate: enforces public, author_and_admin, and private scopes."""
+    vis = comment.visibility or "public"
+    if vis == "public":
+        return True
+    is_author = bool(viewer_id and comment.author == viewer_id.strip())
+    if vis == "private":
+        return is_author
+    return bool(is_admin or is_author)
 
 
 def map_reply_row(row: Any) -> CommentReply:
@@ -216,10 +231,13 @@ async def list_comments(
     doc_id: str,
     include_resolved: bool = Query(True, alias="includeResolved"),
     sort: str = Query("asc", regex="^(asc|desc)$"),
+    x_omni_user: Optional[str] = Header(default=None, alias="X-Omni-User"),
+    x_omni_admin: Optional[str] = Header(default=None, alias="X-Omni-Admin"),
 ) -> Dict[str, Any]:
-    """Retrieves all comments associated with a given document ID."""
+    """Retrieves comments visible to the authenticated viewer for a given document ID."""
+    is_admin = (x_omni_admin or "").lower() in ("1", "true", "yes")
     async with aiosqlite.connect(DATABASE_PATH) as db:
-        query = "SELECT id, document_id, anchor_json, content, author, created_at, updated_at, resolved, orphaned, thumbs_up_json FROM comments WHERE document_id = ?"
+        query = "SELECT id, document_id, anchor_json, content, author, created_at, updated_at, resolved, orphaned, thumbs_up_json, visibility FROM comments WHERE document_id = ?"
         params: List[Any] = [doc_id]
 
         if not include_resolved:
@@ -239,7 +257,9 @@ async def list_comments(
             )
             reply_rows = await reply_cursor.fetchall()
             replies = [map_reply_row(r) for r in reply_rows]
-            comments.append(map_comment_row(row, replies))
+            item = map_comment_row(row, replies)
+            if can_view_comment(item, x_omni_user, is_admin):
+                comments.append(item)
 
         return {
             "success": True,
@@ -249,11 +269,17 @@ async def list_comments(
 
 
 @app.get("/api/documents/{doc_id}/comments/{comment_id}", response_model=Dict[str, Any], tags=["Comments"])
-async def get_comment(doc_id: str, comment_id: str) -> Dict[str, Any]:
+async def get_comment(
+    doc_id: str,
+    comment_id: str,
+    x_omni_user: Optional[str] = Header(default=None, alias="X-Omni-User"),
+    x_omni_admin: Optional[str] = Header(default=None, alias="X-Omni-Admin"),
+) -> Dict[str, Any]:
     """Retrieves a single comment thread by ID."""
+    is_admin = (x_omni_admin or "").lower() in ("1", "true", "yes")
     async with aiosqlite.connect(DATABASE_PATH) as db:
         cursor = await db.execute(
-            "SELECT id, document_id, anchor_json, content, author, created_at, updated_at, resolved, orphaned, thumbs_up_json FROM comments WHERE id = ? AND document_id = ?",
+            "SELECT id, document_id, anchor_json, content, author, created_at, updated_at, resolved, orphaned, thumbs_up_json, visibility FROM comments WHERE id = ? AND document_id = ?",
             (comment_id, doc_id),
         )
         row = await cursor.fetchone()
@@ -267,6 +293,8 @@ async def get_comment(doc_id: str, comment_id: str) -> Dict[str, Any]:
         reply_rows = await reply_cursor.fetchall()
         replies = [map_reply_row(r) for r in reply_rows]
         comment = map_comment_row(row, replies)
+        if not can_view_comment(comment, x_omni_user, is_admin):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
 
         return {"success": True, "comment": comment.model_dump(by_alias=True)}
 
@@ -288,14 +316,15 @@ async def create_comment(doc_id: str, payload: CreateCommentDto) -> Dict[str, An
         resolved=False,
         orphaned=False,
         thumbs_up=[],
+        visibility=payload.visibility,
         replies=[],
     )
 
     async with aiosqlite.connect(DATABASE_PATH) as db:
         await db.execute(
             """
-            INSERT INTO comments (id, document_id, anchor_json, content, author, created_at, updated_at, resolved, orphaned, thumbs_up_json)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO comments (id, document_id, anchor_json, content, author, created_at, updated_at, resolved, orphaned, thumbs_up_json, visibility)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 new_comment.id,
@@ -308,6 +337,7 @@ async def create_comment(doc_id: str, payload: CreateCommentDto) -> Dict[str, An
                 int(new_comment.resolved),
                 int(new_comment.orphaned),
                 json.dumps(new_comment.thumbs_up),
+                new_comment.visibility,
             ),
         )
         await db.commit()

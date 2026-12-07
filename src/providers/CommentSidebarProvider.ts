@@ -523,6 +523,7 @@ export class CommentSidebarProvider implements vscode.WebviewViewProvider {
           <div class="comment-anchor-box" title="Anchored at \${formatLineRange(comment.anchor)} — click to locate in document">
             <div class="comment-anchor-meta">
               <span class="comment-line-badge"><i class="codicon codicon-location"></i> \${formatLineRange(comment.anchor)}</span>
+              \${comment.visibility && comment.visibility !== 'public' ? \`<span class="comment-line-badge" title="Visibility">\${comment.visibility === 'private' ? '👤 Private' : '🔒 Author & Admin'}</span>\` : ''}
             </div>
             <div class="comment-anchor">\${escapeHtml(comment.anchor.text)}</div>
           </div>

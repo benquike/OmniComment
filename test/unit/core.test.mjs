@@ -822,3 +822,27 @@ test('gitReviewSync: parses GitHub/GitLab remotes and maps PR/MR comments cleanl
   assert.equal(exported.line, 12);
   assert.ok(exported.body.includes('Avoid blocking here'));
 });
+
+test('visibility: enforces public, author_and_admin, and private scopes in SDK and CommentStore', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const sdk = require(path.join(REPO, 'out', 'sdk', 'index.js'));
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-vis-'));
+  try {
+    const store = sdk.openCommentStore(dir);
+    store.save('https://docs.example.com/page', [
+      { id: 'v_pub', anchor: { text: 'a', startLine: 0, startChar: 0, endLine: 0, endChar: 1 }, content: 'Public note', author: 'alice', createdAt: '2026-12-07T00:00:00Z', visibility: 'public' },
+      { id: 'v_adm', anchor: { text: 'b', startLine: 1, startChar: 0, endLine: 1, endChar: 1 }, content: 'Bug report', author: 'alice', createdAt: '2026-12-07T00:00:00Z', visibility: 'author_and_admin' },
+      { id: 'v_prv', anchor: { text: 'c', startLine: 2, startChar: 0, endLine: 2, endChar: 1 }, content: 'Personal draft', author: 'alice', createdAt: '2026-12-07T00:00:00Z', visibility: 'private' }
+    ]);
+
+    assert.deepEqual(store.loadForViewer('https://docs.example.com/page', {}).map(c => c.id), ['v_pub']);
+    assert.deepEqual(store.loadForViewer('https://docs.example.com/page', { userId: 'bob' }).map(c => c.id), ['v_pub']);
+    assert.deepEqual(store.loadForViewer('https://docs.example.com/page', { userId: 'bob', isAdmin: true }).map(c => c.id), ['v_pub', 'v_adm']);
+    assert.deepEqual(store.loadForViewer('https://docs.example.com/page', { userId: 'alice' }).map(c => c.id), ['v_pub', 'v_adm', 'v_prv']);
+    store.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
