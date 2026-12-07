@@ -159,6 +159,8 @@ const WEB_JS_CORE = `/**
             createdAt: now,
             updatedAt: now,
             resolved: false,
+            visibility: payload.visibility || 'public',
+            voice: payload.voice || undefined,
             replies: []
           };
           list.push(comment);
@@ -254,20 +256,56 @@ const WEB_JS_CORE = `/**
       .replace(/"/g, '&quot;');
   }
 
+  function renderMathAndText(raw) {
+    var parts = String(raw || '').split(/(\\$\\$[^$]+\\$\\$|\\$[^$\\n]+\\$)/g);
+    return parts.map(function (part) {
+      if (part.indexOf('$$') === 0 && part.lastIndexOf('$$') === part.length - 2 && part.length > 4) {
+        return '<div class="omni-math-block">' + escapeHtml(part.slice(2, -2).trim()) + '</div>';
+      }
+      if (part.indexOf('$') === 0 && part.lastIndexOf('$') === part.length - 1 && part.length > 2) {
+        return '<span class="omni-math-inline">' + escapeHtml(part.slice(1, -1).trim()) + '</span>';
+      }
+      return escapeHtml(part).replace(/\\n/g, '<br>');
+    }).join('');
+  }
+
+  function canViewComment(comment, viewer) {
+    var vis = (comment && comment.visibility) || 'public';
+    if (vis === 'public') return true;
+    if (!viewer) return false;
+    var uid = typeof viewer.userId === 'string' ? viewer.userId.trim() : '';
+    var isAuthor = Boolean(uid && comment.author === uid);
+    if (vis === 'private') return isAuthor;
+    return Boolean(viewer.isAdmin || isAuthor);
+  }
+
   function initOmniComment(options) {
     var config = options || {};
-    var targetSelector = config.target || 'body';
+    var targetOpt = config.target || 'body';
     var docId = config.documentId || (typeof location !== 'undefined' ? location.pathname : 'default');
     var author = config.author || 'Guest';
+    var viewer = config.viewer || { userId: author, isAdmin: false };
+    var defaultVisibility = config.defaultVisibility || 'public';
+    var voiceEnabled = config.voiceEnabled !== false;
     var storageOpt = config.storage || 'local';
     var adapter;
 
+    function resolveTargetEl() {
+      if (!targetOpt) return document.body;
+      if (typeof targetOpt === 'string') return document.querySelector(targetOpt);
+      return targetOpt;
+    }
+
+    var viewerHeaders = {};
+    if (viewer && viewer.userId) viewerHeaders['X-Omni-User'] = String(viewer.userId);
+    if (viewer && viewer.isAdmin) viewerHeaders['X-Omni-Admin'] = 'true';
+
     if (typeof storageOpt === 'object' && storageOpt.type === 'rest') {
-      adapter = createRestAdapter(storageOpt.endpoint, storageOpt.headers);
+      adapter = createRestAdapter(storageOpt.endpoint, Object.assign({}, viewerHeaders, storageOpt.headers || {}));
     } else if (typeof storageOpt === 'string' && (storageOpt.indexOf('http') === 0 || storageOpt.indexOf('/') === 0)) {
-      adapter = createRestAdapter(storageOpt, {});
+      adapter = createRestAdapter(storageOpt, viewerHeaders);
     } else if (config.apiEndpoint) {
-      adapter = createRestAdapter(config.apiEndpoint, {});
+      adapter = createRestAdapter(config.apiEndpoint, viewerHeaders);
     } else {
       adapter = createLocalAdapter(docId);
     }
@@ -306,19 +344,59 @@ const WEB_JS_CORE = `/**
       box.innerHTML =
         '<div class="omni-inline-composer-quote">"' + escapeHtml(selectedText) + '"</div>' +
         '<textarea placeholder="Write a comment... (Ctrl+Enter to submit, Esc to cancel)"></textarea>' +
-        '<div class="omni-inline-composer-actions">' +
-        '  <button type="button" class="omni-btn" data-action="cancel">Cancel</button>' +
-        '  <button type="button" class="omni-btn omni-btn-primary" data-action="submit">Add Comment</button>' +
+        '<div class="omni-inline-composer-actions" style="justify-content:space-between;align-items:center">' +
+        '  <select class="omni-visibility-select" title="Visibility">' +
+        '    <option value="public"' + (defaultVisibility === 'public' ? ' selected' : '') + '>🌐 Public</option>' +
+        '    <option value="author_and_admin"' + (defaultVisibility === 'author_and_admin' ? ' selected' : '') + '>🔒 Author & Admin</option>' +
+        '    <option value="private"' + (defaultVisibility === 'private' ? ' selected' : '') + '>👤 Private</option>' +
+        '  </select>' +
+        '  <div style="display:flex;gap:6px">' +
+        (voiceEnabled ? '    <button type="button" class="omni-btn" data-action="voice" title="Record voice">🎙</button>' : '') +
+        '    <button type="button" class="omni-btn" data-action="cancel">Cancel</button>' +
+        '    <button type="button" class="omni-btn omni-btn-primary" data-action="submit">Add Comment</button>' +
+        '  </div>' +
         '</div>';
       document.body.appendChild(box);
       state.composerEl = box;
 
       var textarea = box.querySelector('textarea');
+      var visSelect = box.querySelector('.omni-visibility-select');
+      var draftVoice = null;
+      var voiceBtn = box.querySelector('[data-action="voice"]');
+      if (voiceBtn) {
+        var mediaRec = null;
+        var chunks = [];
+        var recStart = 0;
+        voiceBtn.addEventListener('click', function () {
+          if (mediaRec && mediaRec.state !== 'inactive') { mediaRec.stop(); return; }
+          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') return;
+          navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+            var mime = MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : 'audio/ogg';
+            chunks = [];
+            recStart = Date.now();
+            mediaRec = new MediaRecorder(stream, { mimeType: mime });
+            mediaRec.ondataavailable = function (ev) { if (ev.data && ev.data.size > 0) chunks.push(ev.data); };
+            mediaRec.onstop = function () {
+              stream.getTracks().forEach(function (t) { t.stop(); });
+              var dur = Math.max(0.1, Number(((Date.now() - recStart) / 1000).toFixed(1)));
+              var fr = new FileReader();
+              fr.onloadend = function () {
+                draftVoice = { audioUrl: String(fr.result || ''), mimeType: mime, durationSec: dur };
+                voiceBtn.textContent = '🎙 ✓';
+              };
+              fr.readAsDataURL(new Blob(chunks, { type: mime }));
+              mediaRec = null;
+            };
+            mediaRec.start();
+            voiceBtn.textContent = '⏹';
+          }).catch(function () {});
+        });
+      }
       if (textarea) textarea.focus();
 
       function submit() {
         var text = textarea ? textarea.value.trim() : '';
-        if (!text) return;
+        if (!text && !draftVoice) return;
         var payload = {
           anchor: {
             text: selectedText,
@@ -327,8 +405,10 @@ const WEB_JS_CORE = `/**
             endLine: 0,
             endChar: selectedText.length
           },
-          content: text,
-          author: author
+          content: text || '(voice comment)',
+          author: author,
+          visibility: visSelect ? visSelect.value : defaultVisibility,
+          voice: draftVoice || undefined
         };
         adapter.createComment(payload).then(function (created) {
           removeFloatingUi();
@@ -377,7 +457,7 @@ const WEB_JS_CORE = `/**
     function onMouseUp(ev) {
       if (state.composerEl && state.composerEl.contains(ev.target)) return;
       if (state.chipEl && state.chipEl.contains(ev.target)) return;
-      var targetEl = document.querySelector(targetSelector);
+      var targetEl = resolveTargetEl();
       if (!targetEl || !window.getSelection) return;
       var sel = window.getSelection();
       if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
@@ -410,30 +490,38 @@ const WEB_JS_CORE = `/**
       wrapper.className = 'omni-panel';
       var header = document.createElement('div');
       header.className = 'omni-panel-header';
+      var visibleComments = state.comments.filter(function (c) { return canViewComment(c, viewer); });
       header.innerHTML =
-        '<strong>💬 Comments (' + state.comments.length + ')</strong>' +
+        '<strong>💬 Comments (' + visibleComments.length + ')</strong>' +
         '<span class="omni-badge">' + escapeHtml(config.preset || 'documentation-site') + '</span>';
       wrapper.appendChild(header);
 
-      if (state.comments.length === 0) {
+      if (visibleComments.length === 0) {
         var empty = document.createElement('p');
         empty.className = 'omni-empty';
         empty.textContent = 'Select any text in the document to add a comment.';
         wrapper.appendChild(empty);
       } else {
-        state.comments.forEach(function (comment) {
+        visibleComments.forEach(function (comment) {
           var card = document.createElement('div');
           card.className = 'omni-card' + (comment.resolved ? ' is-resolved' : '');
           var repliesHtml = (comment.replies || []).map(function (r) {
-            return '<div class="omni-reply"><strong>' + escapeHtml(r.author) + ':</strong> ' + escapeHtml(r.content) + '</div>';
+            return '<div class="omni-reply"><strong>' + escapeHtml(r.author) + ':</strong> ' + renderMathAndText(r.content) + '</div>';
           }).join('');
+          var visBadge = comment.visibility && comment.visibility !== 'public'
+            ? '<span class="omni-vis-badge">' + (comment.visibility === 'private' ? '👤 Private' : '🔒 Author & Admin') + '</span>'
+            : '';
+          var voiceHtml = voiceEnabled && comment.voice && comment.voice.audioUrl
+            ? '<audio controls preload="metadata" style="width:100%;height:28px;margin-top:4px" src="' + escapeHtml(comment.voice.audioUrl) + '"></audio>'
+            : '';
           card.innerHTML =
             '<div class="omni-card-meta">' +
-            '  <strong>' + escapeHtml(comment.author) + '</strong>' +
+            '  <strong>' + escapeHtml(comment.author) + ' ' + visBadge + '</strong>' +
             '  <span>' + (comment.resolved ? '✓ Resolved' : 'Open') + '</span>' +
             '</div>' +
             '<blockquote class="omni-card-quote">"' + escapeHtml(comment.anchor && comment.anchor.text) + '"</blockquote>' +
-            '<div class="omni-card-body">' + escapeHtml(comment.content) + '</div>' +
+            '<div class="omni-card-body">' + renderMathAndText(comment.content) + '</div>' +
+            voiceHtml +
             '<div class="omni-replies">' + repliesHtml + '</div>' +
             '<div class="omni-card-actions">' +
             '  <input type="text" class="omni-reply-input" placeholder="Reply..." />' +
@@ -495,7 +583,7 @@ const WEB_JS_CORE = `/**
   if (typeof HTMLElement !== 'undefined') {
     class OmniCommentElement extends HTMLElement {
       static get observedAttributes() {
-        return ['preset', 'target', 'storage', 'document-id', 'api-endpoint', 'author'];
+        return ['preset', 'target', 'storage', 'document-id', 'api-endpoint', 'author', 'viewer-user', 'viewer-admin', 'default-visibility'];
       }
       connectedCallback() {
         if (typeof document === 'undefined') return;
@@ -545,6 +633,11 @@ const WEB_JS_CORE = `/**
           documentId: this.getAttribute('document-id') || undefined,
           apiEndpoint: this.getAttribute('api-endpoint') || undefined,
           author: this.getAttribute('author') || 'Guest',
+          defaultVisibility: this.getAttribute('default-visibility') || 'public',
+          viewer: {
+            userId: this.getAttribute('viewer-user') || this.getAttribute('author') || 'Guest',
+            isAdmin: this.getAttribute('viewer-admin') === 'true'
+          },
           panelContainer: this.container
         });
       }
@@ -566,7 +659,39 @@ function buildWebBundle() {
   fs.writeFileSync(path.join(DIST_WEB_DIR, 'omnicomment-web.js'), WEB_JS_CORE, 'utf8');
   const esmContent = `${WEB_JS_CORE}\nexport const initOmniComment = globalThis.initOmniComment;\nexport const OmniCommentElement = globalThis.OmniCommentElement;\n`;
   fs.writeFileSync(path.join(DIST_WEB_DIR, 'omnicomment-web.esm.js'), esmContent, 'utf8');
-  console.log('[build:web] Built dist/web/omnicomment-web.js, dist/web/omnicomment-web.esm.js, and dist/web/omnicomment-web.css');
+  const dtsContent = `export interface OmniWebViewer {
+  userId?: string;
+  isAdmin?: boolean;
+}
+
+export interface OmniWebOptions {
+  target?: string | HTMLElement;
+  documentId?: string;
+  preset?: string;
+  author?: string;
+  viewer?: OmniWebViewer;
+  defaultVisibility?: 'public' | 'author_and_admin' | 'private';
+  voiceEnabled?: boolean;
+  storage?: 'local' | string | { type: 'rest'; endpoint: string; headers?: Record<string, string> };
+  apiEndpoint?: string;
+  panelContainer?: HTMLElement | null;
+  onCommentAdded?: (comment: any) => void;
+  onCommentResolved?: (commentId: string) => void;
+}
+
+export interface OmniCommentInstance {
+  refresh(): Promise<any[]>;
+  getComments(): any[];
+  addComment(payload: any): Promise<any[]>;
+  deleteComment(id: string): Promise<any[]>;
+  destroy(): void;
+}
+
+export function initOmniComment(options?: OmniWebOptions): OmniCommentInstance;
+export class OmniCommentElement extends HTMLElement {}
+`;
+  fs.writeFileSync(path.join(DIST_WEB_DIR, 'omnicomment-web.d.ts'), dtsContent, 'utf8');
+  console.log('[build:web] Built dist/web/omnicomment-web.js, dist/web/omnicomment-web.esm.js, dist/web/omnicomment-web.d.ts, and dist/web/omnicomment-web.css');
 }
 
 function buildChromeExtension() {
