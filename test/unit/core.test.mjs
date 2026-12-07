@@ -778,3 +778,47 @@ test('reviewSummary: formatAgentPrompt generates self-contained AI agent prompt'
   assert.ok(prompt.includes('Default to 3 if unset'));
   assert.ok(prompt.includes('`ag1`'));
 });
+
+test('gitReviewSync: parses GitHub/GitLab remotes and maps PR/MR comments cleanly', () => {
+  const {
+    parseGitRemoteUrl,
+    mapGitHubReviewCommentToOmni,
+    mapGitLabNoteToOmni,
+    formatOmniCommentForPrReview
+  } = out('gitReviewSync.js');
+
+  assert.deepEqual(parseGitRemoteUrl('git@github.com:org/repo.git'), {
+    provider: 'github',
+    host: 'github.com',
+    ownerRepo: 'org/repo'
+  });
+  assert.deepEqual(parseGitRemoteUrl('https://gitlab.com/team/sub/proj.git'), {
+    provider: 'gitlab',
+    host: 'gitlab.com',
+    ownerRepo: 'team/sub/proj'
+  });
+
+  const gh = mapGitHubReviewCommentToOmni({
+    id: 101,
+    path: 'src/app.ts',
+    line: 12,
+    body: 'Avoid blocking here',
+    user: { login: 'carol' }
+  });
+  assert.equal(gh.file, 'src/app.ts');
+  assert.equal(gh.comment.anchor.startLine, 11);
+  assert.equal(gh.comment.author, 'carol');
+
+  const gl = mapGitLabNoteToOmni({
+    id: 202,
+    body: 'Check null',
+    author: { username: 'dave' },
+    position: { new_path: 'lib/util.py', new_line: 8 }
+  });
+  assert.equal(gl.file, 'lib/util.py');
+  assert.equal(gl.comment.anchor.startLine, 7);
+
+  const exported = formatOmniCommentForPrReview('src/app.ts', gh.comment);
+  assert.equal(exported.line, 12);
+  assert.ok(exported.body.includes('Avoid blocking here'));
+});

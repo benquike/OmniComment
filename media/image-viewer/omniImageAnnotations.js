@@ -27,7 +27,9 @@
     let replyState = null; // { commentId, targetId }
     let editState = null;
     let markMode = false;
+    let markShape = 'rect'; // 'rect' | 'circle' | 'arrow'
     let penMode = false;
+    let eraserMode = false;
     let configOpen = false;
     let showResolved = true;
     let uiStyle = 'default';
@@ -149,8 +151,11 @@
     panel.innerHTML =
       '<div class="omni-image-panel__header">' +
       '<span class="omni-image-panel__title">💬 Comments <span class="omni-image-count"></span></span>' +
-      '<button type="button" class="omni-image-btn" data-action="toggle-mark" title="Mark a region on the image (or Alt+drag)">▭ Mark</button>' +
+      '<button type="button" class="omni-image-btn" data-action="toggle-mark" data-shape="rect" title="Mark a rectangle region (or Alt+drag)">▭</button>' +
+      '<button type="button" class="omni-image-btn" data-action="toggle-mark" data-shape="circle" title="Mark a circle/oval region">⭕</button>' +
+      '<button type="button" class="omni-image-btn" data-action="toggle-mark" data-shape="arrow" title="Draw an arrow callout">↗</button>' +
       '<button type="button" class="omni-image-btn" data-action="toggle-pen" title="Draw with stylus / pen on image">✒ Pen</button>' +
+      '<button type="button" class="omni-image-btn" data-action="toggle-eraser" title="Erase ink annotations on image">🩹</button>' +
       '<button type="button" class="omni-image-btn" data-action="toggle-resolved" title="Show or hide resolved comments">✓</button>' +
       '<button type="button" class="omni-image-btn" data-action="cycle-style" title="Cycle UI style preset">◐</button>' +
       '<button type="button" class="omni-image-btn" data-action="toggle-config" title="Configure comment box UI">⚙</button>' +
@@ -224,9 +229,43 @@
         }
         const rect = c.anchor?.image?.rect;
         if (!rect) return;
+        const shape = c.anchor?.image?.shape || 'rect';
+        if (shape === 'arrow' && c.anchor?.image?.arrow) {
+          const ar = c.anchor.image.arrow;
+          const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          svg.setAttribute('class', 'omni-image-arrow-svg');
+          svg.setAttribute('viewBox', '0 0 1000 1000');
+          svg.setAttribute('preserveAspectRatio', 'none');
+          const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
+          const marker = document.createElementNS('http://www.w3.org/2000/svg', 'marker');
+          const mid = 'omni-ah-' + c.id.replace(/[^a-zA-Z0-9_-]/g, '');
+          marker.setAttribute('id', mid);
+          marker.setAttribute('markerWidth', '10');
+          marker.setAttribute('markerHeight', '10');
+          marker.setAttribute('refX', '7');
+          marker.setAttribute('refY', '3.5');
+          marker.setAttribute('orient', 'auto');
+          const poly = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+          poly.setAttribute('points', '0 0, 8 3.5, 0 7');
+          poly.setAttribute('fill', '#3b82f6');
+          marker.appendChild(poly);
+          defs.appendChild(marker);
+          svg.appendChild(defs);
+          const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+          line.setAttribute('x1', (ar.x1 * 1000).toFixed(1));
+          line.setAttribute('y1', (ar.y1 * 1000).toFixed(1));
+          line.setAttribute('x2', (ar.x2 * 1000).toFixed(1));
+          line.setAttribute('y2', (ar.y2 * 1000).toFixed(1));
+          line.setAttribute('stroke', '#3b82f6');
+          line.setAttribute('stroke-width', '5');
+          line.setAttribute('marker-end', 'url(#' + mid + ')');
+          svg.appendChild(line);
+          overlay.appendChild(svg);
+        }
         const box = document.createElement('div');
-        box.className = 'omni-image-region' + (c.id === focusedId ? ' is-focused' : '');
+        box.className = 'omni-image-region' + (shape === 'circle' ? ' is-circle' : '') + (c.id === focusedId ? ' is-focused' : '');
         box.setAttribute('data-comment-id', c.id);
+        box.setAttribute('data-shape', shape);
         box.setAttribute('data-hl-color', c.highlightColor || 'yellow');
         box.style.left = (rect.x * 100).toFixed(2) + '%';
         box.style.top = (rect.y * 100).toFixed(2) + '%';
@@ -321,19 +360,35 @@
         w: Number(Math.abs(curX - startX).toFixed(4)),
         h: Number(Math.abs(curY - startY).toFixed(4))
       };
-      if (rect.w < 0.01 || rect.h < 0.01) return;
+      if (rect.w < 0.01 && rect.h < 0.01) return;
+      const shape = markMode ? markShape : 'rect';
+      const arrow = shape === 'arrow' ? { x1: startX, y1: startY, x2: curX, y2: curY } : undefined;
       markMode = false;
-      draft = { rect, kind: 'comment' };
+      draft = { rect, shape, arrow, kind: 'comment' };
       panel.classList.remove('is-hidden');
       document.body.classList.remove('omni-image-panel-hidden');
       render();
       cardsEl.querySelector('#omni-image-draft-input')?.focus();
     }
 
+    function eraseInkNear(nx, ny) {
+      const before = comments.length;
+      comments = comments.filter(c => {
+        if (c.kind !== 'ink' || !Array.isArray(c.anchor?.strokes)) return true;
+        return !c.anchor.strokes.some(s =>
+          (s.points || []).some(pt => Math.hypot(pt.x - nx, pt.y - ny) < 0.05)
+        );
+      });
+      if (comments.length !== before) {
+        save();
+        render();
+      }
+    }
+
     document.addEventListener('pointerdown', e => {
       if (e.target?.closest?.('#omni-image-panel') || e.target?.closest?.('.omni-image-region')) return;
       const isStylus = isStylusPointer(e);
-      if (!isStylus && !penMode && !markMode && !e.altKey && !e.shiftKey) return;
+      if (!isStylus && !penMode && !markMode && !eraserMode && !e.altKey && !e.shiftKey) return;
       const bounds = syncOverlayBounds();
       if (!bounds) return;
       if (
@@ -345,7 +400,11 @@
         return;
       }
       e.preventDefault();
-      if (isStylus || penMode) {
+      if (eraserMode) {
+        const nx = (e.clientX - bounds.left) / bounds.width;
+        const ny = (e.clientY - bounds.top) / bounds.height;
+        eraseInkNear(nx, ny);
+      } else if (isStylus || penMode) {
         beginInk(e, bounds);
       } else {
         beginDrag(e.clientX, e.clientY);
@@ -443,9 +502,13 @@
       panel.setAttribute('data-omni-style', uiStyle);
       document.documentElement.style.setProperty('--omni-image-panel-width', (widthMode === 'compact' ? 260 : widthMode === 'wide' ? 380 : 300) + 'px');
       panel.style.fontSize = fontSize + 'px';
-      const markBtn = panel.querySelector('[data-action="toggle-mark"]');
-      if (markBtn) markBtn.classList.toggle('is-active', markMode);
+      panel.querySelectorAll('[data-action="toggle-mark"]').forEach(b => {
+        b.classList.toggle('is-active', markMode && b.getAttribute('data-shape') === markShape);
+      });
       const penBtn = panel.querySelector('[data-action="toggle-pen"]');
+      if (penBtn) penBtn.classList.toggle('is-active', penMode);
+      const eraserBtn = panel.querySelector('[data-action="toggle-eraser"]');
+      if (eraserBtn) eraserBtn.classList.toggle('is-active', eraserMode);
       if (penBtn) penBtn.classList.toggle('is-active', penMode);
       renderConfigPopover();
       const toggleBtn = panel.querySelector('[data-action="toggle-panel"]');
@@ -550,14 +613,27 @@
       const act = btn.getAttribute('data-action');
       const id = btn.getAttribute('data-comment-id');
       switch (act) {
-        case 'toggle-mark':
-          markMode = !markMode;
-          if (markMode) penMode = false;
+        case 'toggle-mark': {
+          const shape = btn.getAttribute('data-shape') || 'rect';
+          if (markMode && markShape === shape) {
+            markMode = false;
+          } else {
+            markShape = shape;
+            markMode = true;
+            penMode = false;
+            eraserMode = false;
+          }
           render();
           return;
+        }
         case 'toggle-pen':
           penMode = !penMode;
-          if (penMode) markMode = false;
+          if (penMode) { markMode = false; eraserMode = false; }
+          render();
+          return;
+        case 'toggle-eraser':
+          eraserMode = !eraserMode;
+          if (eraserMode) { markMode = false; penMode = false; }
           render();
           return;
         case 'toggle-config':
@@ -643,7 +719,11 @@
               startChar: 0,
               endLine: 0,
               endChar: 0,
-              image: { rect: draft.rect }
+              image: {
+                rect: draft.rect,
+                ...(draft.shape && draft.shape !== 'rect' ? { shape: draft.shape } : {}),
+                ...(draft.arrow ? { arrow: draft.arrow } : {})
+              }
             },
             content: val,
             ...(draft.voice ? { voice: draft.voice } : {}),

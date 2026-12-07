@@ -434,3 +434,15 @@ body.omni-image-active.omni-image-panel-hidden .image-wheel-toolbar {
   color: #1a73e8;
   font-weight: 700;
 }
+
+.omni-image-region.is-circle {
+  border-radius: 9999px;
+}
+
+.omni-image-arrow-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}

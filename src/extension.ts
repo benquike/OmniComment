@@ -2,6 +2,8 @@ import * as vscode from 'vscode';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import { CommentService } from './services/CommentService';
 import { CommentDecorator } from './decorators/CommentDecorator';
 import { CommentSidebarProvider } from './providers/CommentSidebarProvider';
@@ -60,6 +62,12 @@ import { CommentStorageMode } from './services/CommentService';
 import { CustomCommentBoxStyle, normalizeCustomStyle } from './core/commentBoxConfig';
 import { openUiCustomizerPanel } from './ui/commentBoxCustomizerPanel';
 import { formatAgentPrompt, formatPdfXfdf, formatReviewSummaryMarkdown, parsePdfXfdf } from './core/reviewSummary';
+import {
+  formatOmniCommentForPrReview,
+  mapGitHubReviewCommentToOmni,
+  mapGitLabNoteToOmni,
+  parseGitRemoteUrl
+} from './core/gitReviewSync';
 import {
   CommentBoxConfig,
   CommentBoxWidthMode,
@@ -1003,6 +1011,97 @@ export function activate(context: vscode.ExtensionContext) {
       }, null, 2);
       await vscode.env.clipboard.writeText(snippet);
       vscode.window.showInformationMessage('Copied OmniComment MCP server config to clipboard!');
+    }),
+    vscode.commands.registerCommand('omnicomment.importGitPrComments', async () => {
+      const folder = vscode.workspace.workspaceFolders?.[0];
+      if (!folder) return;
+      const cwd = folder.uri.fsPath;
+      const execFileAsync = promisify(execFile);
+      let remoteUrl = '';
+      try {
+        const res = await execFileAsync('git', ['remote', 'get-url', 'origin'], { cwd });
+        remoteUrl = res.stdout.trim();
+      } catch {
+        vscode.window.showWarningMessage('No git origin remote found in workspace.');
+        return;
+      }
+      const target = parseGitRemoteUrl(remoteUrl);
+      if (!target) {
+        vscode.window.showWarningMessage(`Unsupported git remote for PR/MR import: ${remoteUrl}`);
+        return;
+      }
+      const prNum = await vscode.window.showInputBox({
+        prompt: `Enter ${target.provider === 'github' ? 'GitHub PR' : 'GitLab MR'} number`,
+        placeHolder: 'e.g. 42'
+      });
+      if (!prNum) return;
+      try {
+        const mapped: Array<{ file: string; comment: any }> = [];
+        if (target.provider === 'github') {
+          const { stdout } = await execFileAsync('gh', ['api', `repos/${target.ownerRepo}/pulls/${prNum.trim()}/comments`], { cwd });
+          for (const item of JSON.parse(stdout || '[]')) mapped.push(mapGitHubReviewCommentToOmni(item));
+        } else {
+          const enc = encodeURIComponent(target.ownerRepo);
+          const { stdout } = await execFileAsync('glab', ['api', `projects/${enc}/merge_requests/${prNum.trim()}/notes`], { cwd });
+          for (const note of JSON.parse(stdout || '[]')) {
+            const m = mapGitLabNoteToOmni(note);
+            if (m) mapped.push(m);
+          }
+        }
+        let added = 0;
+        const byFile = new Map<string, any[]>();
+        for (const m of mapped) {
+          const arr = byFile.get(m.file) || [];
+          arr.push(m.comment);
+          byFile.set(m.file, arr);
+        }
+        for (const [rel, list] of byFile.entries()) {
+          const fileUri = vscode.Uri.file(path.resolve(cwd, rel));
+          const key = fileUri.toString();
+          const existing = commentStore.load(key);
+          const seen = new Set(existing.map(c => c.id));
+          const fresh = list.filter(c => !seen.has(c.id));
+          if (fresh.length) {
+            commentStore.save(key, [...existing, ...fresh]);
+            added += fresh.length;
+          }
+        }
+        vscode.window.showInformationMessage(`Imported ${added} ${target.provider === 'github' ? 'GitHub PR' : 'GitLab MR'} comment(s).`);
+      } catch (err: any) {
+        vscode.window.showErrorMessage(`PR/MR import failed: ${err?.message || String(err)}`);
+      }
+    }),
+    vscode.commands.registerCommand('omnicomment.exportGitPrComments', async () => {
+      const folder = vscode.workspace.workspaceFolders?.[0];
+      if (!folder) return;
+      const cwd = folder.uri.fsPath;
+      const execFileAsync = promisify(execFile);
+      const records = commentStore.listRecords();
+      const reviewPayload: Array<{ path: string; line: number; body: string }> = [];
+      for (const rec of records) {
+        const uri = vscode.Uri.parse(rec.fileKey);
+        if (uri.scheme !== 'file') continue;
+        const rel = path.relative(cwd, uri.fsPath);
+        if (!rel || rel.startsWith('..')) continue;
+        for (const c of rec.comments) {
+          if (!c.resolved) reviewPayload.push(formatOmniCommentForPrReview(rel, c));
+        }
+      }
+      if (!reviewPayload.length) {
+        vscode.window.showInformationMessage('No unresolved workspace file comments to export.');
+        return;
+      }
+      let remoteUrl = '';
+      try {
+        remoteUrl = (await execFileAsync('git', ['remote', 'get-url', 'origin'], { cwd })).stdout.trim();
+      } catch {}
+      const target = parseGitRemoteUrl(remoteUrl);
+      const doc = await vscode.workspace.openTextDocument({
+        content: JSON.stringify({ provider: target?.provider || 'github/gitlab', comments: reviewPayload }, null, 2),
+        language: 'json'
+      });
+      await vscode.window.showTextDocument(doc, { preview: false });
+      vscode.window.showInformationMessage(`Prepared ${reviewPayload.length} unresolved comment(s) for PR/MR review.`);
     }),
     vscode.commands.registerCommand('omnicomment.searchWorkspaceComments', async () => {
       const records = commentStore.listRecords();

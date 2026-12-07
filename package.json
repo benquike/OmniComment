@@ -80,6 +80,8 @@
     "onCommand:omnicomment.nextUnresolvedComment",
     "onCommand:omnicomment.prevUnresolvedComment",
     "onCommand:omnicomment.copyMcpConfig",
+    "onCommand:omnicomment.importGitPrComments",
+    "onCommand:omnicomment.exportGitPrComments",
     "onCustomEditor:omnicomment.imageViewer",
     "onCommand:omnicomment.editorCommentAction",
     "onCommand:omnicomment.configureCommentBox",
@@ -368,6 +370,18 @@
         "title": "Copy MCP Server Config (for AI Agents)",
         "category": "OmniComment",
         "icon": "$(plug)"
+      },
+      {
+        "command": "omnicomment.importGitPrComments",
+        "title": "Import GitHub PR / GitLab MR Comments",
+        "category": "OmniComment",
+        "icon": "$(git-pull-request)"
+      },
+      {
+        "command": "omnicomment.exportGitPrComments",
+        "title": "Export Unresolved Comments for GitHub PR / GitLab MR",
+        "category": "OmniComment",
+        "icon": "$(repo-push)"
       }
     ],
     "customEditors": [

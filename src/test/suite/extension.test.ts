@@ -632,4 +632,43 @@ suite('Extension Test Suite', () => {
       );
     });
   });
+
+  suite('Custom Editors & Workflow Commands', () => {
+    test('Should register Image and Media custom editors in package.json', () => {
+      const extensionPath = path.resolve(__dirname, '..', '..', '..');
+      const pkg = JSON.parse(fs.readFileSync(path.join(extensionPath, 'package.json'), 'utf-8'));
+      const customEditors = pkg?.contributes?.customEditors || [];
+      assert.ok(
+        customEditors.some((e: { viewType: string }) => e.viewType === 'omnicomment.imageViewer'),
+        'omnicomment.imageViewer should be registered'
+      );
+      assert.ok(
+        customEditors.some((e: { viewType: string }) => e.viewType === 'omnicomment.mediaViewer'),
+        'omnicomment.mediaViewer should be registered'
+      );
+    });
+
+    test('Should register agent handoff, team JSON, GitHub/GitLab PR, and XFDF commands', async () => {
+      const allCommands = await vscode.commands.getCommands(true);
+      for (const cmd of [
+        'omnicomment.copyPromptForAgent',
+        'omnicomment.copyMcpConfig',
+        'omnicomment.exportTeamJson',
+        'omnicomment.importTeamJson',
+        'omnicomment.nextUnresolvedComment',
+        'omnicomment.prevUnresolvedComment',
+        'omnicomment.exportPdfXfdf',
+        'omnicomment.importPdfXfdf',
+        'omnicomment.importGitPrComments',
+        'omnicomment.exportGitPrComments'
+      ]) {
+        assert.ok(allCommands.includes(cmd), `Expected command ${cmd} to be registered`);
+      }
+
+      await vscode.commands.executeCommand('omnicomment.copyMcpConfig');
+      const copied = await vscode.env.clipboard.readText();
+      const parsed = JSON.parse(copied);
+      assert.ok(parsed?.mcpServers?.omnicomment?.command === 'node', 'copyMcpConfig should copy valid MCP JSON');
+    });
+  });
 });

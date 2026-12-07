@@ -217,6 +217,46 @@ function buildHtml() {
         check(Boolean(document.querySelector('[data-action="image-reply-voice-rec"]')), 'expected image reply voice button');
       });
 
+      await scenario('image circle, arrow, and ink eraser tools work', async () => {
+        const img = document.getElementById('preview-img');
+        const r = img.getBoundingClientRect();
+
+        document.querySelector('[data-action="toggle-mark"][data-shape="circle"]').click();
+        await sleep(30);
+        img.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: r.left + 60, clientY: r.top + 60 }));
+        document.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left + 160, clientY: r.top + 160 }));
+        document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: r.left + 160, clientY: r.top + 160 }));
+        await sleep(40);
+        document.getElementById('omni-image-draft-input').value = 'Circle callout';
+        document.querySelector('[data-action="submit-draft"]').click();
+        await sleep(40);
+        check(Boolean(document.querySelector('.omni-image-region.is-circle')), 'expected circle region');
+
+        document.querySelector('[data-action="toggle-mark"][data-shape="arrow"]').click();
+        await sleep(30);
+        img.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: r.left + 200, clientY: r.top + 60 }));
+        document.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left + 320, clientY: r.top + 140 }));
+        document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: r.left + 320, clientY: r.top + 140 }));
+        await sleep(40);
+        document.getElementById('omni-image-draft-input').value = 'Arrow callout';
+        document.querySelector('[data-action="submit-draft"]').click();
+        await sleep(40);
+        check(Boolean(document.querySelector('.omni-image-arrow-svg line')), 'expected arrow SVG');
+
+        document.querySelector('[data-action="toggle-pen"]').click();
+        await sleep(20);
+        img.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'pen', clientX: r.left + 50, clientY: r.top + 50 }));
+        document.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'pen', clientX: r.left + 100, clientY: r.top + 80 }));
+        document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'pen', clientX: r.left + 100, clientY: r.top + 80 }));
+        await sleep(40);
+        check(Boolean(document.querySelector('.omni-image-ink-svg')), 'expected ink before erase');
+        document.querySelector('[data-action="toggle-eraser"]').click();
+        await sleep(20);
+        img.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: r.left + 50, clientY: r.top + 50 }));
+        await sleep(40);
+        check(!document.querySelector('.omni-image-ink-svg'), 'expected ink erased');
+      });
+
       const pre = document.createElement('pre');
       pre.id = 'omni-e2e-result';
       pre.textContent = JSON.stringify({ results });
