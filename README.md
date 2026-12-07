@@ -10,9 +10,14 @@
 
 ## See It in Action
 
-| Universal Review (PDF, Image Region & Video) | Voice Notes, Stylus Ink & LaTeX Math | AI Agent MCP Review Loop |
-| :---: | :---: | :---: |
-| ![Universal Comments Demo](media/demos/demo-1-universal-comments.gif) | ![Voice Ink Math Demo](media/demos/demo-2-voice-ink-math.gif) | ![AI Agent MCP Demo](media/demos/demo-3-ai-agent-mcp.gif) |
+### 1. Universal Review (PDF, Image Region & Audio/Video Timeline)
+![Universal Comments Demo](media/demos/demo-1-universal-comments.gif)
+
+### 2. Voice Notes, Stylus Ink & LaTeX Math
+![Voice Ink Math Demo](media/demos/demo-2-voice-ink-math.gif)
+
+### 3. AI Agent MCP Review Loop
+![AI Agent MCP Demo](media/demos/demo-3-ai-agent-mcp.gif)
 
 ## Key Highlights
 
