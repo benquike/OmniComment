@@ -55,8 +55,13 @@ service cloud.firestore {
 
       // Comments subcollection
       match /comments/{commentId} {
-        // Anyone can read comments on public documentation
-        allow read: if true;
+        // Enforce public, author_and_admin, and private visibility scopes
+        allow read: if (
+          !('visibility' in resource.data) ||
+          resource.data.visibility == 'public' ||
+          isAuthor(resource.data) ||
+          (resource.data.visibility == 'author_and_admin' && isAuthenticated() && request.auth.token.admin == true)
+        );
 
         // Creating a comment: Validates required anchor, content, and author fields
         allow create: if isValidCommentCreate();

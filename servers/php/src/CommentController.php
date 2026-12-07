@@ -39,9 +39,16 @@ class CommentController
         $stmt->execute([':docId' => $docId]);
         $rows = $stmt->fetchAll();
 
+        $viewerId = $_SERVER['HTTP_X_OMNI_USER'] ?? null;
+        $isAdmin = in_array(strtolower((string)($_SERVER['HTTP_X_OMNI_ADMIN'] ?? '')), ['1', 'true', 'yes'], true);
         $comments = [];
         foreach ($rows as $row) {
-            $comments[] = $this->formatCommentWithReplies($row);
+            $item = $this->formatCommentWithReplies($row);
+            $vis = $item['visibility'] ?? 'public';
+            $isAuthor = $viewerId !== null && $viewerId !== '' && ($item['author'] ?? '') === $viewerId;
+            if ($vis === 'public' || ($vis === 'private' && $isAuthor) || ($vis === 'author_and_admin' && ($isAdmin || $isAuthor))) {
+                $comments[] = $item;
+            }
         }
 
         $this->json([
@@ -62,9 +69,18 @@ class CommentController
             return;
         }
 
+        $comment = $this->formatCommentWithReplies($row);
+        $viewerId = $_SERVER['HTTP_X_OMNI_USER'] ?? null;
+        $isAdmin = in_array(strtolower((string)($_SERVER['HTTP_X_OMNI_ADMIN'] ?? '')), ['1', 'true', 'yes'], true);
+        $vis = $comment['visibility'] ?? 'public';
+        $isAuthor = $viewerId !== null && $viewerId !== '' && ($comment['author'] ?? '') === $viewerId;
+        if (!($vis === 'public' || ($vis === 'private' && $isAuthor) || ($vis === 'author_and_admin' && ($isAdmin || $isAuthor)))) {
+            $this->json(['success' => false, 'error' => 'Forbidden'], 403);
+            return;
+        }
         $this->json([
             'success' => true,
-            'comment' => $this->formatCommentWithReplies($row),
+            'comment' => $comment,
         ]);
     }
 

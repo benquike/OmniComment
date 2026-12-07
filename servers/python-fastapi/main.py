@@ -6,15 +6,18 @@ replies, resolutions, and reactions with SQLite storage and Pydantic validation.
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
 import json
 import os
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
 import aiosqlite
-from fastapi import FastAPI, Header, HTTPException, Query, status
+from fastapi import FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
@@ -200,6 +203,51 @@ def can_view_comment(comment: OmniComment, viewer_id: Optional[str], is_admin: b
     return bool(is_admin or is_author)
 
 
+def _b64url_decode(segment: str) -> bytes:
+    pad = "=" * (-len(segment) % 4)
+    return base64.urlsafe_b64decode(segment + pad)
+
+
+def resolve_viewer_from_request(
+    authorization: Optional[str],
+    x_omni_user: Optional[str],
+    x_omni_admin: Optional[str],
+) -> tuple[Optional[str], bool]:
+    """Verifies HS256 Bearer JWT when OMNICOMMENT_JWT_SECRET is set; else reads proxy headers."""
+    secret = os.environ.get("OMNICOMMENT_JWT_SECRET", "")
+    if secret and authorization and authorization.lower().startswith("bearer "):
+        token = authorization.split(" ", 1)[1].strip()
+        parts = token.split(".")
+        if len(parts) != 3:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Malformed JWT")
+        signing_input = f"{parts[0]}.{parts[1]}".encode("utf-8")
+        expected_sig = hmac.new(secret.encode("utf-8"), signing_input, hashlib.sha256).digest()
+        if not hmac.compare_digest(expected_sig, _b64url_decode(parts[2])):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid JWT signature")
+        claims = json.loads(_b64url_decode(parts[1]).decode("utf-8"))
+        exp = claims.get("exp")
+        if exp is not None and datetime.now(timezone.utc).timestamp() > float(exp):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="JWT expired")
+        uid = claims.get("sub") or claims.get("userId")
+        is_adm = bool(claims.get("isAdmin") or claims.get("role") == "admin")
+        return (str(uid) if uid else None, is_adm)
+    is_admin = (x_omni_admin or "").lower() in ("1", "true", "yes")
+    return (x_omni_user, is_admin)
+
+
+WS_SUBSCRIBERS: Dict[str, Set[WebSocket]] = {}
+
+
+async def broadcast_doc_update(doc_id: str, event_type: str = "comments_updated") -> None:
+    """Broadcasts a real-time sync notification to all WebSocket clients watching doc_id."""
+    clients = list(WS_SUBSCRIBERS.get(doc_id, set()))
+    for ws in clients:
+        try:
+            await ws.send_json({"type": event_type, "documentId": doc_id})
+        except Exception:
+            WS_SUBSCRIBERS.get(doc_id, set()).discard(ws)
+
+
 def map_reply_row(row: Any) -> CommentReply:
     """Constructs a CommentReply instance from a SQLite row tuple."""
     return CommentReply(
@@ -231,11 +279,12 @@ async def list_comments(
     doc_id: str,
     include_resolved: bool = Query(True, alias="includeResolved"),
     sort: str = Query("asc", regex="^(asc|desc)$"),
+    authorization: Optional[str] = Header(default=None, alias="Authorization"),
     x_omni_user: Optional[str] = Header(default=None, alias="X-Omni-User"),
     x_omni_admin: Optional[str] = Header(default=None, alias="X-Omni-Admin"),
 ) -> Dict[str, Any]:
     """Retrieves comments visible to the authenticated viewer for a given document ID."""
-    is_admin = (x_omni_admin or "").lower() in ("1", "true", "yes")
+    viewer_id, is_admin = resolve_viewer_from_request(authorization, x_omni_user, x_omni_admin)
     async with aiosqlite.connect(DATABASE_PATH) as db:
         query = "SELECT id, document_id, anchor_json, content, author, created_at, updated_at, resolved, orphaned, thumbs_up_json, visibility FROM comments WHERE document_id = ?"
         params: List[Any] = [doc_id]
@@ -258,7 +307,7 @@ async def list_comments(
             reply_rows = await reply_cursor.fetchall()
             replies = [map_reply_row(r) for r in reply_rows]
             item = map_comment_row(row, replies)
-            if can_view_comment(item, x_omni_user, is_admin):
+            if can_view_comment(item, viewer_id, is_admin):
                 comments.append(item)
 
         return {
@@ -272,11 +321,12 @@ async def list_comments(
 async def get_comment(
     doc_id: str,
     comment_id: str,
+    authorization: Optional[str] = Header(default=None, alias="Authorization"),
     x_omni_user: Optional[str] = Header(default=None, alias="X-Omni-User"),
     x_omni_admin: Optional[str] = Header(default=None, alias="X-Omni-Admin"),
 ) -> Dict[str, Any]:
     """Retrieves a single comment thread by ID."""
-    is_admin = (x_omni_admin or "").lower() in ("1", "true", "yes")
+    viewer_id, is_admin = resolve_viewer_from_request(authorization, x_omni_user, x_omni_admin)
     async with aiosqlite.connect(DATABASE_PATH) as db:
         cursor = await db.execute(
             "SELECT id, document_id, anchor_json, content, author, created_at, updated_at, resolved, orphaned, thumbs_up_json, visibility FROM comments WHERE id = ? AND document_id = ?",
@@ -293,7 +343,7 @@ async def get_comment(
         reply_rows = await reply_cursor.fetchall()
         replies = [map_reply_row(r) for r in reply_rows]
         comment = map_comment_row(row, replies)
-        if not can_view_comment(comment, x_omni_user, is_admin):
+        if not can_view_comment(comment, viewer_id, is_admin):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
 
         return {"success": True, "comment": comment.model_dump(by_alias=True)}
@@ -342,7 +392,20 @@ async def create_comment(doc_id: str, payload: CreateCommentDto) -> Dict[str, An
         )
         await db.commit()
 
+    await broadcast_doc_update(doc_id, "comment_created")
     return {"success": True, "comment": new_comment.model_dump(by_alias=True)}
+
+
+@app.websocket("/ws/documents/{doc_id}")
+async def document_ws(websocket: WebSocket, doc_id: str) -> None:
+    """Real-time WebSocket stream notifying connected clients when doc comments change."""
+    await websocket.accept()
+    WS_SUBSCRIBERS.setdefault(doc_id, set()).add(websocket)
+    try:
+        while True:
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        WS_SUBSCRIBERS.get(doc_id, set()).discard(websocket)
 
 
 @app.patch("/api/documents/{doc_id}/comments/{comment_id}", tags=["Comments"])

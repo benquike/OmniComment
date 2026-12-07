@@ -69,6 +69,17 @@ function buildHtml() {
         await sleep(50);
         check(document.querySelectorAll('#panel-admin .omni-card').length === 2, 'admin should see both comments');
         check(Boolean(document.querySelector('#panel-admin .omni-math-inline')), 'expected inline LaTeX math in web bundle');
+        check(Boolean(document.querySelector('#article-host mark.omni-web-highlight')), 'expected inline <mark> highlight');
+
+        // Simulate React/Vue VDOM re-render wiping <mark> and verify MutationObserver re-applies it
+        document.getElementById('p1').textContent = 'OmniComment supports React, Vue, and Angular web apps cleanly.';
+        await sleep(160);
+        check(Boolean(document.querySelector('#article-host mark.omni-web-highlight')), 'expected <mark> restored after DOM re-render');
+
+        // Thumbs-up reaction
+        document.querySelector('#panel-admin [data-act="thumbs"]').click();
+        await sleep(50);
+        check(document.querySelector('#panel-admin [data-act="thumbs"]').textContent.includes('1'), 'expected thumbs-up count 1');
 
         const guestInst = window.initOmniComment({
           target: targetEl,

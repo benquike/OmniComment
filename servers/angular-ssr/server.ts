@@ -116,13 +116,23 @@ app.get('/health', (_req: Request, res: Response) => {
  * GET /api/documents/:docId/comments
  * List all comments for a document.
  */
+function canViewComment(c: any, viewerId?: string, isAdmin = false): boolean {
+  const vis = c?.visibility || 'public';
+  if (vis === 'public') return true;
+  const isAuthor = Boolean(viewerId && c?.author === viewerId);
+  if (vis === 'private') return isAuthor;
+  return Boolean(isAdmin || isAuthor);
+}
+
 app.get('/api/documents/:docId/comments', (req: Request, res: Response) => {
   const { docId } = req.params;
   const includeResolved = req.query['includeResolved'] !== 'false';
   const sort = req.query['sort'] === 'desc' ? 'desc' : 'asc';
+  const viewerId = req.header('X-Omni-User') || undefined;
+  const isAdmin = ['1', 'true', 'yes'].includes((req.header('X-Omni-Admin') || '').toLowerCase());
 
   const docComments = store[docId] || {};
-  let list = Object.values(docComments);
+  let list = Object.values(docComments).filter((c) => canViewComment(c, viewerId, isAdmin));
 
   if (!includeResolved) {
     list = list.filter((c) => !c.resolved);
@@ -151,6 +161,12 @@ app.get('/api/documents/:docId/comments/:commentId', (req: Request, res: Respons
 
   if (!comment) {
     res.status(404).json({ success: false, error: 'Comment not found' });
+    return;
+  }
+  const viewerId = req.header('X-Omni-User') || undefined;
+  const isAdmin = ['1', 'true', 'yes'].includes((req.header('X-Omni-Admin') || '').toLowerCase());
+  if (!canViewComment(comment, viewerId, isAdmin)) {
+    res.status(403).json({ success: false, error: 'Forbidden' });
     return;
   }
 
@@ -212,6 +228,12 @@ app.patch('/api/documents/:docId/comments/:commentId', (req: Request, res: Respo
 
   if (!comment) {
     res.status(404).json({ success: false, error: 'Comment not found' });
+    return;
+  }
+  const viewerId = req.header('X-Omni-User') || undefined;
+  const isAdmin = ['1', 'true', 'yes'].includes((req.header('X-Omni-Admin') || '').toLowerCase());
+  if (!canViewComment(comment, viewerId, isAdmin)) {
+    res.status(403).json({ success: false, error: 'Forbidden' });
     return;
   }
 

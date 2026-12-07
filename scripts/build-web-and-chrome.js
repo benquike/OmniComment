@@ -193,6 +193,19 @@ const WEB_JS_CORE = `/**
           return target;
         });
       },
+      toggleThumbsUp: function (commentId, userId) {
+        return this.loadComments().then(function (list) {
+          var target = list.find(function (c) { return c.id === commentId; });
+          if (!target) return null;
+          var arr = Array.isArray(target.thumbsUp) ? target.thumbsUp.slice() : [];
+          var idx = arr.indexOf(userId);
+          if (idx >= 0) arr.splice(idx, 1);
+          else arr.push(userId);
+          target.thumbsUp = arr;
+          localStorage.setItem(storageKey, JSON.stringify(list));
+          return target;
+        });
+      },
       deleteComment: function (commentId) {
         return this.loadComments().then(function (list) {
           var next = list.filter(function (c) { return c.id !== commentId; });
@@ -235,6 +248,15 @@ const WEB_JS_CORE = `/**
           method: 'PATCH',
           headers: baseHeaders,
           body: JSON.stringify({ resolved: resolved })
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (data) { return data.comment; });
+      },
+      toggleThumbsUp: function (commentId, _userId, nextList) {
+        return fetch(cleanEndpoint + '/' + encodeURIComponent(commentId), {
+          method: 'PATCH',
+          headers: baseHeaders,
+          body: JSON.stringify({ thumbsUp: nextList })
         })
           .then(function (r) { return r.json(); })
           .then(function (data) { return data.comment; });
@@ -483,17 +505,78 @@ const WEB_JS_CORE = `/**
       }
     }
 
+    var isHighlighting = false;
+    var penMode = false;
+    var activeInk = null;
+    var focusedId = null;
+
+    function unwrapOldHighlights(targetEl) {
+      if (!targetEl) return;
+      var old = targetEl.querySelectorAll('mark.omni-web-highlight');
+      for (var i = 0; i < old.length; i++) {
+        var mk = old[i];
+        var parent = mk.parentNode;
+        if (!parent) continue;
+        while (mk.firstChild) parent.insertBefore(mk.firstChild, mk);
+        parent.removeChild(mk);
+        parent.normalize();
+      }
+    }
+
+    function highlightVisibleCommentsInDom(targetEl, visibleComments) {
+      if (!targetEl || typeof document === 'undefined') return;
+      isHighlighting = true;
+      try {
+        unwrapOldHighlights(targetEl);
+        visibleComments.forEach(function (c) {
+          var q = c.anchor && c.anchor.text;
+          if (!q || q.indexOf('[') === 0) return;
+          var walker = document.createTreeWalker(targetEl, NodeFilter.SHOW_TEXT, null);
+          var node;
+          while ((node = walker.nextNode())) {
+            var p = node.parentElement;
+            if (!p || p.closest('.omni-panel, .omni-inline-composer, .omni-floating-chip, mark.omni-web-highlight')) continue;
+            var idx = node.nodeValue.indexOf(q);
+            if (idx >= 0) {
+              var range = document.createRange();
+              range.setStart(node, idx);
+              range.setEnd(node, idx + q.length);
+              var mark = document.createElement('mark');
+              mark.className = 'omni-web-highlight';
+              mark.setAttribute('data-comment-id', c.id);
+              if (c.resolved) mark.setAttribute('data-resolved', 'true');
+              try {
+                range.surroundContents(mark);
+              } catch (_e) {}
+              break;
+            }
+          }
+        });
+      } finally {
+        isHighlighting = false;
+      }
+    }
+
     function renderPanel() {
+      var targetEl = resolveTargetEl();
+      var visibleComments = state.comments.filter(function (c) { return canViewComment(c, viewer); });
+      highlightVisibleCommentsInDom(targetEl, visibleComments);
       if (!state.panelContainer) return;
       state.panelContainer.innerHTML = '';
       var wrapper = document.createElement('div');
       wrapper.className = 'omni-panel';
       var header = document.createElement('div');
       header.className = 'omni-panel-header';
-      var visibleComments = state.comments.filter(function (c) { return canViewComment(c, viewer); });
       header.innerHTML =
         '<strong>💬 Comments (' + visibleComments.length + ')</strong>' +
-        '<span class="omni-badge">' + escapeHtml(config.preset || 'documentation-site') + '</span>';
+        '<span style="display:inline-flex;gap:6px;align-items:center">' +
+        '  <button type="button" class="omni-pen-btn" data-act="toggle-pen">' + (penMode ? '✒ Pen ON' : '✒ Pen') + '</button>' +
+        '  <span class="omni-badge">' + escapeHtml(config.preset || 'documentation-site') + '</span>' +
+        '</span>';
+      header.querySelector('[data-act="toggle-pen"]').addEventListener('click', function () {
+        penMode = !penMode;
+        renderPanel();
+      });
       wrapper.appendChild(header);
 
       if (visibleComments.length === 0) {
@@ -504,7 +587,8 @@ const WEB_JS_CORE = `/**
       } else {
         visibleComments.forEach(function (comment) {
           var card = document.createElement('div');
-          card.className = 'omni-card' + (comment.resolved ? ' is-resolved' : '');
+          card.className = 'omni-card' + (comment.resolved ? ' is-resolved' : '') + (comment.id === focusedId ? ' is-focused' : '');
+          card.setAttribute('data-comment-card-id', comment.id);
           var repliesHtml = (comment.replies || []).map(function (r) {
             return '<div class="omni-reply"><strong>' + escapeHtml(r.author) + ':</strong> ' + renderMathAndText(r.content) + '</div>';
           }).join('');
@@ -514,41 +598,74 @@ const WEB_JS_CORE = `/**
           var voiceHtml = voiceEnabled && comment.voice && comment.voice.audioUrl
             ? '<audio controls preload="metadata" style="width:100%;height:28px;margin-top:4px" src="' + escapeHtml(comment.voice.audioUrl) + '"></audio>'
             : '';
+          var inkHtml = (comment.anchor && Array.isArray(comment.anchor.strokes) && comment.anchor.strokes.length)
+            ? '<svg viewBox="0 0 1000 1000" preserveAspectRatio="none" style="width:100%;height:42px;border:1px solid #cbd5e1;border-radius:6px;margin-top:4px">' +
+              comment.anchor.strokes.map(function (s) {
+                var d = (s.points || []).map(function (pt, i) { return (i === 0 ? 'M ' : 'L ') + (pt.x * 1000).toFixed(1) + ' ' + (pt.y * 1000).toFixed(1); }).join(' ');
+                return '<path fill="none" stroke="' + escapeHtml(s.color || '#ef4444') + '" stroke-width="18" stroke-linecap="round" d="' + d + '" />';
+              }).join('') + '</svg>'
+            : '';
+          var thumbs = Array.isArray(comment.thumbsUp) ? comment.thumbsUp : [];
           card.innerHTML =
             '<div class="omni-card-meta">' +
             '  <strong>' + escapeHtml(comment.author) + ' ' + visBadge + '</strong>' +
             '  <span>' + (comment.resolved ? '✓ Resolved' : 'Open') + '</span>' +
             '</div>' +
             '<blockquote class="omni-card-quote">"' + escapeHtml(comment.anchor && comment.anchor.text) + '"</blockquote>' +
+            inkHtml +
             '<div class="omni-card-body">' + renderMathAndText(comment.content) + '</div>' +
             voiceHtml +
             '<div class="omni-replies">' + repliesHtml + '</div>' +
             '<div class="omni-card-actions">' +
             '  <input type="text" class="omni-reply-input" placeholder="Reply..." />' +
+            '  <button type="button" data-act="thumbs">👍' + (thumbs.length ? ' ' + thumbs.length : '') + '</button>' +
             '  <button type="button" data-act="reply">Reply</button>' +
             '  <button type="button" data-act="resolve">' + (comment.resolved ? 'Reopen' : 'Resolve') + '</button>' +
             '  <button type="button" data-act="delete">Delete</button>' +
             '</div>';
 
           var replyInput = card.querySelector('.omni-reply-input');
+          card.querySelector('[data-act="thumbs"]').addEventListener('click', function () {
+            var next = thumbs.slice();
+            var idx = next.indexOf(author);
+            if (idx >= 0) next.splice(idx, 1);
+            else next.push(author);
+            adapter.toggleThumbsUp(comment.id, author, next).then(function () { broadcastChange(); return refresh(); });
+          });
           card.querySelector('[data-act="reply"]').addEventListener('click', function () {
             var val = replyInput.value.trim();
             if (!val) return;
-            adapter.addReply(comment.id, { content: val, author: author }).then(refresh);
+            adapter.addReply(comment.id, { content: val, author: author }).then(function () { broadcastChange(); return refresh(); });
           });
           card.querySelector('[data-act="resolve"]').addEventListener('click', function () {
             adapter.toggleResolve(comment.id, !comment.resolved).then(function () {
               if (config.onCommentResolved) config.onCommentResolved(comment.id);
+              broadcastChange();
               refresh();
             });
           });
           card.querySelector('[data-act="delete"]').addEventListener('click', function () {
-            adapter.deleteComment(comment.id).then(refresh);
+            adapter.deleteComment(comment.id).then(function () { broadcastChange(); return refresh(); });
           });
           wrapper.appendChild(card);
         });
       }
       state.panelContainer.appendChild(wrapper);
+    }
+
+    var bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('omnicomment_' + docId) : null;
+    if (bc) {
+      bc.onmessage = function () { refresh(); };
+    }
+    var ws = null;
+    if (config.realtimeUrl && typeof WebSocket !== 'undefined') {
+      try {
+        ws = new WebSocket(config.realtimeUrl);
+        ws.onmessage = function () { refresh(); };
+      } catch (_e) {}
+    }
+    function broadcastChange() {
+      if (bc) { try { bc.postMessage({ type: 'updated', docId: docId }); } catch (_e) {} }
     }
 
     function refresh() {
@@ -559,19 +676,70 @@ const WEB_JS_CORE = `/**
       });
     }
 
+    var mutTimer = null;
+    var mutObserver = null;
     if (typeof document !== 'undefined') {
       document.addEventListener('mouseup', onMouseUp);
       document.addEventListener('keydown', onKeyDown);
+      document.addEventListener('click', function (ev) {
+        var mk = ev.target && ev.target.closest && ev.target.closest('mark.omni-web-highlight');
+        if (mk) {
+          focusedId = mk.getAttribute('data-comment-id');
+          renderPanel();
+        }
+      });
+      document.addEventListener('pointerdown', function (ev) {
+        if (!penMode && ev.pointerType !== 'pen') return;
+        var targetEl = resolveTargetEl();
+        if (!targetEl || !targetEl.contains(ev.target)) return;
+        var r = targetEl.getBoundingClientRect();
+        if (r.width < 10 || r.height < 10) return;
+        activeInk = {
+          rect: r,
+          points: [{ x: Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)), y: Math.max(0, Math.min(1, (ev.clientY - r.top) / r.height)) }]
+        };
+      });
+      document.addEventListener('pointermove', function (ev) {
+        if (!activeInk) return;
+        var r = activeInk.rect;
+        activeInk.points.push({ x: Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)), y: Math.max(0, Math.min(1, (ev.clientY - r.top) / r.height)) });
+      });
+      document.addEventListener('pointerup', function () {
+        if (!activeInk) return;
+        var pts = activeInk.points;
+        activeInk = null;
+        if (pts.length < 2) return;
+        adapter.createComment({
+          anchor: { text: '[Ink annotation]', startLine: 0, startChar: 0, endLine: 0, endChar: 0, strokes: [{ color: '#ef4444', width: 2.5, tool: 'pen', points: pts }] },
+          content: '',
+          author: author,
+          visibility: defaultVisibility
+        }).then(function () { broadcastChange(); return refresh(); });
+      });
+      var initialTarget = resolveTargetEl();
+      if (initialTarget && typeof MutationObserver !== 'undefined') {
+        mutObserver = new MutationObserver(function () {
+          if (isHighlighting) return;
+          clearTimeout(mutTimer);
+          mutTimer = setTimeout(function () {
+            highlightVisibleCommentsInDom(resolveTargetEl(), state.comments.filter(function (c) { return canViewComment(c, viewer); }));
+          }, 80);
+        });
+        mutObserver.observe(initialTarget, { childList: true, subtree: true, characterData: true });
+      }
       refresh();
     }
 
     return {
       refresh: refresh,
       getComments: function () { return state.comments.slice(); },
-      addComment: function (payload) { return adapter.createComment(payload).then(refresh); },
-      deleteComment: function (id) { return adapter.deleteComment(id).then(refresh); },
+      addComment: function (payload) { return adapter.createComment(payload).then(function () { broadcastChange(); return refresh(); }); },
+      deleteComment: function (id) { return adapter.deleteComment(id).then(function () { broadcastChange(); return refresh(); }); },
       destroy: function () {
         removeFloatingUi();
+        if (mutObserver) mutObserver.disconnect();
+        if (bc) bc.close();
+        if (ws) ws.close();
         if (typeof document !== 'undefined') {
           document.removeEventListener('mouseup', onMouseUp);
           document.removeEventListener('keydown', onKeyDown);
@@ -672,6 +840,7 @@ export interface OmniWebOptions {
   viewer?: OmniWebViewer;
   defaultVisibility?: 'public' | 'author_and_admin' | 'private';
   voiceEnabled?: boolean;
+  realtimeUrl?: string;
   storage?: 'local' | string | { type: 'rest'; endpoint: string; headers?: Record<string, string> };
   apiEndpoint?: string;
   panelContainer?: HTMLElement | null;

@@ -1,12 +1,16 @@
 package main
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -72,6 +76,41 @@ func canViewComment(comment *OmniComment, viewerID string, isAdmin bool) bool {
 		return isAuthor
 	}
 	return isAdmin || isAuthor
+}
+
+func resolveViewer(c *gin.Context) (string, bool, bool) {
+	secret := os.Getenv("OMNICOMMENT_JWT_SECRET")
+	authHeader := c.GetHeader("Authorization")
+	if secret != "" && strings.HasPrefix(strings.ToLower(authHeader), "bearer ") {
+		token := strings.TrimSpace(authHeader[7:])
+		parts := strings.Split(token, ".")
+		if len(parts) != 3 {
+			return "", false, false
+		}
+		mac := hmac.New(sha256.New, []byte(secret))
+		mac.Write([]byte(parts[0] + "." + parts[1]))
+		sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+		if err != nil || !hmac.Equal(mac.Sum(nil), sig) {
+			return "", false, false
+		}
+		payloadBytes, err := base64.RawURLEncoding.DecodeString(parts[1])
+		if err != nil {
+			return "", false, false
+		}
+		var claims map[string]any
+		if err := json.Unmarshal(payloadBytes, &claims); err != nil {
+			return "", false, false
+		}
+		uid, _ := claims["sub"].(string)
+		isAdm, _ := claims["isAdmin"].(bool)
+		if role, ok := claims["role"].(string); ok && role == "admin" {
+			isAdm = true
+		}
+		return uid, isAdm, true
+	}
+	viewerID := c.GetHeader("X-Omni-User")
+	isAdmin := c.GetHeader("X-Omni-Admin") == "true" || c.GetHeader("X-Omni-Admin") == "1"
+	return viewerID, isAdmin, true
 }
 
 // UpdateCommentDto represents mutable thread properties.
@@ -314,8 +353,11 @@ func main() {
 		docID := c.Param("docId")
 		includeResolved := c.DefaultQuery("includeResolved", "true") != "false"
 		sortOrder := c.DefaultQuery("sort", "asc")
-		viewerID := c.GetHeader("X-Omni-User")
-		isAdmin := c.GetHeader("X-Omni-Admin") == "true" || c.GetHeader("X-Omni-Admin") == "1"
+		viewerID, isAdmin, ok := resolveViewer(c)
+		if !ok {
+			c.JSON(http.StatusUnauthorized, gin.H{"success": false, "error": "Invalid JWT"})
+			return
+		}
 
 		all := storage.ListComments(docID, includeResolved, sortOrder)
 		comments := make([]*OmniComment, 0, len(all))
@@ -334,8 +376,11 @@ func main() {
 	r.GET("/api/documents/:docId/comments/:commentId", func(c *gin.Context) {
 		docID := c.Param("docId")
 		commentID := c.Param("commentId")
-		viewerID := c.GetHeader("X-Omni-User")
-		isAdmin := c.GetHeader("X-Omni-Admin") == "true" || c.GetHeader("X-Omni-Admin") == "1"
+		viewerID, isAdmin, ok := resolveViewer(c)
+		if !ok {
+			c.JSON(http.StatusUnauthorized, gin.H{"success": false, "error": "Invalid JWT"})
+			return
+		}
 
 		comment, found := storage.GetComment(docID, commentID)
 		if !found {

@@ -52,13 +52,23 @@ get '/health' do
   { status: 'ok', service: 'omnicomment-ruby-sinatra', timestamp: Time.now.utc.iso8601 }.to_json
 end
 
+def can_view_comment(c, viewer_id, is_admin)
+  vis = c['visibility'] || 'public'
+  return true if vis == 'public'
+  is_author = viewer_id && !viewer_id.empty? && c['author'] == viewer_id
+  return is_author if vis == 'private'
+  is_admin || is_author
+end
+
 get '/api/documents/:doc_id/comments' do
   doc_id = params['doc_id']
   include_resolved = params['includeResolved'] != 'false'
   sort = params['sort'] == 'desc' ? 'desc' : 'asc'
+  viewer_id = request.env['HTTP_X_OMNI_USER']
+  is_admin = %w[1 true yes].include?(request.env['HTTP_X_OMNI_ADMIN'].to_s.downcase)
 
   data = load_data
-  comments = (data[doc_id] || {}).values
+  comments = (data[doc_id] || {}).values.select { |c| can_view_comment(c, viewer_id, is_admin) }
   comments = comments.reject { |c| c['resolved'] } unless include_resolved
   comments.sort_by! { |c| c['createdAt'] || '' }
   comments.reverse! if sort == 'desc'
@@ -73,6 +83,9 @@ get '/api/documents/:doc_id/comments/:comment_id' do
   data = load_data
   comment = data.dig(doc_id, comment_id)
   halt 404, { success: false, error: 'Comment not found' }.to_json unless comment
+  viewer_id = request.env['HTTP_X_OMNI_USER']
+  is_admin = %w[1 true yes].include?(request.env['HTTP_X_OMNI_ADMIN'].to_s.downcase)
+  halt 403, { success: false, error: 'Forbidden' }.to_json unless can_view_comment(comment, viewer_id, is_admin)
 
   { success: true, comment: comment }.to_json
 end
@@ -99,6 +112,7 @@ post '/api/documents/:doc_id/comments' do
     'resolved' => false,
     'orphaned' => false,
     'thumbsUp' => [],
+    'visibility' => %w[public author_and_admin private].include?(payload['visibility']) ? payload['visibility'] : 'public',
     'replies' => []
   }
 
@@ -119,6 +133,9 @@ patch '/api/documents/:doc_id/comments/:comment_id' do
   data = load_data
   comment = data.dig(doc_id, comment_id)
   halt 404, { success: false, error: 'Comment not found' }.to_json unless comment
+  viewer_id = request.env['HTTP_X_OMNI_USER']
+  is_admin = %w[1 true yes].include?(request.env['HTTP_X_OMNI_ADMIN'].to_s.downcase)
+  halt 403, { success: false, error: 'Forbidden' }.to_json unless can_view_comment(comment, viewer_id, is_admin)
 
   comment['content'] = patch['content'] if patch.key?('content')
   comment['resolved'] = patch['resolved'] if patch.key?('resolved')
