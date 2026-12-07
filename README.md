@@ -2,10 +2,17 @@
 
 [![Version](https://img.shields.io/badge/version-0.3.25-blue.svg?style=flat-square)](https://github.com/benquike/OmniComment)
 [![License: MIT](https://img.shields.io/badge/License-MIT-emerald.svg?style=flat-square)](LICENSE)
-[![VS Code](https://img.shields.io/badge/VS%20Code-^1.85.0-007ACC.svg?style=flat-square&logo=visual-studio-code)](https://marketplace.visualstudio.com/)
+[![VS Code](https://img.shields.io/badge/VS%20Code-^1.85.0-007ACC.svg?style=flat-square&logo=visual-studio-code)](https://marketplace.visualstudio.com/items?itemName=benquike.omnicomment)
+[![Open VSX](https://img.shields.io/badge/Open%20VSX-benquike.omnicomment-a60ee5.svg?style=flat-square&logo=eclipseide)](https://open-vsx.org/extension/benquike/omnicomment)
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-FFDD00?style=flat-square&logo=buy-me-a-coffee&logoColor=black)](https://www.buymeacoffee.com/benquike)
 
-**The universal human-in-the-loop review layer for VS Code, Cursor, and AI agents.** Comment on **code, Git diffs, Markdown, PDFs, EPUBs, images, Word/Excel/PowerPoint, and audio/video** with voice notes, live transcription, stylus ink, and LaTeX math — and hand any thread to an AI coding agent via MCP, CLI, or 1-click prompt copy.
+**The universal human-in-the-loop review layer for VS Code, Cursor, Windsurf, and AI agents.** Comment on **code, Git diffs, Markdown, PDFs, EPUBs, images, Word/Excel/PowerPoint, and audio/video** with voice notes, live transcription, stylus ink, and LaTeX math — and hand any thread to an AI coding agent via MCP, CLI, or 1-click prompt copy.
+
+## See It in Action
+
+| Universal Review (PDF, Image Region & Video) | Voice Notes, Stylus Ink & LaTeX Math | AI Agent MCP Review Loop |
+| :---: | :---: | :---: |
+| ![Universal Comments Demo](media/demos/demo-1-universal-comments.gif) | ![Voice Ink Math Demo](media/demos/demo-2-voice-ink-math.gif) | ![AI Agent MCP Demo](media/demos/demo-3-ai-agent-mcp.gif) |
 
 ## Key Highlights
 

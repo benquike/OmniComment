@@ -1,0 +1,25 @@
+name: Publish Extension (VS Code Marketplace & Open VSX)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run test:unit
+      - run: npm run build:vscode
+      - name: Publish to VS Code Marketplace
+        if: ${{ secrets.VSCE_PAT != '' }}
+        run: npx --yes @vscode/vsce publish --packagePath omnicomment-*.vsix -p "${{ secrets.VSCE_PAT }}"
+      - name: Publish to Open VSX Registry
+        if: ${{ secrets.OVSX_PAT != '' }}
+        run: npx --yes ovsx publish omnicomment-*.vsix -p "${{ secrets.OVSX_PAT }}"

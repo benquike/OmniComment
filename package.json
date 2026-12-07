@@ -24,6 +24,25 @@
   "categories": [
     "Other"
   ],
+  "keywords": [
+    "comments",
+    "annotations",
+    "code-review",
+    "pdf",
+    "markdown",
+    "epub",
+    "image",
+    "voice",
+    "stylus",
+    "latex",
+    "mcp",
+    "ai-agent"
+  ],
+  "galleryBanner": {
+    "color": "#161b22",
+    "theme": "dark"
+  },
+  "qna": "marketplace",
   "activationEvents": [
     "onLanguage",
     "onLanguage:markdown",
@@ -767,6 +786,8 @@
     "test:unit": "npm run compile && node --test --test-reporter=spec 'test/unit/*.test.mjs'",
     "test:watch": "npm run compile && npm run test",
     "build:vscode": "npm run compile && npx --yes @vscode/vsce package --allow-missing-repository",
+    "publish:vscode": "npm run compile && npx --yes @vscode/vsce publish --allow-missing-repository",
+    "publish:ovsx": "npm run build:vscode && npx --yes ovsx publish omnicomment-0.3.25.vsix",
     "build:web": "node scripts/build-web-and-chrome.js --target=web",
     "build:chrome": "node scripts/build-web-and-chrome.js --target=chrome",
     "build:all": "npm run compile && node scripts/build-web-and-chrome.js --target=all",
