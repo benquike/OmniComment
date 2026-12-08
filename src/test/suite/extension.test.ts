@@ -461,9 +461,9 @@ suite('Extension Test Suite', () => {
 
       const indexCss = fs.readFileSync(path.join(mdDir, 'index.css'), 'utf-8');
 
-      assert.ok(indexHtml.includes('index.js?v=0.3.25'), 'index.html should cache-bust index.js');
+      assert.ok(indexHtml.includes('index.js?v=0.3.26'), 'index.html should cache-bust index.js');
       assert.ok(
-        indexJs.includes('omniAnnotations.js?v=0.3.25') && indexJs.includes('getVditor:'),
+        indexJs.includes('omniAnnotations.js?v=0.3.26') && indexJs.includes('getVditor:'),
         'index.js should cache-bust omniAnnotations.js and pass getVditor'
       );
       assert.ok(

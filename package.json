@@ -2,7 +2,7 @@
   "name": "omnicomment",
   "displayName": "OmniComment - Universal Comments & Annotations",
   "description": "Universal commenting and inline annotation system for editors, web, and AI agents",
-  "version": "0.3.25",
+  "version": "0.3.26",
   "bin": {
     "omnicomment": "./bin/omnicomment",
     "omnicomment-mcp": "./bin/omnicomment-mcp"
@@ -839,7 +839,7 @@
     "test:watch": "npm run compile && npm run test",
     "build:vscode": "npm run compile && npx --yes @vscode/vsce package --allow-missing-repository",
     "publish:vscode": "npm run compile && npx --yes @vscode/vsce publish --allow-missing-repository",
-    "publish:ovsx": "npm run build:vscode && npx --yes ovsx publish omnicomment-0.3.25.vsix",
+    "publish:ovsx": "npm run build:vscode && npx --yes ovsx publish omnicomment-0.3.26.vsix",
     "build:web": "node scripts/build-web-and-chrome.js --target=web",
     "build:chrome": "node scripts/build-web-and-chrome.js --target=chrome",
     "build:all": "npm run compile && node scripts/build-web-and-chrome.js --target=all",

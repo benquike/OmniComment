@@ -1,6 +1,6 @@
 # OmniComment - Universal Comments & Annotations
 
-[![Version](https://img.shields.io/badge/version-0.3.25-blue.svg?style=flat-square)](https://github.com/benquike/OmniComment)
+[![Version](https://img.shields.io/badge/version-0.3.26-blue.svg?style=flat-square)](https://github.com/benquike/OmniComment)
 [![License: MIT](https://img.shields.io/badge/License-MIT-emerald.svg?style=flat-square)](LICENSE)
 [![VS Code](https://img.shields.io/badge/VS%20Code-^1.85.0-007ACC.svg?style=flat-square&logo=visual-studio-code)](https://marketplace.visualstudio.com/items?itemName=benquike.omnicomment)
 [![Open VSX](https://img.shields.io/badge/Open%20VSX-benquike.omnicomment-a60ee5.svg?style=flat-square&logo=eclipseide)](https://open-vsx.org/extension/benquike/omnicomment)
