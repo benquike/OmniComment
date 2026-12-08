@@ -33,6 +33,9 @@ function buildHtml() {
   </article>
   <div id="panel-admin"></div>
   <div id="panel-guest"></div>
+  <div id="panel-rest"></div>
+  <section id="el-article"><p>Declarative element target</p></section>
+  <omni-comment id="el-omni" target="#el-article" document-id="web-el-doc" author="alice" viewer-user="alice" viewer-admin="true"></omni-comment>
   <script>${js}</script>
   <script>
     const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -111,6 +114,39 @@ function buildHtml() {
         check(document.querySelectorAll('#panel-guest .omni-card').length === 2, 'guest should see comment after admin publishes it');
       });
 
+      await scenario('web bundle REST adapter sends X-Omni-User/Admin headers and <omni-comment> mounts Shadow DOM', async () => {
+        const restInst = window.initOmniComment({
+          target: document.getElementById('article-host'),
+          documentId: 'web-rest-doc',
+          author: 'alice',
+          viewer: { userId: 'alice', isAdmin: true },
+          storage: { type: 'rest', endpoint: location.origin + '/api/documents/web-rest-doc/comments' },
+          panelContainer: document.getElementById('panel-rest')
+        });
+        await restInst.addComment({
+          anchor: { text: 'Web SDK Verification', startLine: 0, startChar: 0, endLine: 0, endChar: 20 },
+          content: 'REST persisted note',
+          author: 'alice',
+          visibility: 'author_and_admin'
+        });
+        await sleep(60);
+        check(document.querySelectorAll('#panel-rest .omni-card').length === 1, 'REST panel should render saved comment');
+
+        const el = document.getElementById('el-omni');
+        check(Boolean(el && el.shadowRoot && el.shadowRoot.querySelector('.omni-panel')), '<omni-comment> should mount Shadow DOM panel');
+
+        // Pen ink drawing in web bundle
+        document.querySelector('#panel-admin [data-act="toggle-pen"]').click();
+        await sleep(20);
+        const host = document.getElementById('article-host');
+        const r = host.getBoundingClientRect();
+        host.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'pen', clientX: r.left + 20, clientY: r.top + 20 }));
+        document.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'pen', clientX: r.left + 80, clientY: r.top + 50 }));
+        document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'pen', clientX: r.left + 80, clientY: r.top + 50 }));
+        await sleep(60);
+        check(Boolean(document.querySelector('#panel-admin .omni-card svg path')), 'expected Pen ink SVG preview in web card');
+      });
+
       const pre = document.createElement('pre');
       pre.id = 'omni-e2e-result';
       pre.textContent = JSON.stringify({ results });
@@ -128,7 +164,27 @@ async function main() {
     process.exit(STRICT ? 1 : 0);
   }
   const html = buildHtml();
-  const server = http.createServer((_req, res) => {
+  const restComments = [];
+  const restHeaderLog = [];
+  const server = http.createServer((req, res) => {
+    if (req.url && req.url.startsWith('/api/documents/web-rest-doc/comments')) {
+      restHeaderLog.push({ user: req.headers['x-omni-user'], admin: req.headers['x-omni-admin'], method: req.method });
+      if (req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, comments: restComments }));
+        return;
+      }
+      let body = '';
+      req.on('data', chunk => { body += chunk; });
+      req.on('end', () => {
+        const parsed = JSON.parse(body || '{}');
+        const created = Object.assign({ id: 'rest-' + (restComments.length + 1), replies: [] }, parsed);
+        restComments.push(created);
+        res.writeHead(201, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: true, comment: created }));
+      });
+      return;
+    }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(html);
   });
@@ -158,6 +214,9 @@ async function main() {
       else { failed += 1; console.log('  FAIL  ' + r.name + '\n        -> ' + r.error); }
     }
     if (failed) process.exit(1);
+    if (!restHeaderLog.some(h => h.user === 'alice' && h.admin === 'true')) {
+      throw new Error('Expected X-Omni-User and X-Omni-Admin headers on REST requests');
+    }
     console.log('\nAll Web Bundle E2E scenarios passed.');
   } finally {
     server.close();
