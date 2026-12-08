@@ -869,3 +869,39 @@ test('reviewSummary: extractSuggestionBlocks parses fenced suggestion blocks', (
   const blocks = extractSuggestionBlocks('Please use:\n```suggestion\nconst retries = Number(env.RETRIES ?? 3);\n```\nThanks!');
   assert.deepEqual(blocks, ['const retries = Number(env.RETRIES ?? 3);']);
 });
+
+test('SDK: CommentStore persists element/custom anchors and package.json exposes subpath exports', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const sdk = require(path.join(REPO, 'out', 'sdk', 'index.js'));
+  const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
+
+  assert.ok(pkg.exports['./sdk']);
+  assert.ok(pkg.exports['./web']);
+  assert.ok(pkg.exports['./web/react']);
+  assert.ok(pkg.exports['./web/vue']);
+  assert.ok(pkg.exports['./web/angular']);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-elem-'));
+  try {
+    const store = sdk.openCommentStore(dir);
+    store.save('https://app.example.com/dashboard', [{
+      id: 'el1',
+      anchor: {
+        text: 'Q4 Revenue KPI',
+        startLine: 0, startChar: 0, endLine: 0, endChar: 14,
+        element: { selector: '#kpi-card', label: 'Q4 Revenue KPI' },
+        custom: { widgetId: 'chart_7', metric: 'ARR' }
+      },
+      content: 'Spike on Dec 1',
+      author: 'alice',
+      createdAt: '2026-12-08T00:00:00Z'
+    }]);
+    const loaded = store.load('https://app.example.com/dashboard');
+    assert.equal(loaded[0].anchor.element.selector, '#kpi-card');
+    assert.equal(loaded[0].anchor.custom.metric, 'ARR');
+    store.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -46,6 +46,12 @@ mark.omni-web-highlight[data-resolved="true"] {
   border-bottom: 1px dashed #10b981;
 }
 
+.omni-web-element-highlight {
+  outline: 2px solid #f59e0b !important;
+  outline-offset: 2px;
+  cursor: pointer;
+}
+
 .omni-floating-chip {
   position: absolute;
   z-index: 2147483640;
@@ -319,6 +325,168 @@ const WEB_JS_CORE = `/**
     return Boolean(viewer.isAdmin || isAuthor);
   }
 
+  function createMemoryAdapter() {
+    var list = [];
+    return {
+      loadComments: function () { return Promise.resolve(list.slice()); },
+      createComment: function (payload) {
+        var now = new Date().toISOString();
+        var c = {
+          id: payload.id || ('comment-' + Math.random().toString(36).slice(2, 10)),
+          documentId: 'memory',
+          anchor: payload.anchor,
+          content: payload.content,
+          author: payload.author || 'Anonymous',
+          createdAt: now,
+          updatedAt: now,
+          resolved: false,
+          visibility: payload.visibility || 'public',
+          voice: payload.voice || undefined,
+          replies: []
+        };
+        list.push(c);
+        return Promise.resolve(c);
+      },
+      addReply: function (cid, p) {
+        var t = list.find(function (c) { return c.id === cid; });
+        if (!t) return Promise.resolve(null);
+        var r = { id: 'reply-' + Math.random().toString(36).slice(2, 10), content: p.content, author: p.author || 'Anonymous', createdAt: new Date().toISOString() };
+        (t.replies = t.replies || []).push(r);
+        return Promise.resolve(r);
+      },
+      toggleResolve: function (cid, res) {
+        var t = list.find(function (c) { return c.id === cid; });
+        if (t) t.resolved = res;
+        return Promise.resolve(t || null);
+      },
+      toggleThumbsUp: function (cid, uid) {
+        var t = list.find(function (c) { return c.id === cid; });
+        if (!t) return Promise.resolve(null);
+        var a = Array.isArray(t.thumbsUp) ? t.thumbsUp.slice() : [];
+        var i = a.indexOf(uid);
+        if (i >= 0) a.splice(i, 1); else a.push(uid);
+        t.thumbsUp = a;
+        return Promise.resolve(t);
+      },
+      updateVisibility: function (cid, vis) {
+        var t = list.find(function (c) { return c.id === cid; });
+        if (t) t.visibility = vis;
+        return Promise.resolve(t || null);
+      },
+      deleteComment: function (cid) {
+        list = list.filter(function (c) { return c.id !== cid; });
+        return Promise.resolve(true);
+      }
+    };
+  }
+
+  function createIndexedDBAdapter(docId) {
+    var localFallback = createLocalAdapter(docId);
+    if (typeof indexedDB === 'undefined') return localFallback;
+    var dbPromise = new Promise(function (resolve, reject) {
+      var req = indexedDB.open('omnicomment_web', 1);
+      req.onupgradeneeded = function () {
+        if (!req.result.objectStoreNames.contains('docs')) {
+          req.result.createObjectStore('docs');
+        }
+      };
+      req.onsuccess = function () { resolve(req.result); };
+      req.onerror = function () { reject(req.error); };
+    });
+    function readAll() {
+      return dbPromise.then(function (db) {
+        return new Promise(function (resolve) {
+          var tx = db.transaction('docs', 'readonly');
+          var getReq = tx.objectStore('docs').get(docId);
+          getReq.onsuccess = function () { resolve(Array.isArray(getReq.result) ? getReq.result : []); };
+          getReq.onerror = function () { resolve([]); };
+        });
+      }).catch(function () { return localFallback.loadComments(); });
+    }
+    function writeAll(items) {
+      return dbPromise.then(function (db) {
+        return new Promise(function (resolve) {
+          var tx = db.transaction('docs', 'readwrite');
+          tx.objectStore('docs').put(items, docId);
+          tx.oncomplete = function () { resolve(items); };
+          tx.onerror = function () { resolve(items); };
+        });
+      }).catch(function () { return items; });
+    }
+    return {
+      loadComments: readAll,
+      createComment: function (payload) {
+        return readAll().then(function (list) {
+          var now = new Date().toISOString();
+          var c = {
+            id: payload.id || ('comment-' + Math.random().toString(36).slice(2, 10)),
+            documentId: docId,
+            anchor: payload.anchor,
+            content: payload.content,
+            author: payload.author || 'Anonymous',
+            createdAt: now,
+            updatedAt: now,
+            resolved: false,
+            visibility: payload.visibility || 'public',
+            voice: payload.voice || undefined,
+            replies: []
+          };
+          list.push(c);
+          return writeAll(list).then(function () { return c; });
+        });
+      },
+      addReply: function (cid, p) {
+        return readAll().then(function (list) {
+          var t = list.find(function (c) { return c.id === cid; });
+          if (!t) return null;
+          var r = { id: 'reply-' + Math.random().toString(36).slice(2, 10), content: p.content, author: p.author || 'Anonymous', createdAt: new Date().toISOString() };
+          (t.replies = t.replies || []).push(r);
+          return writeAll(list).then(function () { return r; });
+        });
+      },
+      toggleResolve: function (cid, res) {
+        return readAll().then(function (list) {
+          var t = list.find(function (c) { return c.id === cid; });
+          if (t) t.resolved = res;
+          return writeAll(list).then(function () { return t || null; });
+        });
+      },
+      toggleThumbsUp: function (cid, uid) {
+        return readAll().then(function (list) {
+          var t = list.find(function (c) { return c.id === cid; });
+          if (!t) return null;
+          var a = Array.isArray(t.thumbsUp) ? t.thumbsUp.slice() : [];
+          var i = a.indexOf(uid);
+          if (i >= 0) a.splice(i, 1); else a.push(uid);
+          t.thumbsUp = a;
+          return writeAll(list).then(function () { return t; });
+        });
+      },
+      updateVisibility: function (cid, vis) {
+        return readAll().then(function (list) {
+          var t = list.find(function (c) { return c.id === cid; });
+          if (t) t.visibility = vis;
+          return writeAll(list).then(function () { return t || null; });
+        });
+      },
+      deleteComment: function (cid) {
+        return readAll().then(function (list) {
+          return writeAll(list.filter(function (c) { return c.id !== cid; })).then(function () { return true; });
+        });
+      }
+    };
+  }
+
+  function extractMentions(text) {
+    var out = [];
+    var re = /@([A-Za-z0-9_.-]+)/g;
+    var m;
+    while ((m = re.exec(String(text || '')))) {
+      if (out.indexOf(m[1]) < 0) out.push(m[1]);
+    }
+    return out;
+  }
+
   function initOmniComment(options) {
     var config = options || {};
     var targetOpt = config.target || 'body';
@@ -340,14 +508,38 @@ const WEB_JS_CORE = `/**
     if (viewer && viewer.userId) viewerHeaders['X-Omni-User'] = String(viewer.userId);
     if (viewer && viewer.isAdmin) viewerHeaders['X-Omni-Admin'] = 'true';
 
-    if (typeof storageOpt === 'object' && storageOpt.type === 'rest') {
+    if (typeof storageOpt === 'object' && typeof storageOpt.loadComments === 'function') {
+      adapter = storageOpt;
+    } else if (typeof storageOpt === 'object' && storageOpt.type === 'rest') {
       adapter = createRestAdapter(storageOpt.endpoint, Object.assign({}, viewerHeaders, storageOpt.headers || {}));
+    } else if (storageOpt === 'indexeddb') {
+      adapter = createIndexedDBAdapter(docId);
+    } else if (storageOpt === 'memory') {
+      adapter = createMemoryAdapter();
     } else if (typeof storageOpt === 'string' && (storageOpt.indexOf('http') === 0 || storageOpt.indexOf('/') === 0)) {
       adapter = createRestAdapter(storageOpt, viewerHeaders);
     } else if (config.apiEndpoint) {
       adapter = createRestAdapter(config.apiEndpoint, viewerHeaders);
     } else {
       adapter = createLocalAdapter(docId);
+    }
+
+    var queueKey = 'omnicomment_offline_queue_' + docId;
+    function readQueue() {
+      try { return JSON.parse(localStorage.getItem(queueKey) || '[]'); } catch (_e) { return []; }
+    }
+    function writeQueue(q) {
+      try { localStorage.setItem(queueKey, JSON.stringify(q)); } catch (_e) {}
+    }
+    function flushOfflineQueue() {
+      var q = readQueue();
+      if (!q.length) return Promise.resolve(0);
+      writeQueue([]);
+      return Promise.all(q.map(function (item) {
+        return adapter.createComment(item).catch(function () {
+          var cur = readQueue(); cur.push(item); writeQueue(cur);
+        });
+      })).then(function () { return q.length; });
     }
 
     var state = {
@@ -557,10 +749,27 @@ const WEB_JS_CORE = `/**
 
     function highlightVisibleCommentsInDom(targetEl, visibleComments) {
       if (!targetEl || typeof document === 'undefined') return;
+      var prevEls = document.querySelectorAll('.omni-web-element-highlight[data-omni-doc="' + docId.replace(/"/g, '') + '"]');
+      for (var j = 0; j < prevEls.length; j++) {
+        prevEls[j].classList.remove('omni-web-element-highlight');
+        prevEls[j].removeAttribute('data-omni-element-comment-id');
+        prevEls[j].removeAttribute('data-omni-doc');
+      }
       isHighlighting = true;
       try {
         unwrapOldHighlights(targetEl);
         visibleComments.forEach(function (c) {
+          if (c.anchor && c.anchor.element && c.anchor.element.selector) {
+            try {
+              var hostEl = document.querySelector(c.anchor.element.selector);
+              if (hostEl) {
+                hostEl.classList.add('omni-web-element-highlight');
+                hostEl.setAttribute('data-omni-element-comment-id', c.id);
+                hostEl.setAttribute('data-omni-doc', docId);
+              }
+            } catch (_e) {}
+            return;
+          }
           var q = c.anchor && c.anchor.text;
           if (!q || q.indexOf('[') === 0) return;
           var walker = document.createTreeWalker(targetEl, NodeFilter.SHOW_TEXT, null);
@@ -662,6 +871,9 @@ const WEB_JS_CORE = `/**
               '<option value="private"' + (comment.visibility === 'private' ? ' selected' : '') + '>👤 Private</option>' +
               '</select>'
             : '';
+          var customFooter = typeof config.renderCardFooter === 'function'
+            ? String(config.renderCardFooter(comment) || '')
+            : '';
           card.innerHTML =
             '<div class="omni-card-meta">' +
             '  <strong>' + escapeHtml(comment.author) + ' ' + visBadge + '</strong>' +
@@ -671,6 +883,7 @@ const WEB_JS_CORE = `/**
             inkHtml +
             '<div class="omni-card-body">' + renderMathAndText(comment.content) + '</div>' +
             voiceHtml +
+            customFooter +
             '<div class="omni-replies">' + repliesHtml + '</div>' +
             '<div class="omni-card-actions">' +
             '  <input type="text" class="omni-reply-input" placeholder="Reply..." />' +
@@ -792,10 +1005,52 @@ const WEB_JS_CORE = `/**
       refresh();
     }
 
+    function createCommentSafe(payload) {
+      var nextPayload = payload;
+      if (typeof config.onBeforeCreate === 'function') {
+        var res = config.onBeforeCreate(payload);
+        if (res === false) return Promise.resolve(null);
+        if (res && typeof res === 'object') nextPayload = res;
+      }
+      return adapter.createComment(nextPayload).then(function (created) {
+        if (created && typeof config.onMention === 'function') {
+          var mentions = extractMentions(created.content);
+          if (mentions.length) config.onMention(mentions, created);
+        }
+        if (config.onCommentAdded && created) config.onCommentAdded(created);
+        broadcastChange();
+        return refresh();
+      }).catch(function (err) {
+        if (config.offlineQueue) {
+          var q = readQueue(); q.push(nextPayload); writeQueue(q);
+          return state.comments;
+        }
+        throw err;
+      });
+    }
+
+    if (typeof window !== 'undefined' && config.offlineQueue) {
+      window.addEventListener('online', function () { flushOfflineQueue().then(refresh); });
+    }
+
     return {
       refresh: refresh,
+      flushOfflineQueue: flushOfflineQueue,
       getComments: function () { return state.comments.slice(); },
-      addComment: function (payload) { return adapter.createComment(payload).then(function () { broadcastChange(); return refresh(); }); },
+      addComment: function (payload) { return createCommentSafe(payload); },
+      attachToElement: function (elOrSelector, label, content) {
+        var selector = typeof elOrSelector === 'string'
+          ? elOrSelector
+          : (elOrSelector && elOrSelector.id ? '#' + elOrSelector.id : '');
+        if (!selector) return Promise.resolve(null);
+        var textLabel = label || selector;
+        return createCommentSafe({
+          anchor: { text: textLabel, startLine: 0, startChar: 0, endLine: 0, endChar: textLabel.length, element: { selector: selector, label: textLabel } },
+          content: content || '',
+          author: author,
+          visibility: defaultVisibility
+        });
+      },
       deleteComment: function (id) { return adapter.deleteComment(id).then(function () { broadcastChange(); return refresh(); }); },
       destroy: function () {
         removeFloatingUi();
@@ -903,17 +1158,23 @@ export interface OmniWebOptions {
   defaultVisibility?: 'public' | 'author_and_admin' | 'private';
   voiceEnabled?: boolean;
   realtimeUrl?: string;
-  storage?: 'local' | string | { type: 'rest'; endpoint: string; headers?: Record<string, string> };
+  offlineQueue?: boolean;
+  storage?: 'local' | 'indexeddb' | 'memory' | string | { type: 'rest'; endpoint: string; headers?: Record<string, string> } | Record<string, any>;
   apiEndpoint?: string;
   panelContainer?: HTMLElement | null;
+  onBeforeCreate?: (payload: any) => any;
+  onMention?: (mentions: string[], comment: any) => void;
+  renderCardFooter?: (comment: any) => string;
   onCommentAdded?: (comment: any) => void;
   onCommentResolved?: (commentId: string) => void;
 }
 
 export interface OmniCommentInstance {
   refresh(): Promise<any[]>;
+  flushOfflineQueue(): Promise<number>;
   getComments(): any[];
   addComment(payload: any): Promise<any[]>;
+  attachToElement(elOrSelector: string | HTMLElement, label?: string, content?: string): Promise<any>;
   deleteComment(id: string): Promise<any[]>;
   destroy(): void;
 }
@@ -922,7 +1183,86 @@ export function initOmniComment(options?: OmniWebOptions): OmniCommentInstance;
 export class OmniCommentElement extends HTMLElement {}
 `;
   fs.writeFileSync(path.join(DIST_WEB_DIR, 'omnicomment-web.d.ts'), dtsContent, 'utf8');
-  console.log('[build:web] Built dist/web/omnicomment-web.js, dist/web/omnicomment-web.esm.js, dist/web/omnicomment-web.d.ts, and dist/web/omnicomment-web.css');
+
+  const wrappersDir = path.join(DIST_WEB_DIR, 'wrappers');
+  fs.mkdirSync(wrappersDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(wrappersDir, 'react.mjs'),
+    `import { useEffect, useRef } from 'react';
+import { initOmniComment } from '../omnicomment-web.esm.js';
+
+export function useOmniComment(options) {
+  const ref = useRef(null);
+  useEffect(() => {
+    ref.current = initOmniComment(options);
+    return () => { ref.current?.destroy(); ref.current = null; };
+  }, [options?.documentId, options?.author, options?.target]);
+  return ref;
+}
+`,
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(wrappersDir, 'react.d.ts'),
+    `import type { MutableRefObject } from 'react';
+import type { OmniCommentInstance, OmniWebOptions } from '../omnicomment-web';
+export function useOmniComment(options?: OmniWebOptions): MutableRefObject<OmniCommentInstance | null>;
+`,
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(wrappersDir, 'vue.mjs'),
+    `import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { initOmniComment } from '../omnicomment-web.esm.js';
+
+export function useOmniComment(options) {
+  const instance = ref(null);
+  onMounted(() => { instance.value = initOmniComment(options); });
+  onBeforeUnmount(() => { instance.value?.destroy(); instance.value = null; });
+  return instance;
+}
+`,
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(wrappersDir, 'vue.d.ts'),
+    `import type { OmniCommentInstance, OmniWebOptions } from '../omnicomment-web';
+export function useOmniComment(options?: OmniWebOptions): { value: OmniCommentInstance | null };
+`,
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(wrappersDir, 'angular.mjs'),
+    `import { initOmniComment } from '../omnicomment-web.esm.js';
+
+export function createOmniCommentController(options) {
+  let instance = null;
+  return {
+    mount() {
+      if (typeof window === 'undefined') return null;
+      instance = initOmniComment(options);
+      return instance;
+    },
+    destroy() {
+      instance?.destroy();
+      instance = null;
+    }
+  };
+}
+`,
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(wrappersDir, 'angular.d.ts'),
+    `import type { OmniCommentInstance, OmniWebOptions } from '../omnicomment-web';
+export function createOmniCommentController(options?: OmniWebOptions): {
+  mount(): OmniCommentInstance | null;
+  destroy(): void;
+};
+`,
+    'utf8'
+  );
+  console.log('[build:web] Built dist/web/omnicomment-web.js, dist/web/omnicomment-web.esm.js, dist/web/omnicomment-web.d.ts, dist/web/wrappers/*, and dist/web/omnicomment-web.css');
 }
 
 function buildChromeExtension() {

@@ -34,6 +34,8 @@ function buildHtml() {
   <div id="panel-admin"></div>
   <div id="panel-guest"></div>
   <div id="panel-rest"></div>
+  <div id="panel-custom"></div>
+  <div id="kpi-card">Q4 Revenue: $1.2M</div>
   <section id="el-article"><p>Declarative element target</p></section>
   <omni-comment id="el-omni" target="#el-article" document-id="web-el-doc" author="alice" viewer-user="alice" viewer-admin="true"></omni-comment>
   <script>${js}</script>
@@ -145,6 +147,35 @@ function buildHtml() {
         document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'pen', clientX: r.left + 80, clientY: r.top + 50 }));
         await sleep(60);
         check(Boolean(document.querySelector('#panel-admin .omni-card svg path')), 'expected Pen ink SVG preview in web card');
+      });
+
+      await scenario('pluggable StorageAdapter, element anchor, onBeforeCreate, onMention, and renderCardFooter work', async () => {
+        const mem = [];
+        let mentioned = [];
+        const customAdapter = {
+          loadComments: () => Promise.resolve(mem.slice()),
+          createComment: p => {
+            const c = Object.assign({ id: 'cust-' + (mem.length + 1), replies: [] }, p);
+            mem.push(c);
+            return Promise.resolve(c);
+          }
+        };
+        const inst = window.initOmniComment({
+          target: '#kpi-card',
+          documentId: 'web-custom-doc',
+          author: 'alice',
+          storage: customAdapter,
+          panelContainer: document.getElementById('panel-custom'),
+          onBeforeCreate: p => Object.assign({}, p, { content: p.content + ' [verified]' }),
+          onMention: m => { mentioned = m; },
+          renderCardFooter: c => '<div class="omni-custom-footer">footer:' + c.id + '</div>'
+        });
+        await inst.attachToElement('#kpi-card', 'Q4 KPI Card', 'Check @bob on ARR');
+        await sleep(60);
+        check(document.getElementById('kpi-card').classList.contains('omni-web-element-highlight'), 'expected element highlight class');
+        check(mentioned.includes('bob'), 'expected @bob mention callback');
+        check(document.querySelector('#panel-custom .omni-card-body').textContent.includes('[verified]'), 'expected onBeforeCreate transform');
+        check(Boolean(document.querySelector('#panel-custom .omni-custom-footer')), 'expected renderCardFooter output');
       });
 
       const pre = document.createElement('pre');

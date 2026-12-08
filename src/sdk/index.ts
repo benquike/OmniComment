@@ -39,6 +39,7 @@ export {
   HighlightColor,
   InkPoint,
   InkStroke,
+  OmniStorageAdapter,
   PdfCommentAnchor,
   PdfRect,
   Reply,

@@ -3,6 +3,31 @@
   "displayName": "OmniComment - Universal Comments & Annotations",
   "description": "Universal commenting and inline annotation system for editors, web, and AI agents",
   "version": "0.3.26",
+  "exports": {
+    ".": "./out/sdk/index.js",
+    "./sdk": {
+      "types": "./out/sdk/index.d.ts",
+      "default": "./out/sdk/index.js"
+    },
+    "./web": {
+      "types": "./dist/web/omnicomment-web.d.ts",
+      "import": "./dist/web/omnicomment-web.esm.js",
+      "default": "./dist/web/omnicomment-web.js"
+    },
+    "./web/css": "./dist/web/omnicomment-web.css",
+    "./web/react": {
+      "types": "./dist/web/wrappers/react.d.ts",
+      "import": "./dist/web/wrappers/react.mjs"
+    },
+    "./web/vue": {
+      "types": "./dist/web/wrappers/vue.d.ts",
+      "import": "./dist/web/wrappers/vue.mjs"
+    },
+    "./web/angular": {
+      "types": "./dist/web/wrappers/angular.d.ts",
+      "import": "./dist/web/wrappers/angular.mjs"
+    }
+  },
   "bin": {
     "omnicomment": "./bin/omnicomment",
     "omnicomment-mcp": "./bin/omnicomment-mcp"

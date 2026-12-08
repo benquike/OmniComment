@@ -117,6 +117,10 @@ export interface CommentAnchor {
   media?: { timestampSec: number };
   /** Present when the comment is anchored inside an Office document */
   office?: { kind: string; location?: string };
+  /** Present when the comment is anchored to a web UI element (chart, card, table cell) */
+  element?: { selector: string; label?: string };
+  /** Arbitrary host-defined anchor metadata for custom applications */
+  custom?: Record<string, unknown>;
   /** Stylus / pen ink strokes for non-PDF DOM surfaces */
   strokes?: InkStroke[];
 }
@@ -275,6 +279,16 @@ export type SidebarMessage =
   | { type: 'applySuggestion'; commentId: string }
   | { type: 'exportSummary' }
   | { type: 'setCommentBoxConfig'; config: import('./commentBoxConfig').CommentBoxConfig };
+
+export interface OmniStorageAdapter {
+  loadComments(): Promise<Comment[]>;
+  createComment(payload: Partial<Comment> & { anchor: CommentAnchor; content: string; author: string }): Promise<Comment>;
+  addReply?(commentId: string, payload: { content: string; author: string }): Promise<Reply | null>;
+  toggleResolve?(commentId: string, resolved: boolean): Promise<Comment | null>;
+  toggleThumbsUp?(commentId: string, userId: string, nextList?: string[]): Promise<Comment | null>;
+  updateVisibility?(commentId: string, visibility: CommentVisibility): Promise<Comment | null>;
+  deleteComment?(commentId: string): Promise<boolean>;
+}
 
 export * from './commentBoxConfig';
 export * from './documentUtils';
